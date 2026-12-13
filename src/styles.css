@@ -2014,3 +2014,39 @@ html, body, #root {
     color: var(--accent);
   }
 }
+
+/* ==================== ANDROID TV / YANDEX TV 10-FOOT MODE ==================== */
+body.tv-mode {
+  font-size: 17px;
+}
+
+body.tv-mode button:focus,
+body.tv-mode a:focus,
+body.tv-mode input:focus,
+body.tv-mode .track-card:focus,
+body.tv-mode .swarm-tile:focus,
+body.tv-mode .nav-btn:focus {
+  outline: 3px solid #ff4d1a !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(255, 77, 26, 0.32) !important;
+  transform: scale(1.03);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  z-index: 5;
+}
+
+body.tv-mode .sidebar {
+  width: 260px;
+}
+
+body.tv-mode .nav-btn {
+  padding: 13px 16px;
+  font-size: 16px;
+}
+
+body.tv-mode .wave-title {
+  font-size: 46px;
+}
+
+body.tv-mode .wave-artist {
+  font-size: 22px;
+}

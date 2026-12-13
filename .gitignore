@@ -6,6 +6,7 @@ dist/
 # Local Android SDK, build artifacts & private signing keystore
 .android-sdk/
 android-app/build/
+android-tv-app/build/
 android-app/*.jks
 android-app/*.keystore
 

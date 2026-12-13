@@ -70,6 +70,9 @@ function base64ToUint8(b64: string): Uint8Array {
 
 export function detectDeviceInfo(): { deviceName: string; deviceType: 'desktop' | 'mobile' } {
   const ua = navigator.userAgent || '';
+  if (/SeedWaveTVApp|AndroidTV|Android TV|YaOS|SmartTV|BRAVIA|AFT/i.test(ua)) {
+    return { deviceName: 'Яндекс ТВ', deviceType: 'mobile' };
+  }
   const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
   if (/iPhone/i.test(ua)) return { deviceName: 'iPhone', deviceType: 'mobile' };
   if (/iPad/i.test(ua)) return { deviceName: 'iPad', deviceType: 'mobile' };

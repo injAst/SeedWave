@@ -848,6 +848,16 @@ app.get('/api/download/android-apk', (_req, res) => {
   fs.createReadStream(apkPath).pipe(res);
 });
 
+app.get('/api/download/tv-apk', (_req, res) => {
+  const apkPath = path.join(ROOT_DIR, 'installer', 'SeedWave-TV.apk');
+  if (!fs.existsSync(apkPath)) {
+    return res.status(404).json({ error: 'TV APK ещё не собран' });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="SeedWave-TV.apk"');
+  fs.createReadStream(apkPath).pipe(res);
+});
+
 // ==================== CLUSTER MESH & NODE BUNDLE API ====================
 
 app.get('/api/download/node-bundle', (_req, res) => {

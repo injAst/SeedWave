@@ -214,10 +214,16 @@ export default function App() {
   const [clusterPeerInput, setClusterPeerInput] = useState('');
   const [clusterBusy, setClusterBusy] = useState(false);
 
+  const isTVDevice =
+    typeof navigator !== 'undefined' &&
+    /SeedWaveTVApp|AndroidTV|Android TV|YaOS|SmartTV|BRAVIA|AFT/i.test(navigator.userAgent);
   const isMobileDevice =
-    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    !isTVDevice &&
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const isConsumerDevice = isMobileDevice || isTVDevice;
   const isAndroidApk =
-    typeof navigator !== 'undefined' && /SeedWaveAndroidApp/i.test(navigator.userAgent);
+    typeof navigator !== 'undefined' && /SeedWaveAndroidApp|SeedWaveTVApp/i.test(navigator.userAgent);
   const [isStandaloneApp, setIsStandaloneApp] = useState(() =>
     typeof window !== 'undefined' &&
     (Boolean(/SeedWaveAndroidApp/i.test(navigator.userAgent)) ||
@@ -236,6 +242,110 @@ export default function App() {
     }
   });
   const [mobileServerInput, setMobileServerInput] = useState('');
+
+  // TV Mode: enable couch-friendly focus rings, TV remote media keys & spatial D-Pad navigation
+  useEffect(() => {
+    if (!isTVDevice) return;
+    document.body.classList.add('tv-mode');
+
+    (window as any).__seedwaveTVKey = (action: string) => {
+      if (action === 'playpause') actionsRef.current?.togglePlay();
+      else if (action === 'next') actionsRef.current?.playAdjacent(1);
+      else if (action === 'prev') actionsRef.current?.playAdjacent(-1);
+      else if (action === 'back') {
+        setPlayerOpen(false);
+        setAuthModalOpen(false);
+        setActivePostcard(null);
+        setTab('wave');
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'MediaPlayPause') {
+        e.preventDefault();
+        actionsRef.current?.togglePlay();
+        return;
+      }
+      if (e.key === 'MediaTrackNext') {
+        e.preventDefault();
+        actionsRef.current?.playAdjacent(1);
+        return;
+      }
+      if (e.key === 'MediaTrackPrevious') {
+        e.preventDefault();
+        actionsRef.current?.playAdjacent(-1);
+        return;
+      }
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+
+      const focusables = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"]), .track-card, .swarm-tile'
+        )
+      ).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 8 && r.height > 8;
+      });
+      if (focusables.length === 0) return;
+
+      // Make track cards focusable for D-Pad
+      for (const el of focusables) {
+        if (!el.hasAttribute('tabindex') && el.tagName !== 'BUTTON' && el.tagName !== 'A' && el.tagName !== 'INPUT') {
+          el.setAttribute('tabindex', '0');
+        }
+      }
+
+      if (!active || !focusables.includes(active)) {
+        e.preventDefault();
+        focusables[0].focus();
+        return;
+      }
+
+      const cur = active.getBoundingClientRect();
+      const cx = cur.left + cur.width / 2;
+      const cy = cur.top + cur.height / 2;
+
+      let best: HTMLElement | null = null;
+      let bestScore = Infinity;
+
+      for (const el of focusables) {
+        if (el === active) continue;
+        const r = el.getBoundingClientRect();
+        const tx = r.left + r.width / 2;
+        const ty = r.top + r.height / 2;
+        const dx = tx - cx;
+        const dy = ty - cy;
+
+        if (e.key === 'ArrowRight' && dx <= 8) continue;
+        if (e.key === 'ArrowLeft' && dx >= -8) continue;
+        if (e.key === 'ArrowDown' && dy <= 8) continue;
+        if (e.key === 'ArrowUp' && dy >= -8) continue;
+
+        const primary = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? Math.abs(dx) : Math.abs(dy);
+        const secondary = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? Math.abs(dy) : Math.abs(dx);
+        const score = primary + secondary * 2.4;
+        if (score < bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      }
+
+      if (best) {
+        e.preventDefault();
+        best.focus();
+        best.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.classList.remove('tv-mode');
+      delete (window as any).__seedwaveTVKey;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isTVDevice]);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -526,10 +636,10 @@ export default function App() {
   const ensureAudioGraph = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    // On mobile phones, NEVER route <audio> through Web Audio createMediaElementSource():
-    // doing so forces Android/iOS out of native hardware-offloaded Hi-Fi media output (USAGE_MEDIA / Dolby / LDAC)
+    // On mobile phones & Android TV, NEVER route <audio> through Web Audio createMediaElementSource():
+    // doing so forces Android/iOS/TV out of native hardware-offloaded Hi-Fi media output (USAGE_MEDIA / Dolby / HDMI)
     // into low-latency software-mixed PCM, degrading sound quality.
-    if (isMobileDevice) return;
+    if (isConsumerDevice) return;
     if (!audioCtxRef.current) {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       const ctx = new AudioCtx({ latencyHint: 'playback' });
@@ -3093,7 +3203,7 @@ export default function App() {
                 </div>
               )}
 
-              {!isMobileDevice && (
+              {!isConsumerDevice && (
               <div className="setting-row">
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>Папка P2P-раздачи и скачивания</div>
@@ -3249,12 +3359,14 @@ export default function App() {
                 </button>
               </div>
 
-              {isMobileDevice && (
+              {isConsumerDevice && (
                 <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 14 }}>Серверы подключения (ПК)</div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      Телефон работает только как слушатель. Если основной ПК выключен — переключись в 1 клик на любой включённый ПК друзей
+                      {isTVDevice
+                        ? 'Телевизор работает как медиаплеер. Если основной ПК выключен — переключись на любой другой ПК в сети'
+                        : 'Телефон работает только как слушатель. Если основной ПК выключен — переключись в 1 клик на любой включённый ПК друзей'}
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -3327,23 +3439,31 @@ export default function App() {
                 </div>
               )}
 
-              {!isMobileDevice && (
+              {!isConsumerDevice && (
               <>
               <div className="setting-row">
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>Установщики SeedWave (ПК и Android)</div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Установщики SeedWave (ПК, Android и Яндекс ТВ)</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Windows-установщик разворачивает узел-сервер с автосинхронизацией; Android APK — лёгкое приложение-слушатель для телефона
+                    Windows — локальный узел-сервер с автосинхронизацией; Android и Яндекс ТВ (APK) — лёгкие плееры-слушатели
                   </div>
                 </div>
                 <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <a
+                    className="btn-secondary"
+                    href="/api/download/tv-apk"
+                    download="SeedWave-TV.apk"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    📺 Для Яндекс ТВ
+                  </a>
                   <a
                     className="btn-secondary"
                     href="/api/download/android-apk"
                     download="SeedWave.apk"
                     style={{ textDecoration: 'none' }}
                   >
-                    <Smartphone size={14} /> Скачать APK
+                    <Smartphone size={14} /> Android APK
                   </a>
                   <a
                     className="btn-primary"
