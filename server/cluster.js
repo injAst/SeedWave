@@ -16,6 +16,7 @@ export function createClusterManager(ctx) {
     getStores,
     mergeRemoteState,
     hasLibraryFile,
+    getLibraryFileBuffer,
     saveLibraryTrackFromPeer,
     broadcastAll,
   } = ctx;
@@ -25,9 +26,11 @@ export function createClusterManager(ctx) {
 
   // Known peer base URLs (e.g. "http://100.104.180.73:3001")
   let configuredPeers = new Set();
-  const onlineNodes = new Map(); // url -> { url, nodeId, hostname, tracksCount, lastSeen, latencyMs }
+  const onlineNodes = new Map(); // url/key -> { url, nodeId, hostname, tracksCount, lastSeen, latencyMs }
   const syncingHashes = new Set();
+  const pushingHashes = new Set();
   let lastSyncAt = 0;
+  let syncDebounceTimer = null;
 
   function loadConfiguredPeers() {
     try {
@@ -157,6 +160,73 @@ export function createClusterManager(ctx) {
     }
   }
 
+  async function pushMissingTracks(peerUrl, remoteLibraryTracks) {
+    const stores = getStores();
+    const localTracks = stores.libraryTracks || {};
+    const remoteSet = new Set(Object.keys(remoteLibraryTracks || {}));
+
+    for (const [hash, meta] of Object.entries(localTracks)) {
+      if (!hash || !meta || meta.isDemo) continue;
+      if (remoteSet.has(hash) || pushingHashes.has(`${peerUrl}|${hash}`)) continue;
+      const buf = getLibraryFileBuffer ? getLibraryFileBuffer(hash) : null;
+      if (!buf || buf.length === 0) continue;
+
+      pushingHashes.add(`${peerUrl}|${hash}`);
+      try {
+        const metaB64 = Buffer.from(JSON.stringify(meta), 'utf-8').toString('base64');
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 45000);
+        const res = await fetch(`${peerUrl}/api/library/upload`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'x-track-meta': metaB64,
+          },
+          body: buf,
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (res.ok) {
+          console.log(`⬆️ [Cluster] Pushed track "${meta.title}" to ${peerUrl}`);
+        }
+      } catch {
+        // retry next cycle
+      } finally {
+        pushingHashes.delete(`${peerUrl}|${hash}`);
+      }
+    }
+  }
+
+  async function pushStateToPeer(peerUrl) {
+    try {
+      const stores = getStores();
+      const payload = {
+        nodeId,
+        hostname: ctx.hostname || nodeId,
+        users: stores.users,
+        artists: stores.artists,
+        playlists: stores.playlists,
+        favoritesBySpace: stores.favoritesBySpace,
+        dislikesBySpace: stores.dislikesBySpace,
+        coverBlobs: stores.coverBlobs,
+        trackCoverRefs: stores.trackCoverRefs,
+        trackBindings: stores.trackBindings,
+        libraryTracks: stores.libraryTracks,
+      };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      await fetch(`${peerUrl}/api/cluster/push-state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+    } catch {
+      // ignore push errors, retry next cycle
+    }
+  }
+
   async function syncWithPeer(peerUrl) {
     if (isSelfUrl(peerUrl)) return;
     const t0 = Date.now();
@@ -189,16 +259,42 @@ export function createClusterManager(ctx) {
       if (addedPeer) saveConfiguredPeers();
     }
 
-    // Pull state snapshot & merge
+    // 1. PULL state snapshot from peer & merge locally
     const remoteState = await fetchJsonWithTimeout(`${peerUrl}/api/cluster/state`, 8000);
     if (remoteState) {
       const changed = mergeRemoteState(remoteState);
       if (changed) {
         broadcastAll();
       }
-      // Replicate any missing audio files in background
+      // 2. PUSH our local state (accounts, playlists, covers, favorites, dislikes) TO peer!
+      // Essential for one-way Tailscale Share where peer cannot initiate HTTP to us!
+      await pushStateToPeer(peerUrl);
+
+      // 3. Replicate missing audio files in BOTH directions!
       replicateMissingTracks(peerUrl, remoteState.libraryTracks).catch(() => {});
+      pushMissingTracks(peerUrl, remoteState.libraryTracks).catch(() => {});
     }
+  }
+
+  function recordInboundPeer(info) {
+    if (!info?.nodeId || info.nodeId === nodeId) return;
+    const key = `inbound:${info.nodeId}`;
+    onlineNodes.set(key, {
+      url: info.remoteIp ? `http://${info.remoteIp}:${PORT}` : 'Tailscale Share',
+      nodeId: info.nodeId,
+      hostname: info.hostname || info.nodeId,
+      tracksCount: Number(info.tracksCount) || 0,
+      lastSeen: Date.now(),
+      latencyMs: 0,
+    });
+  }
+
+  function scheduleSync(delayMs = 500) {
+    if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(() => {
+      syncDebounceTimer = null;
+      runSyncCycle().catch(() => {});
+    }, delayMs);
   }
 
   async function runSyncCycle() {
@@ -255,9 +351,11 @@ export function createClusterManager(ctx) {
     nodeId,
     start,
     runSyncCycle,
+    scheduleSync,
+    recordInboundPeer,
     addPeer,
     removePeer,
     getStatus,
-    getOnlinePeerUrls: () => Array.from(onlineNodes.keys()),
+    getOnlinePeerUrls: () => Array.from(onlineNodes.keys()).filter((k) => !k.startsWith('inbound:')),
   };
 }

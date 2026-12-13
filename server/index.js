@@ -492,6 +492,7 @@ app.post('/api/auth/register', (req, res) => {
   const token = crypto.randomBytes(32).toString('hex');
   sessions[token] = { userId: user.id, createdAt: Date.now() };
   saveJson(FILES.sessions, sessions);
+  if (typeof clusterManager !== 'undefined') clusterManager.scheduleSync(300);
 
   res.status(201).json({ token, user: publicUser(user) });
 });
@@ -539,6 +540,7 @@ app.patch('/api/auth/profile', (req, res) => {
     user.passwordHash = hashPassword(newPassword, salt);
   }
   saveJson(FILES.users, users);
+  if (typeof clusterManager !== 'undefined') clusterManager.scheduleSync(500);
   res.json({ user: publicUser(user) });
 });
 
@@ -627,6 +629,7 @@ app.get('/api/download/node-bundle', (_req, res) => {
 const clusterManager = createClusterManager({
   PORT,
   DATA_DIR,
+  hostname: os.hostname(),
   getLocalIPs,
   getStores: () => ({
     users,
@@ -643,6 +646,15 @@ const clusterManager = createClusterManager({
   hasLibraryFile: (hash) => {
     const fp = getLibraryFilePath(hash);
     return Boolean(fp && fs.existsSync(fp) && libraryTracks[hash]);
+  },
+  getLibraryFileBuffer: (hash) => {
+    const fp = getLibraryFilePath(hash);
+    if (!fp || !fs.existsSync(fp)) return null;
+    try {
+      return fs.readFileSync(fp);
+    } catch {
+      return null;
+    }
   },
   saveLibraryTrackFromPeer: (hash, rawMeta, buffer) => {
     const safe = safeTrackHash(hash);
@@ -841,6 +853,139 @@ app.get('/api/cluster/state', (_req, res) => {
     trackBindings,
     libraryTracks,
   });
+});
+
+app.post('/api/cluster/push-state', express.json({ limit: '25mb' }), (req, res) => {
+  const remote = req.body || {};
+  const remoteIp = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  clusterManager.recordInboundPeer({
+    nodeId: remote.nodeId,
+    hostname: remote.hostname,
+    remoteIp,
+    tracksCount: remote.libraryTracks ? Object.keys(remote.libraryTracks).length : 0,
+  });
+  // Merge incoming state (users, artists, playlists, favorites, dislikes, covers, bindings)
+  let changed = false;
+  if (Array.isArray(remote.users)) {
+    let dirty = false;
+    for (const ru of remote.users) {
+      if (!ru?.id || !ru?.username) continue;
+      if (!users.some((u) => u.id === ru.id || u.username === ru.username)) {
+        users.push(ru);
+        dirty = true;
+        changed = true;
+      }
+    }
+    if (dirty) saveJson(FILES.users, users);
+  }
+  if (Array.isArray(remote.artists)) {
+    let dirty = false;
+    for (const ra of remote.artists) {
+      if (!ra?.id) continue;
+      if (!artists.some((a) => a.id === ra.id)) {
+        artists.push(ra);
+        dirty = true;
+        changed = true;
+      }
+    }
+    if (dirty) saveJson(FILES.artists, artists);
+  }
+  if (Array.isArray(remote.playlists)) {
+    let dirty = false;
+    for (const rp of remote.playlists) {
+      if (!rp?.id) continue;
+      const idx = playlists.findIndex((p) => p.id === rp.id);
+      if (idx === -1) {
+        playlists.push(rp);
+        dirty = true;
+        changed = true;
+      } else if ((rp.updatedAt || 0) > (playlists[idx].updatedAt || 0)) {
+        playlists[idx] = rp;
+        dirty = true;
+        changed = true;
+      }
+    }
+    if (dirty) saveJson(FILES.playlists, playlists);
+  }
+  if (remote.favoritesBySpace && typeof remote.favoritesBySpace === 'object') {
+    let dirty = false;
+    for (const [space, rList] of Object.entries(remote.favoritesBySpace)) {
+      if (!Array.isArray(rList)) continue;
+      const cur = favoritesBySpace[space] || [];
+      const curSet = new Set(cur.map((x) => x.hash));
+      for (const item of rList) {
+        if (item?.hash && !curSet.has(item.hash)) {
+          cur.push(item);
+          curSet.add(item.hash);
+          dirty = true;
+          changed = true;
+        }
+      }
+      if (dirty) favoritesBySpace[space] = cur;
+    }
+    if (dirty) saveJson(FILES.favorites, favoritesBySpace);
+  }
+  if (remote.dislikesBySpace && typeof remote.dislikesBySpace === 'object') {
+    let dirty = false;
+    for (const [space, rList] of Object.entries(remote.dislikesBySpace)) {
+      if (!Array.isArray(rList)) continue;
+      const cur = new Set(dislikesBySpace[space] || []);
+      for (const h of rList) {
+        if (h && !cur.has(h)) {
+          cur.add(h);
+          dirty = true;
+          changed = true;
+        }
+      }
+      if (dirty) dislikesBySpace[space] = Array.from(cur);
+    }
+    if (dirty) saveJson(FILES.dislikes, dislikesBySpace);
+  }
+  if (remote.coverBlobs && typeof remote.coverBlobs === 'object') {
+    let dirty = false;
+    for (const [cHash, dataUrl] of Object.entries(remote.coverBlobs)) {
+      if (!coverBlobs[cHash] && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+        coverBlobs[cHash] = dataUrl;
+        dirty = true;
+        changed = true;
+      }
+    }
+    if (remote.trackCoverRefs && typeof remote.trackCoverRefs === 'object') {
+      for (const [tHash, cHash] of Object.entries(remote.trackCoverRefs)) {
+        if (!trackCoverRefs[tHash] && cHash && coverBlobs[cHash]) {
+          trackCoverRefs[tHash] = cHash;
+          dirty = true;
+          changed = true;
+        }
+      }
+    }
+    if (dirty) saveCoversStore();
+  }
+  if (remote.trackBindings && typeof remote.trackBindings === 'object') {
+    let dirty = false;
+    for (const [h, b] of Object.entries(remote.trackBindings)) {
+      if (!trackBindings[h] && b) {
+        trackBindings[h] = b;
+        dirty = true;
+        changed = true;
+      }
+    }
+    if (dirty) saveJson(FILES.trackBindings, trackBindings);
+  }
+  if (changed) {
+    broadcastSwarm();
+    broadcastArtists();
+    const spaces = new Set();
+    for (const p of peers.values()) {
+      if (p.accountKey) spaces.add(p.accountKey);
+    }
+    for (const sp of spaces) {
+      broadcastSpacePlaylists(sp);
+      broadcastSpaceFavorites(sp);
+      broadcastSpaceDislikes(sp);
+    }
+  }
+  res.json({ ok: true, changed });
 });
 
 app.post('/api/cluster/peers', (req, res) => {
@@ -1158,6 +1303,7 @@ app.post(
       }
 
       broadcastSwarm();
+      if (typeof clusterManager !== 'undefined') clusterManager.scheduleSync(400);
       res.json({ ok: true, hash });
     } catch (err) {
       console.error('Library upload error:', err);

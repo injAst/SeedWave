@@ -105,6 +105,10 @@ if (-not (Test-ServerOnline $ServerUrl 3)) {
 # 4. Download & setup local SeedWave Node
 Write-Host ""
 Write-Host "[4/6] Скачивание и настройка локального узла SeedWave..." -ForegroundColor Cyan
+# Stop any previously running local SeedWave node before updating files
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*server\index.js*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 $bundleOk = $false
 $zipFile = Join-Path $env:TEMP "seedwave-node.zip"
 try {
