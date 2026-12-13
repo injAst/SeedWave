@@ -10,10 +10,12 @@ interface MyWaveViewProps {
   waveCharacter: WaveCharacter;
   waveHasTracks: boolean;
   enable3D: boolean;
+  isTVMode?: boolean;
   onStartOrToggleWave: () => void;
   onChangeCharacter: (c: WaveCharacter) => void;
   onNextWave: () => void;
   onPrevWave: () => void;
+  onStartVoice?: () => void;
 }
 
 const WAVE_CHARS: Array<{ id: WaveCharacter; label: string; hint: string }> = [
@@ -41,10 +43,12 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   waveCharacter,
   waveHasTracks,
   enable3D,
+  isTVMode = false,
   onStartOrToggleWave,
   onChangeCharacter,
   onNextWave,
   onPrevWave,
+  onStartVoice,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const parallaxRef = useRef<{ tx: number; ty: number; x: number; y: number }>({
@@ -93,7 +97,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     }));
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = isTVMode ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       const w = window.innerWidth;
       const h = window.innerHeight;
       canvas.width = Math.max(1, Math.floor(w * dpr));
@@ -103,7 +107,51 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     resize();
     window.addEventListener('resize', resize);
 
-    const draw = () => {
+    let lastFrameTime = 0;
+
+    const draw = (now = 0) => {
+      // On Smart TVs, throttle to ~20fps and render a lightweight glowing orb so Yandex TV stays 100% smooth!
+      if (isTVMode) {
+        if (now - lastFrameTime < 50) {
+          animId = requestAnimationFrame(draw);
+          return;
+        }
+        lastFrameTime = now;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const cx = w * 0.56;
+        const cy = h * 0.45;
+        ctx.clearRect(0, 0, w, h);
+        phase += isPlaying ? 0.05 : 0.015;
+        const pulse = isPlaying ? Math.sin(phase) * 12 : Math.sin(phase) * 4;
+        const baseR = Math.min(125, Math.min(w, h) * 0.21) + pulse;
+
+        const bg = ctx.createRadialGradient(cx, cy, baseR * 0.25, cx, cy, Math.max(w, h) * 0.48);
+        bg.addColorStop(0, 'rgba(255, 77, 26, 0.32)');
+        bg.addColorStop(0.55, 'rgba(160, 40, 18, 0.12)');
+        bg.addColorStop(1, 'rgba(9, 9, 11, 0)');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseR + 26, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 120, 48, 0.35)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        const orb = ctx.createRadialGradient(cx - baseR * 0.25, cy - baseR * 0.25, baseR * 0.1, cx, cy, baseR);
+        orb.addColorStop(0, '#fbbf24');
+        orb.addColorStop(0.55, '#ff4d1a');
+        orb.addColorStop(1, '#7f1d1d');
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+        ctx.fillStyle = orb;
+        ctx.fill();
+
+        animId = requestAnimationFrame(draw);
+        return;
+      }
+
       const w = window.innerWidth;
       const h = window.innerHeight;
       const minDim = Math.min(w, h);
@@ -379,7 +427,50 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
               <div className="wave-track-sub">
                 {currentTrack ? currentTrack.artist : 'Персональный P2P-эфир'}
               </div>
-              <div className="wave-swipe-hint">← назад • свайп по экрану • дальше →</div>
+              {isTVMode ? (
+                <div className="row" style={{ gap: 12, marginTop: 16, justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn-secondary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPrevWave();
+                    }}
+                  >
+                    ⏮ Назад
+                  </button>
+                  <button
+                    className="btn-primary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onStartOrToggleWave();
+                    }}
+                  >
+                    {isPlaying && isWaveActive ? '⏸ Пауза' : '▶ Играть'}
+                  </button>
+                  <button
+                    className="btn-secondary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onNextWave();
+                    }}
+                  >
+                    Дальше ⏭
+                  </button>
+                  {onStartVoice && (
+                    <button
+                      className="btn-secondary"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStartVoice();
+                      }}
+                    >
+                      🎙️ Голос
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="wave-swipe-hint">← назад • свайп по экрану • дальше →</div>
+              )}
             </>
           )}
         </div>

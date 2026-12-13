@@ -1,10 +1,12 @@
 package com.seedwave.tv;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.media.AudioManager;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -19,10 +21,12 @@ import android.widget.Toast;
 
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "seedwave_tv_prefs";
     private static final String KEY_SERVER_URL = "server_url";
+    private static final int VOICE_REQ_CODE = 2026;
     private static final String[] DEFAULT_CANDIDATES = new String[] {
         "http://192.168.0.232:3001",
         "http://100.104.180.73:3001",
@@ -181,8 +185,44 @@ public class MainActivity extends Activity {
                 webView.evaluateJavascript("window.__seedwaveTVKey && window.__seedwaveTVKey('prev')", null);
                 return true;
             }
+            if (code == KeyEvent.KEYCODE_SEARCH || code == KeyEvent.KEYCODE_VOICE_ASSIST || code == KeyEvent.KEYCODE_ASSIST) {
+                launchVoiceRecognizer();
+                return true;
+            }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private void launchVoiceRecognizer() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+                    intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Скажи: «Включи мою волну», «Дальше» или название трека...");
+                    startActivityForResult(intent, VOICE_REQ_CODE);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Голосовой ввод не поддерживается на этом ТВ", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == VOICE_REQ_CODE && resultCode == RESULT_OK && data != null) {
+            ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (matches != null && !matches.isEmpty()) {
+                String text = matches.get(0);
+                if (text != null && !text.trim().isEmpty()) {
+                    String escaped = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+                    webView.evaluateJavascript("window.__seedwaveTVVoice && window.__seedwaveTVVoice('" + escaped + "')", null);
+                }
+            }
+        }
     }
 
     @Override
@@ -219,6 +259,11 @@ public class MainActivity extends Activity {
                     discoverAndConnect();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void startVoiceSearch() {
+            launchVoiceRecognizer();
         }
     }
 }

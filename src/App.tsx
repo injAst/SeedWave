@@ -243,7 +243,39 @@ export default function App() {
   });
   const [mobileServerInput, setMobileServerInput] = useState('');
 
-  // TV Mode: enable couch-friendly focus rings, TV remote media keys & spatial D-Pad navigation
+  // TV-only Voice Control (Yandex Music style: "Включи мою волну", "Пауза", "Дальше", "Включи Мияги", "Лайк", etc.)
+  const triggerTVVoice = useCallback(() => {
+    if (!isTVDevice) return;
+    const tvBridge = (window as any).SeedWaveTV;
+    if (tvBridge && typeof tvBridge.startVoiceSearch === 'function') {
+      tvBridge.startVoiceSearch();
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      actionsRef.current?.showToast('Голосовой ввод доступен в приложении SeedWave TV');
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = 'ru-RU';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      actionsRef.current?.showToast('🎙️ Слушаю команду...');
+      rec.onresult = (ev: any) => {
+        const text = ev?.results?.[0]?.[0]?.transcript || '';
+        if (text && (window as any).__seedwaveTVVoice) {
+          (window as any).__seedwaveTVVoice(text);
+        }
+      };
+      rec.onerror = () => actionsRef.current?.showToast('Не удалось распознать голос');
+      rec.start();
+    } catch {
+      actionsRef.current?.showToast('Не удалось запустить микрофон');
+    }
+  }, [isTVDevice]);
+
+  // TV Mode: enable ultra-fast GPU mode, voice commands, TV remote media keys & bulletproof D-Pad navigation
   useEffect(() => {
     if (!isTVDevice) return;
     document.body.classList.add('tv-mode');
@@ -252,11 +284,114 @@ export default function App() {
       if (action === 'playpause') actionsRef.current?.togglePlay();
       else if (action === 'next') actionsRef.current?.playAdjacent(1);
       else if (action === 'prev') actionsRef.current?.playAdjacent(-1);
+      else if (action === 'voice') triggerTVVoice();
       else if (action === 'back') {
         setPlayerOpen(false);
         setAuthModalOpen(false);
         setActivePostcard(null);
         setTab('wave');
+      }
+    };
+
+    (window as any).__seedwaveTVVoice = (rawText: string) => {
+      const cmd = String(rawText || '').trim().toLowerCase().replace(/ё/g, 'е');
+      if (!cmd) return;
+      const audio = audioRef.current;
+
+      if (/(пауза|стоп|останови|тихо|выключи звук)/.test(cmd)) {
+        if (audio && !audio.paused) actionsRef.current?.togglePlay();
+        actionsRef.current?.showToast(`🎙️ «${rawText}» → Пауза`);
+        return;
+      }
+      if (/(дальше|следующ|пропусти|скип|переключи)/.test(cmd)) {
+        actionsRef.current?.playAdjacent(1);
+        actionsRef.current?.showToast(`🎙️ «${rawText}» → Следующий трек`);
+        return;
+      }
+      if (/(назад|предыдущ|верни)/.test(cmd)) {
+        actionsRef.current?.playAdjacent(-1);
+        actionsRef.current?.showToast(`🎙️ «${rawText}» → Предыдущий трек`);
+        return;
+      }
+      if (/(моя волна|мою волну|запусти волну|включи волну|волна)/.test(cmd)) {
+        setTab('wave');
+        if (!isWaveActiveRef.current || !currentTrackRef.current) {
+          actionsRef.current?.playAdjacent(1);
+        } else if (audio?.paused) {
+          actionsRef.current?.togglePlay();
+        }
+        actionsRef.current?.showToast('🎙️ Включаю «Мою волну»');
+        return;
+      }
+      if (/(в любимое|лайк|нравится|добавь в любимое|сохрани)/.test(cmd)) {
+        if (currentTrackRef.current) {
+          engineRef.current?.toggleFavorite(currentTrackRef.current.hash);
+          actionsRef.current?.showToast(`❤️ Добавлено в любимое: ${currentTrackRef.current.title}`);
+        }
+        return;
+      }
+      if (/(дизлайк|не мое|не моё|убери|скрой)/.test(cmd)) {
+        if (currentTrackRef.current) {
+          engineRef.current?.addDislike(currentTrackRef.current.hash);
+          actionsRef.current?.playAdjacent(1);
+          actionsRef.current?.showToast('👎 Скрыто из «Моей волны»');
+        }
+        return;
+      }
+      if (/^(играй|продолжи|включи музыку|старт|пуск)$/.test(cmd)) {
+        if (!currentTrackRef.current && tracksRef.current.length > 0) {
+          actionsRef.current?.playTrack(tracksRef.current[0]);
+        } else if (audio?.paused) {
+          actionsRef.current?.togglePlay();
+        }
+        actionsRef.current?.showToast('🎙️ Продолжаю воспроизведение');
+        return;
+      }
+      if (/(открой любимое|мои любимые|любимые треки)/.test(cmd)) {
+        setTab('favorites');
+        actionsRef.current?.showToast('🎙️ Открываю «Любимое»');
+        return;
+      }
+      if (/(открой плейлисты|мои плейлисты|плейлисты)/.test(cmd)) {
+        setTab('playlists');
+        actionsRef.current?.showToast('🎙️ Открываю «Плейлисты»');
+        return;
+      }
+      if (/(открой комнаты|комнаты)/.test(cmd)) {
+        setTab('rooms');
+        actionsRef.current?.showToast('🎙️ Открываю «Комнаты»');
+        return;
+      }
+
+      // Search & play track or artist by voice ("Включи Мияги Туча" / "Поставь Костры")
+      const cleaned = cmd
+        .replace(/^(включи|поставь|найди|сыграй|воспроизведи|песня|трек)\s+/i, '')
+        .replace(/^(песню|трек)\s+/i, '')
+        .trim();
+      const query = cleaned || cmd;
+      const words = query.split(/\s+/).filter((w) => w.length >= 2);
+      const list = tracksRef.current;
+
+      let bestTrack: SwarmTrack | null = null;
+      let bestScore = 0;
+      for (const t of list) {
+        const hay = `${t.title} ${t.artist}`.toLowerCase().replace(/ё/g, 'е');
+        let score = 0;
+        if (hay.includes(query)) score += 100;
+        for (const w of words) {
+          if (hay.includes(w)) score += 25;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestTrack = t;
+        }
+      }
+
+      if (bestTrack && bestScore > 0) {
+        actionsRef.current?.playTrack(bestTrack);
+        actionsRef.current?.showToast(`🎙️ Включаю: ${bestTrack.artist} — ${bestTrack.title}`);
+      } else {
+        actionsRef.current?.showToast(`🎙️ Не найдено: «${rawText}»`);
       }
     };
 
@@ -276,9 +411,21 @@ export default function App() {
         actionsRef.current?.playAdjacent(-1);
         return;
       }
-      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+
       const active = document.activeElement as HTMLElement | null;
-      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+      const isInput = Boolean(active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'));
+
+      // Make Enter / OK button reliably activate track cards & tiles on TV
+      if ((e.key === 'Enter' || e.key === ' ') && active && !isInput) {
+        if (active.tagName !== 'BUTTON' && active.tagName !== 'A') {
+          e.preventDefault();
+          active.click();
+          return;
+        }
+      }
+
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      if (isInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
 
       const focusables = Array.from(
         document.querySelectorAll<HTMLElement>(
@@ -286,11 +433,10 @@ export default function App() {
         )
       ).filter((el) => {
         const r = el.getBoundingClientRect();
-        return r.width > 8 && r.height > 8;
+        return r.width > 8 && r.height > 8 && r.bottom >= 0 && r.top <= window.innerHeight + 400;
       });
       if (focusables.length === 0) return;
 
-      // Make track cards focusable for D-Pad
       for (const el of focusables) {
         if (!el.hasAttribute('tabindex') && el.tagName !== 'BUTTON' && el.tagName !== 'A' && el.tagName !== 'INPUT') {
           el.setAttribute('tabindex', '0');
@@ -318,14 +464,14 @@ export default function App() {
         const dx = tx - cx;
         const dy = ty - cy;
 
-        if (e.key === 'ArrowRight' && dx <= 8) continue;
-        if (e.key === 'ArrowLeft' && dx >= -8) continue;
-        if (e.key === 'ArrowDown' && dy <= 8) continue;
-        if (e.key === 'ArrowUp' && dy >= -8) continue;
+        if (e.key === 'ArrowRight' && dx <= 10) continue;
+        if (e.key === 'ArrowLeft' && dx >= -10) continue;
+        if (e.key === 'ArrowDown' && dy <= 10) continue;
+        if (e.key === 'ArrowUp' && dy >= -10) continue;
 
         const primary = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? Math.abs(dx) : Math.abs(dy);
         const secondary = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? Math.abs(dy) : Math.abs(dx);
-        const score = primary + secondary * 2.4;
+        const score = primary + secondary * 2.2;
         if (score < bestScore) {
           bestScore = score;
           best = el;
@@ -335,7 +481,7 @@ export default function App() {
       if (best) {
         e.preventDefault();
         best.focus();
-        best.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        best.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
       }
     };
 
@@ -343,9 +489,23 @@ export default function App() {
     return () => {
       document.body.classList.remove('tv-mode');
       delete (window as any).__seedwaveTVKey;
+      delete (window as any).__seedwaveTVVoice;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isTVDevice]);
+  }, [isTVDevice, triggerTVVoice]);
+
+  // Keep TV focus alive when switching tabs
+  useEffect(() => {
+    if (!isTVDevice) return;
+    const t = window.setTimeout(() => {
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body) {
+        const first = document.querySelector<HTMLElement>('.main button, .sidebar .nav-item');
+        first?.focus();
+      }
+    }, 60);
+    return () => clearTimeout(t);
+  }, [tab, isTVDevice]);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -623,15 +783,15 @@ export default function App() {
     return map;
   }, [tracks, covers]);
 
-  // Dynamic ambient colors extracted from current track's cover
+  // Dynamic ambient colors extracted from current track's cover (skipped on TV for max FPS)
   useEffect(() => {
     const coverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
-    if (!coverUrl || !settings.enable3DAnimations) {
+    if (!coverUrl || !settings.enable3DAnimations || isTVDevice) {
       setAmbientColors(null);
       return;
     }
     extractAmbientColors(coverUrl).then((cols) => setAmbientColors(cols));
-  }, [currentTrack?.hash, trackCovers, settings.loadCovers, settings.enable3DAnimations]);
+  }, [currentTrack?.hash, trackCovers, settings.loadCovers, settings.enable3DAnimations, isTVDevice]);
 
   const ensureAudioGraph = useCallback(() => {
     const audio = audioRef.current;
@@ -1954,17 +2114,35 @@ export default function App() {
               </button>
             </>
           )}
-          <button className={`nav-item ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
-            <HardDrive size={17} />
-            <span>Мои сиды</span>
-            <span className="nav-badge">{telemetry.seededCount}</span>
-          </button>
+          {isTVDevice && (
+            <button
+              className="nav-item"
+              style={{
+                background: 'rgba(255, 77, 26, 0.16)',
+                border: '1px solid rgba(255, 77, 26, 0.45)',
+                color: '#fff',
+                marginBottom: 4,
+              }}
+              onClick={triggerTVVoice}
+            >
+              <span>🎙️</span>
+              <span>Голос (ТВ)</span>
+            </button>
+          )}
+          {!isTVDevice && (
+            <button className={`nav-item ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
+              <HardDrive size={17} />
+              <span>Мои сиды</span>
+              <span className="nav-badge">{telemetry.seededCount}</span>
+            </button>
+          )}
           <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
             <Settings size={17} />
             <span>Настройки</span>
           </button>
         </nav>
 
+        {!isTVDevice && (
         <div className="p2p-status-card">
           <div className="p2p-status-head">
             <span className={`dot ${telemetry.wsConnected ? '' : 'offline'}`} />
@@ -1989,6 +2167,7 @@ export default function App() {
             </div>
           </div>
         </div>
+        )}
       </aside>
 
       {/* MAIN AREA */}
@@ -2163,7 +2342,9 @@ export default function App() {
             isWaveActive={isWaveActive}
             waveCharacter={waveCharacter}
             waveHasTracks={waveQueue.length > 0 || (isWaveActive && Boolean(currentTrack))}
-            enable3D={settings.enable3DAnimations}
+            enable3D={!isTVDevice && settings.enable3DAnimations}
+            isTVMode={isTVDevice}
+            onStartVoice={isTVDevice ? triggerTVVoice : undefined}
             onStartOrToggleWave={() => {
               if (!isWaveActive || !currentTrack) playNextWaveTrack();
               else togglePlay();

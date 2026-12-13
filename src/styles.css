@@ -2015,9 +2015,40 @@ html, body, #root {
   }
 }
 
-/* ==================== ANDROID TV / YANDEX TV 10-FOOT MODE ==================== */
+/* ==================== ANDROID TV / YANDEX TV 10-FOOT MODE (ULTRA-FAST GPU) ==================== */
 body.tv-mode {
   font-size: 17px;
+  --blur: none;
+}
+
+/* Strip expensive backdrop-filter blurs, glows, and 3D transforms that lag Smart TV GPUs */
+body.tv-mode *,
+body.tv-mode *::before,
+body.tv-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation-duration: 0.01ms !important;
+}
+
+body.tv-mode .cursor-glow,
+body.tv-mode .ambient-backdrop,
+body.tv-mode .rightbar {
+  display: none !important;
+}
+
+body.tv-mode .app-shell {
+  grid-template-columns: 260px 1fr !important;
+}
+
+body.tv-mode .sidebar,
+body.tv-mode .panel-card,
+body.tv-mode .player-bar,
+body.tv-mode .track-card,
+body.tv-mode .swarm-tile,
+body.tv-mode .modal-card {
+  background: #141216 !important;
+  box-shadow: none !important;
+  transition: none !important;
 }
 
 body.tv-mode button:focus,
@@ -2025,13 +2056,13 @@ body.tv-mode a:focus,
 body.tv-mode input:focus,
 body.tv-mode .track-card:focus,
 body.tv-mode .swarm-tile:focus,
-body.tv-mode .nav-btn:focus {
+body.tv-mode .nav-btn:focus,
+body.tv-mode .chip:focus,
+body.tv-mode .icon-btn:focus {
   outline: 3px solid #ff4d1a !important;
   outline-offset: 2px;
-  box-shadow: 0 0 0 6px rgba(255, 77, 26, 0.32) !important;
-  transform: scale(1.03);
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
-  z-index: 5;
+  background-color: rgba(255, 77, 26, 0.22) !important;
+  z-index: 10;
 }
 
 body.tv-mode .sidebar {
@@ -2049,4 +2080,9 @@ body.tv-mode .wave-title {
 
 body.tv-mode .wave-artist {
   font-size: 22px;
+}
+
+body.tv-mode .swarm-grid {
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 16px;
 }
