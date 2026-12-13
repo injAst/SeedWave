@@ -1,4 +1,5 @@
-﻿Add-Type -AssemblyName System.Windows.Forms
+﻿# SeedWave Windows GUI Installer & Updater
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
@@ -503,4 +504,9 @@ $btnUninstall.Add_Click({
     Set-UiBusy $false
 })
 
+$form.Add_Shown({
+    $form.TopMost = $true
+    $form.Activate()
+    $form.TopMost = $false
+})
 [void]$form.ShowDialog()

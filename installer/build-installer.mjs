@@ -26,7 +26,7 @@ const bat = [
   '  pause',
   '  exit /b 1',
   ')',
-  'start "" powershell -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%TMP_PS%"',
+  'start "" powershell -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "%TMP_PS%"',
   'exit /b 0',
   '::PAYLOAD_START',
   ...lines,
