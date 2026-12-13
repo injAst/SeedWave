@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { WebSocket } from 'ws';
 
 /**
  * SeedWave Multi-Node Mesh Cluster Engine
@@ -19,6 +20,9 @@ export function createClusterManager(ctx) {
     getLibraryFileBuffer,
     saveLibraryTrackFromPeer,
     broadcastAll,
+    onClusterSocketOpen,
+    onClusterSocketMessage,
+    onClusterSocketClose,
   } = ctx;
 
   const PEERS_FILE = path.join(DATA_DIR, 'cluster_peers.json');
@@ -27,10 +31,54 @@ export function createClusterManager(ctx) {
   // Known peer base URLs (e.g. "http://100.104.180.73:3001")
   let configuredPeers = new Set();
   const onlineNodes = new Map(); // url/key -> { url, nodeId, hostname, tracksCount, lastSeen, latencyMs }
+  const outboundSockets = new Map(); // peerUrl -> WebSocket
   const syncingHashes = new Set();
   const pushingHashes = new Set();
   let lastSyncAt = 0;
   let syncDebounceTimer = null;
+
+  function ensureClusterWebSocket(peerUrl) {
+    const existing = outboundSockets.get(peerUrl);
+    if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    try {
+      const wsUrl = peerUrl.replace(/^http/i, 'ws') + '/ws';
+      const ws = new WebSocket(wsUrl);
+      outboundSockets.set(peerUrl, ws);
+
+      ws.on('open', () => {
+        ws.send(
+          JSON.stringify({
+            type: 'cluster_hello',
+            nodeId,
+            hostname: ctx.hostname || nodeId,
+          })
+        );
+        if (onClusterSocketOpen) onClusterSocketOpen(ws);
+      });
+
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (onClusterSocketMessage) onClusterSocketMessage(ws, msg);
+        } catch {
+          // ignore malformed
+        }
+      });
+
+      ws.on('close', () => {
+        if (outboundSockets.get(peerUrl) === ws) outboundSockets.delete(peerUrl);
+        if (onClusterSocketClose) onClusterSocketClose(ws);
+      });
+
+      ws.on('error', () => {
+        // handled by close
+      });
+    } catch {
+      // ignore invalid URL
+    }
+  }
 
   function loadConfiguredPeers() {
     try {
@@ -245,6 +293,9 @@ export function createClusterManager(ctx) {
       lastSeen: Date.now(),
       latencyMs,
     });
+
+    // Keep a persistent real-time WebSocket bridge open for instant Listening Rooms sync!
+    ensureClusterWebSocket(peerUrl);
 
     // Discover peers-of-peers (gossip!)
     if (Array.isArray(ping.knownPeers)) {

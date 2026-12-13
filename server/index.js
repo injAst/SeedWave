@@ -68,6 +68,7 @@ const PORT = Number(process.env.PORT) || 3001;
 const peers = new Map();
 const swarmTracks = new Map();
 const rooms = new Map();
+const clusterSockets = new Set();
 
 // Persistent stores
 let postcards = loadJson(FILES.postcards, []);
@@ -361,12 +362,26 @@ function broadcastAccountDevices(accountKey) {
   }
 }
 
+function getRoomTotalMembers(room) {
+  return room.members.size + (room.remoteMembers ? room.remoteMembers.size : 0);
+}
+
 function serializeRoom(room) {
   const members = [];
+  const seen = new Set();
   for (const pid of room.members) {
     const p = peers.get(pid);
-    if (p) {
+    if (p && !seen.has(p.peerId)) {
+      seen.add(p.peerId);
       members.push({ peerId: p.peerId, deviceName: p.deviceName, deviceType: p.deviceType });
+    }
+  }
+  if (room.remoteMembers) {
+    for (const rm of room.remoteMembers.values()) {
+      if (rm && !seen.has(rm.peerId)) {
+        seen.add(rm.peerId);
+        members.push({ peerId: rm.peerId, deviceName: rm.deviceName, deviceType: rm.deviceType });
+      }
     }
   }
   return {
@@ -388,6 +403,240 @@ function serializeRoom(room) {
   };
 }
 
+function serializeRoomForCluster(room) {
+  const localMembers = [];
+  for (const pid of room.members) {
+    const p = peers.get(pid);
+    if (p) {
+      localMembers.push({ peerId: p.peerId, deviceName: p.deviceName, deviceType: p.deviceType });
+    }
+  }
+  return {
+    code: room.code,
+    name: room.name,
+    hostPeerId: room.hostPeerId,
+    password: room.password || '',
+    isPrivate: Boolean(room.isPrivate),
+    onlyHostControls: Boolean(room.onlyHostControls),
+    maxMembers: Number(room.maxMembers) || 0,
+    localMembers,
+    currentTrackHash: room.currentTrackHash,
+    isPlaying: room.isPlaying,
+    position: room.position,
+    updatedAt: room.updatedAt,
+    syncNonce: room.syncNonce || 0,
+    queue: room.queue,
+    messages: room.messages.slice(-40),
+  };
+}
+
+function broadcastClusterPayload(payload, excludeWs = null) {
+  const raw = JSON.stringify(payload);
+  for (const cws of clusterSockets) {
+    if (cws !== excludeWs && cws.readyState === WebSocket.OPEN) {
+      cws.send(raw);
+    }
+  }
+}
+
+function publishRoomToCluster(room, excludeWs = null) {
+  if (typeof clusterManager === 'undefined') return;
+  broadcastClusterPayload(
+    {
+      type: 'cluster_room_update',
+      originNodeId: clusterManager.nodeId,
+      room: serializeRoomForCluster(room),
+    },
+    excludeWs
+  );
+}
+
+function sendRoomsSnapshotToClusterSocket(ws) {
+  if (typeof clusterManager === 'undefined' || ws.readyState !== WebSocket.OPEN) return;
+  const list = [];
+  for (const room of rooms.values()) {
+    if (room.members.size > 0) {
+      list.push(serializeRoomForCluster(room));
+    }
+  }
+  ws.send(
+    JSON.stringify({
+      type: 'cluster_rooms_snapshot',
+      originNodeId: clusterManager.nodeId,
+      rooms: list,
+    })
+  );
+}
+
+function applyClusterRoomUpdate(originNodeId, remoteRoom, excludeWs = null) {
+  if (!remoteRoom?.code || !originNodeId || originNodeId === clusterManager.nodeId) return;
+  const code = normalizeRoomCode(remoteRoom.code);
+  let room = rooms.get(code);
+  const isNew = !room;
+
+  if (!room) {
+    if (!Array.isArray(remoteRoom.localMembers) || remoteRoom.localMembers.length === 0) return;
+    room = {
+      code,
+      name: String(remoteRoom.name || 'Эфир SeedWave').slice(0, 60),
+      hostPeerId: remoteRoom.hostPeerId || remoteRoom.localMembers[0].peerId,
+      password: String(remoteRoom.password || ''),
+      isPrivate: Boolean(remoteRoom.isPrivate),
+      onlyHostControls: Boolean(remoteRoom.onlyHostControls),
+      maxMembers: Number(remoteRoom.maxMembers) || 0,
+      members: new Set(),
+      remoteMembers: new Map(),
+      currentTrackHash: remoteRoom.currentTrackHash || null,
+      isPlaying: Boolean(remoteRoom.isPlaying),
+      position: Number(remoteRoom.position) || 0,
+      updatedAt: Number(remoteRoom.updatedAt) || Date.now(),
+      syncNonce: Number(remoteRoom.syncNonce) || 0,
+      queue: Array.isArray(remoteRoom.queue) ? remoteRoom.queue.slice(0, 50) : [],
+      messages: Array.isArray(remoteRoom.messages) ? remoteRoom.messages.slice(-60) : [],
+    };
+    rooms.set(code, room);
+  }
+
+  if (!room.remoteMembers) room.remoteMembers = new Map();
+  // Replace only remote members owned by originNodeId
+  for (const [pid, rm] of Array.from(room.remoteMembers.entries())) {
+    if (rm.nodeId === originNodeId) room.remoteMembers.delete(pid);
+  }
+  if (Array.isArray(remoteRoom.localMembers)) {
+    for (const m of remoteRoom.localMembers) {
+      if (m?.peerId && !room.members.has(m.peerId)) {
+        room.remoteMembers.set(m.peerId, {
+          peerId: m.peerId,
+          deviceName: m.deviceName || 'Устройство',
+          deviceType: m.deviceType === 'mobile' ? 'mobile' : 'desktop',
+          nodeId: originNodeId,
+        });
+      }
+    }
+  }
+
+  if (!isNew) {
+    const remoteUpdated = Number(remoteRoom.updatedAt) || 0;
+    if (remoteUpdated >= (room.updatedAt || 0)) {
+      room.name = String(remoteRoom.name || room.name).slice(0, 60);
+      room.hostPeerId = remoteRoom.hostPeerId || room.hostPeerId;
+      room.password = String(remoteRoom.password || '');
+      room.isPrivate = Boolean(remoteRoom.isPrivate);
+      room.onlyHostControls = Boolean(remoteRoom.onlyHostControls);
+      room.maxMembers = Number(remoteRoom.maxMembers) || 0;
+      room.currentTrackHash = remoteRoom.currentTrackHash || null;
+      room.isPlaying = Boolean(remoteRoom.isPlaying);
+      room.position = Number(remoteRoom.position) || 0;
+      room.updatedAt = remoteUpdated;
+      if ((Number(remoteRoom.syncNonce) || 0) > (room.syncNonce || 0)) {
+        room.syncNonce = Number(remoteRoom.syncNonce);
+      }
+      if (Array.isArray(remoteRoom.queue)) room.queue = remoteRoom.queue.slice(0, 50);
+    }
+    // Merge chat/system messages by id
+    if (Array.isArray(remoteRoom.messages)) {
+      const existingIds = new Set(room.messages.map((m) => m.id));
+      let addedMsg = false;
+      for (const rm of remoteRoom.messages) {
+        if (rm?.id && !existingIds.has(rm.id)) {
+          room.messages.push(rm);
+          existingIds.add(rm.id);
+          addedMsg = true;
+        }
+      }
+      if (addedMsg) {
+        room.messages.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        if (room.messages.length > 60) room.messages = room.messages.slice(-60);
+      }
+    }
+  }
+
+  if (getRoomTotalMembers(room) === 0) {
+    rooms.delete(code);
+  } else {
+    broadcastRoom(room);
+  }
+  broadcastRoomList();
+
+  // Forward to any other connected cluster nodes (multi-node star relay)
+  broadcastClusterPayload(
+    { type: 'cluster_room_update', originNodeId, room: remoteRoom },
+    excludeWs
+  );
+}
+
+function handleClusterSocketMessage(ws, msg) {
+  if (!msg || !msg.type) return;
+  if (msg.type === 'cluster_hello') {
+    ws.isCluster = true;
+    ws.clusterNodeId = String(msg.nodeId || '');
+    clusterSockets.add(ws);
+    sendRoomsSnapshotToClusterSocket(ws);
+    return;
+  }
+  if (msg.type === 'cluster_rooms_snapshot') {
+    if (Array.isArray(msg.rooms)) {
+      for (const r of msg.rooms) {
+        applyClusterRoomUpdate(msg.originNodeId, r, ws);
+      }
+    }
+    return;
+  }
+  if (msg.type === 'cluster_room_update') {
+    applyClusterRoomUpdate(msg.originNodeId, msg.room, ws);
+    return;
+  }
+  if (msg.type === 'cluster_room_reaction') {
+    const room = rooms.get(normalizeRoomCode(msg.code));
+    if (room && msg.reaction) {
+      const payload = JSON.stringify(msg.reaction);
+      for (const pid of room.members) {
+        const p = peers.get(pid);
+        if (p && p.ws.readyState === WebSocket.OPEN) p.ws.send(payload);
+      }
+      broadcastClusterPayload(msg, ws);
+    }
+    return;
+  }
+  if (msg.type === 'cluster_room_host_report_request') {
+    const room = rooms.get(normalizeRoomCode(msg.code));
+    if (room) {
+      const host = peers.get(room.hostPeerId);
+      if (host && host.ws.readyState === WebSocket.OPEN) {
+        sendJson(host.ws, { type: 'room_host_report_request', code: room.code });
+      } else {
+        broadcastClusterPayload(msg, ws);
+      }
+    }
+  }
+}
+
+function handleClusterSocketClose(ws) {
+  clusterSockets.delete(ws);
+  const deadNodeId = ws.clusterNodeId;
+  if (!deadNodeId) return;
+  let listChanged = false;
+  for (const [code, room] of Array.from(rooms.entries())) {
+    if (!room.remoteMembers) continue;
+    let roomChanged = false;
+    for (const [pid, rm] of Array.from(room.remoteMembers.entries())) {
+      if (rm.nodeId === deadNodeId) {
+        room.remoteMembers.delete(pid);
+        roomChanged = true;
+      }
+    }
+    if (roomChanged) {
+      listChanged = true;
+      if (getRoomTotalMembers(room) === 0) {
+        rooms.delete(code);
+      } else {
+        broadcastRoom(room);
+      }
+    }
+  }
+  if (listChanged) broadcastRoomList();
+}
+
 function broadcastRoom(room) {
   const payload = JSON.stringify({ type: 'room_state', room: serializeRoom(room) });
   for (const pid of room.members) {
@@ -399,11 +648,12 @@ function broadcastRoom(room) {
 function broadcastRoomList() {
   const list = [];
   for (const room of rooms.values()) {
-    if (room.members.size > 0 && !room.isPrivate) {
+    const total = getRoomTotalMembers(room);
+    if (total > 0 && !room.isPrivate) {
       list.push({
         code: room.code,
         name: room.name,
-        membersCount: room.members.size,
+        membersCount: total,
         maxMembers: Number(room.maxMembers) || 0,
         hasPassword: Boolean(room.password),
         onlyHostControls: Boolean(room.onlyHostControls),
@@ -424,14 +674,18 @@ function leaveCurrentRoom(peer) {
   peer.roomCode = null;
   if (!room) return;
   room.members.delete(peer.peerId);
-  if (room.members.size === 0) {
+  room.updatedAt = Date.now();
+  if (getRoomTotalMembers(room) === 0) {
     rooms.delete(room.code);
   } else {
     if (room.hostPeerId === peer.peerId) {
-      room.hostPeerId = Array.from(room.members)[0];
+      const nextLocal = Array.from(room.members)[0];
+      const nextRemote = room.remoteMembers ? Array.from(room.remoteMembers.keys())[0] : null;
+      room.hostPeerId = nextLocal || nextRemote || room.hostPeerId;
     }
     broadcastRoom(room);
   }
+  publishRoomToCluster(room);
   broadcastRoomList();
 }
 
@@ -823,6 +1077,17 @@ const clusterManager = createClusterManager({
       broadcastSpaceFavorites(sp);
       broadcastSpaceDislikes(sp);
     }
+  },
+  onClusterSocketOpen: (ws) => {
+    ws.isCluster = true;
+    clusterSockets.add(ws);
+    sendRoomsSnapshotToClusterSocket(ws);
+  },
+  onClusterSocketMessage: (ws, msg) => {
+    handleClusterSocketMessage(ws, msg);
+  },
+  onClusterSocketClose: (ws) => {
+    handleClusterSocketClose(ws);
   },
 });
 
@@ -1390,6 +1655,11 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type && String(msg.type).startsWith('cluster_')) {
+      handleClusterSocketMessage(ws, msg);
+      return;
+    }
+
     if (msg.type === 'hello') {
       const peerId = String(msg.peerId || `peer-${Math.random().toString(36).slice(2, 10)}`);
       const authedUser = getAuthUserFromToken(String(msg.authToken || ''));
@@ -1706,6 +1976,7 @@ wss.on('connection', (ws) => {
           onlyHostControls: Boolean(msg.onlyHostControls),
           maxMembers: Math.max(0, Math.min(100, Number(msg.maxMembers) || 0)),
           members: new Set([currentPeer.peerId]),
+          remoteMembers: new Map(),
           currentTrackHash: msg.currentTrackHash || null,
           isPlaying: Boolean(msg.isPlaying),
           position: Number(msg.position) || 0,
@@ -1725,6 +1996,7 @@ wss.on('connection', (ws) => {
         currentPeer.roomCode = code;
         broadcastRoom(room);
         broadcastRoomList();
+        publishRoomToCluster(room);
         break;
       }
 
@@ -1735,7 +2007,7 @@ wss.on('connection', (ws) => {
           sendJson(ws, { type: 'room_error', message: `Комната ${code || '?'} не найдена` });
           break;
         }
-        if (room.maxMembers > 0 && room.members.size >= room.maxMembers && !room.members.has(currentPeer.peerId)) {
+        if (room.maxMembers > 0 && getRoomTotalMembers(room) >= room.maxMembers && !room.members.has(currentPeer.peerId)) {
           sendJson(ws, { type: 'room_error', message: `Комната «${room.name}» заполнена (${room.maxMembers}/${room.maxMembers})` });
           break;
         }
@@ -1754,6 +2026,7 @@ wss.on('connection', (ws) => {
         leaveCurrentRoom(currentPeer);
         room.members.add(currentPeer.peerId);
         currentPeer.roomCode = code;
+        room.updatedAt = Date.now();
         room.messages.push({
           id: `sys-${Date.now()}-${Math.random()}`,
           from: 'Система',
@@ -1763,6 +2036,7 @@ wss.on('connection', (ws) => {
         });
         broadcastRoom(room);
         broadcastRoomList();
+        publishRoomToCluster(room);
         break;
       }
 
@@ -1785,6 +2059,7 @@ wss.on('connection', (ws) => {
         if (typeof msg.isPrivate === 'boolean') room.isPrivate = msg.isPrivate;
         if (typeof msg.onlyHostControls === 'boolean') room.onlyHostControls = msg.onlyHostControls;
         if (typeof msg.maxMembers === 'number') room.maxMembers = Math.max(0, Math.min(100, msg.maxMembers));
+        room.updatedAt = Date.now();
 
         room.messages.push({
           id: `sys-${Date.now()}-${Math.random()}`,
@@ -1795,6 +2070,7 @@ wss.on('connection', (ws) => {
         });
         broadcastRoom(room);
         broadcastRoomList();
+        publishRoomToCluster(room);
         break;
       }
 
@@ -1821,6 +2097,7 @@ wss.on('connection', (ws) => {
         }
         broadcastRoom(room);
         broadcastRoomList();
+        publishRoomToCluster(room);
         break;
       }
 
@@ -1830,11 +2107,18 @@ wss.on('connection', (ws) => {
         if (!room) break;
         const host = peers.get(room.hostPeerId);
         if (host && host.peerId !== currentPeer.peerId && host.ws.readyState === WebSocket.OPEN) {
-          // Ask host to report their exact live audio.currentTime right now
           sendJson(host.ws, { type: 'room_host_report_request', code: room.code });
+        } else if (!host && room.remoteMembers && room.remoteMembers.has(room.hostPeerId)) {
+          broadcastClusterPayload({
+            type: 'cluster_room_host_report_request',
+            originNodeId: clusterManager.nodeId,
+            code: room.code,
+          });
         } else {
           room.syncNonce = Date.now();
+          room.updatedAt = Date.now();
           broadcastRoom(room);
+          publishRoomToCluster(room);
         }
         break;
       }
@@ -1844,7 +2128,9 @@ wss.on('connection', (ws) => {
         const room = rooms.get(currentPeer.roomCode);
         if (!room || !msg.hash) break;
         if (!room.queue.includes(msg.hash)) room.queue.push(msg.hash);
+        room.updatedAt = Date.now();
         broadcastRoom(room);
+        publishRoomToCluster(room);
         break;
       }
 
@@ -1852,16 +2138,23 @@ wss.on('connection', (ws) => {
         if (!currentPeer.roomCode) break;
         const room = rooms.get(currentPeer.roomCode);
         if (!room) break;
-        const reactionPayload = JSON.stringify({
+        const reactionObj = {
           type: 'room_reaction',
           emoji: String(msg.emoji || '🔥').slice(0, 8),
           from: currentPeer.deviceName,
           id: `${Date.now()}-${Math.random()}`,
-        });
+        };
+        const reactionPayload = JSON.stringify(reactionObj);
         for (const pid of room.members) {
           const p = peers.get(pid);
           if (p && p.ws.readyState === WebSocket.OPEN) p.ws.send(reactionPayload);
         }
+        broadcastClusterPayload({
+          type: 'cluster_room_reaction',
+          originNodeId: clusterManager.nodeId,
+          code: room.code,
+          reaction: reactionObj,
+        });
         break;
       }
 
@@ -1876,13 +2169,19 @@ wss.on('connection', (ws) => {
           ts: Date.now(),
         });
         if (room.messages.length > 60) room.messages = room.messages.slice(-60);
+        room.updatedAt = Date.now();
         broadcastRoom(room);
+        publishRoomToCluster(room);
         break;
       }
     }
   });
 
   ws.on('close', () => {
+    if (ws.isCluster) {
+      handleClusterSocketClose(ws);
+      return;
+    }
     if (!currentPeer) return;
     const { peerId, accountKey } = currentPeer;
     leaveCurrentRoom(currentPeer);
