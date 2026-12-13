@@ -2,16 +2,15 @@ package com.seedwave.tv;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Bundle;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -25,14 +24,18 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.ArrayList;
 
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "seedwave_tv_prefs";
     private static final String KEY_SERVER_URL = "server_url";
-    private static final int VOICE_REQ_CODE = 2026;
     private static final int AUDIO_PERM_REQ = 2027;
     private static final String[] DEFAULT_CANDIDATES = new String[] {
         "http://192.168.0.232:3001",
@@ -41,7 +44,7 @@ public class MainActivity extends Activity {
     };
 
     private WebView webView;
-    private SpeechRecognizer speechRecognizer;
+    private volatile boolean isRecordingVoice = false;
     private long lastBackPress = 0;
 
     @Override
@@ -64,7 +67,7 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " SeedWaveTVApp/1.0 AndroidTV");
+        s.setUserAgentString(s.getUserAgentString() + " SeedWaveTVApp/2.1 AndroidTV");
 
         webView.addJavascriptInterface(new TVBridge(), "SeedWaveTV");
         webView.setWebChromeClient(new WebChromeClient() {
@@ -89,18 +92,6 @@ public class MainActivity extends Activity {
 
         showLoadingScreen();
         discoverAndConnect();
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (speechRecognizer != null) {
-            try {
-                speechRecognizer.destroy();
-            } catch (Exception ignored) {
-            }
-            speechRecognizer = null;
-        }
-        super.onDestroy();
     }
 
     private String getSavedServerUrl() {
@@ -223,8 +214,20 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
+    private void showToastUi(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     private void deliverVoiceText(final String text) {
-        if (text == null || text.trim().isEmpty()) return;
+        if (text == null || text.trim().isEmpty()) {
+            showToastUi("🎙️ Команда не распознана — попробуй ещё раз");
+            return;
+        }
         final String escaped = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
         runOnUiThread(new Runnable() {
             @Override
@@ -242,7 +245,7 @@ public class MainActivity extends Activity {
                     requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, AUDIO_PERM_REQ);
                     return;
                 }
-                launchVoiceRecognizerInternal();
+                recordAndRecognizeOnServer();
             }
         });
     }
@@ -252,82 +255,128 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == AUDIO_PERM_REQ) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                launchVoiceRecognizerInternal();
+                recordAndRecognizeOnServer();
             } else {
-                Toast.makeText(this, "Нужен доступ к микрофону пульта для голосовых команд", Toast.LENGTH_LONG).show();
+                showToastUi("Нужен доступ к микрофону пульта для голосовых команд");
             }
         }
     }
 
-    private void launchVoiceRecognizerInternal() {
-        // Tier 1: Direct in-app Android SpeechRecognizer (works on Android TV & YaOS if a system RecognitionService is present)
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            try {
-                if (speechRecognizer != null) {
-                    speechRecognizer.destroy();
-                }
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-                speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                    @Override public void onReadyForSpeech(Bundle params) {
-                        Toast.makeText(MainActivity.this, "🎙️ Слушаю... говорите в пульт!", Toast.LENGTH_SHORT).show();
-                    }
-                    @Override public void onBeginningOfSpeech() {}
-                    @Override public void onRmsChanged(float rmsdB) {}
-                    @Override public void onBufferReceived(byte[] buffer) {}
-                    @Override public void onEndOfSpeech() {}
-                    @Override public void onError(int error) {
-                        // Fallback to Intent dialog if inline recognizer fails
-                        launchVoiceIntentFallback();
-                    }
-                    @Override public void onResults(Bundle results) {
-                        ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
-                        if (matches != null && !matches.isEmpty()) {
-                            deliverVoiceText(matches.get(0));
-                        } else {
-                            Toast.makeText(MainActivity.this, "Не расслышал — попробуй ещё раз", Toast.LENGTH_SHORT).show();
+    // Direct 16kHz PCM recording via Android AudioRecord -> SeedWave local Whisper server (works on Yandex TV YaOS without Google!)
+    private void recordAndRecognizeOnServer() {
+        if (isRecordingVoice) return;
+        isRecordingVoice = true;
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                AudioRecord recorder = null;
+                try {
+                    int sampleRate = 16000;
+                    int minBuf = AudioRecord.getMinBufferSize(
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    );
+                    if (minBuf <= 0) minBuf = 4096;
+                    int bufSize = Math.max(minBuf * 2, 8192);
+
+                    int[] sources = new int[] {
+                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                        MediaRecorder.AudioSource.MIC,
+                        MediaRecorder.AudioSource.DEFAULT
+                    };
+                    for (int src : sources) {
+                        try {
+                            AudioRecord candidate = new AudioRecord(
+                                src,
+                                sampleRate,
+                                AudioFormat.CHANNEL_IN_MONO,
+                                AudioFormat.ENCODING_PCM_16BIT,
+                                bufSize
+                            );
+                            if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                                recorder = candidate;
+                                break;
+                            } else {
+                                candidate.release();
+                            }
+                        } catch (Exception ignored) {
                         }
                     }
-                    @Override public void onPartialResults(Bundle partialResults) {}
-                    @Override public void onEvent(int eventType, Bundle params) {}
-                });
-                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
-                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-                speechRecognizer.startListening(intent);
-                return;
-            } catch (Exception ignored) {
-            }
-        }
-        // Tier 2: System RecognizerIntent popup
-        launchVoiceIntentFallback();
-    }
 
-    private void launchVoiceIntentFallback() {
-        try {
-            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Скажи: «Включи мою волну», «Дальше» или название трека...");
-            if (intent.resolveActivity(getPackageManager()) != null) {
-                startActivityForResult(intent, VOICE_REQ_CODE);
-            } else {
-                Toast.makeText(this, "На этом ТВ нет системного распознавания речи (YaOS отдаёт микрофон только Алисе)", Toast.LENGTH_LONG).show();
-            }
-        } catch (Exception e) {
-            Toast.makeText(this, "Голосовой сервис ТВ недоступен: " + e.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
+                    if (recorder == null) {
+                        showToastUi("Не удалось открыть микрофон пульта");
+                        return;
+                    }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == VOICE_REQ_CODE && resultCode == RESULT_OK && data != null) {
-            ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (matches != null && !matches.isEmpty()) {
-                deliverVoiceText(matches.get(0));
+                    showToastUi("🎙️ Говорите в пульт (3.5 сек)...");
+                    recorder.startRecording();
+
+                    ByteArrayOutputStream pcmOut = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[4096];
+                    long endAt = System.currentTimeMillis() + 3500;
+                    while (System.currentTimeMillis() < endAt) {
+                        int n = recorder.read(chunk, 0, chunk.length);
+                        if (n > 0) pcmOut.write(chunk, 0, n);
+                    }
+                    recorder.stop();
+                    recorder.release();
+                    recorder = null;
+
+                    byte[] pcmBytes = pcmOut.toByteArray();
+                    if (pcmBytes.length < 3200) {
+                        showToastUi("Микрофон не передал звук");
+                        return;
+                    }
+
+                    showToastUi("⏳ Распознаю команду...");
+                    URL url = new URL(getSavedServerUrl() + "/api/voice/recognize");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(5000);
+                    conn.setReadTimeout(35000);
+                    conn.setRequestProperty("Content-Type", "application/octet-stream");
+                    OutputStream os = conn.getOutputStream();
+                    os.write(pcmBytes);
+                    os.flush();
+                    os.close();
+
+                    int status = conn.getResponseCode();
+                    BufferedReader br = new BufferedReader(
+                        new InputStreamReader(status >= 200 && status < 300 ? conn.getInputStream() : conn.getErrorStream(), "UTF-8")
+                    );
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    conn.disconnect();
+
+                    if (status == 200) {
+                        JSONObject json = new JSONObject(sb.toString());
+                        String text = json.optString("text", "").trim();
+                        deliverVoiceText(text);
+                    } else {
+                        showToastUi("Ошибка распознавания на сервере (" + status + ")");
+                    }
+                } catch (Exception e) {
+                    showToastUi("Ошибка голоса: " + e.getMessage());
+                } finally {
+                    if (recorder != null) {
+                        try {
+                            recorder.stop();
+                        } catch (Exception ignored) {
+                        }
+                        try {
+                            recorder.release();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    isRecordingVoice = false;
+                }
             }
-        }
+        }).start();
     }
 
     @Override

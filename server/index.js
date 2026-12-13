@@ -1039,6 +1039,49 @@ app.get('/api/download/tv-apk', (_req, res) => {
   fs.createReadStream(apkPath).pipe(res);
 });
 
+// ==================== LOCAL WHISPER VOICE RECOGNITION (FOR YANDEX TV) ====================
+let whisperPipelinePromise = null;
+async function getWhisperPipeline() {
+  if (!whisperPipelinePromise) {
+    whisperPipelinePromise = (async () => {
+      const { pipeline, env } = await import('@huggingface/transformers');
+      env.cacheDir = path.join(DATA_DIR, 'whisper-cache');
+      console.log('🎙️ Loading local Whisper model (Xenova/whisper-tiny) for TV voice commands...');
+      const p = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', { dtype: 'q8' });
+      console.log('🎙️ Local Whisper model ready!');
+      return p;
+    })().catch((err) => {
+      whisperPipelinePromise = null;
+      throw err;
+    });
+  }
+  return whisperPipelinePromise;
+}
+
+app.post('/api/voice/recognize', express.raw({ type: '*/*', limit: '4mb' }), async (req, res) => {
+  try {
+    if (!Buffer.isBuffer(req.body) || req.body.length < 3200) {
+      return res.status(400).json({ error: 'Слишком короткая запись' });
+    }
+    const samplesCount = Math.floor(req.body.length / 2);
+    const float32 = new Float32Array(samplesCount);
+    for (let i = 0; i < samplesCount; i++) {
+      float32[i] = req.body.readInt16LE(i * 2) / 32768.0;
+    }
+    const transcriber = await getWhisperPipeline();
+    const out = await transcriber(float32, {
+      language: 'russian',
+      task: 'transcribe',
+    });
+    const text = String(out?.text || '').trim();
+    console.log(`🎙️ [TV Voice] Recognized: "${text}"`);
+    res.json({ ok: true, text });
+  } catch (err) {
+    console.error('Voice recognize error:', err);
+    res.status(500).json({ error: 'Ошибка распознавания речи' });
+  }
+});
+
 // ==================== CLUSTER MESH & NODE BUNDLE API ====================
 
 app.get('/api/download/node-bundle', (_req, res) => {

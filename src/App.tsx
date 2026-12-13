@@ -1391,6 +1391,31 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
+  // Sync current playback state to Android Dynamic Island floating overlay & bind Island controls
+  useEffect(() => {
+    const androidBridge = (window as any).SeedWaveAndroid;
+    if (!androidBridge) return;
+    (window as any).__seedwaveMobileCmd = (cmd: string) => {
+      if (cmd === 'toggle') actionsRef.current?.togglePlay();
+      else if (cmd === 'next') actionsRef.current?.playAdjacent(1);
+      else if (cmd === 'prev') actionsRef.current?.playAdjacent(-1);
+    };
+    return () => {
+      delete (window as any).__seedwaveMobileCmd;
+    };
+  }, []);
+
+  useEffect(() => {
+    const androidBridge = (window as any).SeedWaveAndroid;
+    if (androidBridge && typeof androidBridge.updatePlaybackState === 'function') {
+      androidBridge.updatePlaybackState(
+        currentTrack?.title || '',
+        currentTrack?.artist || '',
+        Boolean(isPlaying)
+      );
+    }
+  }, [currentTrack?.title, currentTrack?.artist, isPlaying]);
+
   // Media Session API
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentTrack) return;
@@ -3428,6 +3453,19 @@ export default function App() {
                     </div>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
+                    {isAndroidApk && !isTVDevice && (
+                      <button
+                        className="btn-primary"
+                        onClick={() => {
+                          const bridge = (window as any).SeedWaveAndroid;
+                          if (bridge && typeof bridge.requestOverlayPermission === 'function') {
+                            bridge.requestOverlayPermission();
+                          }
+                        }}
+                      >
+                        🏝️ Плавающий остров
+                      </button>
+                    )}
                     {!isAndroidApk && /Android/i.test(navigator.userAgent) && (
                       <a
                         className="btn-primary"

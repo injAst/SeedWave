@@ -8,6 +8,7 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -27,13 +28,32 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_SERVER_URL = "http://100.104.180.73:3001";
     private static final int FILE_CHOOSER_REQ = 1001;
 
+    private static MainActivity activeInstance;
+
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private long lastBackPress = 0;
 
+    private String lastTitle = "SeedWave";
+    private String lastArtist = "P2P Музыка";
+    private boolean lastPlaying = false;
+    private boolean hasTrackLoaded = false;
+
+    public static void dispatchMediaCommand(final String cmd) {
+        final MainActivity inst = activeInstance;
+        if (inst == null || inst.webView == null) return;
+        inst.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                inst.webView.evaluateJavascript("window.__seedwaveMobileCmd && window.__seedwaveMobileCmd('" + cmd + "')", null);
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = this;
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
         Window win = getWindow();
@@ -55,7 +75,7 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " SeedWaveAndroidApp/1.0");
+        s.setUserAgentString(s.getUserAgentString() + " SeedWaveAndroidApp/2.1");
 
         webView.addJavascriptInterface(new SeedWaveBridge(), "SeedWaveAndroid");
 
@@ -105,6 +125,63 @@ public class MainActivity extends Activity {
         });
 
         webView.loadUrl(getSavedServerUrl());
+    }
+
+    private void sendIslandIntent(String action) {
+        try {
+            Intent i = new Intent(this, IslandService.class);
+            i.setAction(action);
+            i.putExtra("title", lastTitle);
+            i.putExtra("artist", lastArtist);
+            i.putExtra("playing", lastPlaying);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(i);
+            } else {
+                startService(i);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean canOverlay() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        activeInstance = this;
+        if (hasTrackLoaded) {
+            sendIslandIntent(IslandService.ACTION_HIDE);
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (canOverlay() && hasTrackLoaded) {
+            sendIslandIntent(IslandService.ACTION_SHOW);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (canOverlay() && hasTrackLoaded) {
+            sendIslandIntent(IslandService.ACTION_SHOW);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
+        try {
+            Intent i = new Intent(this, IslandService.class);
+            i.setAction(IslandService.ACTION_STOP);
+            startService(i);
+        } catch (Exception ignored) {
+        }
+        super.onDestroy();
     }
 
     private String getSavedServerUrl() {
@@ -171,6 +248,10 @@ public class MainActivity extends Activity {
             webView.goBack();
             return;
         }
+        if (canOverlay() && hasTrackLoaded) {
+            moveTaskToBack(true);
+            return;
+        }
         long now = System.currentTimeMillis();
         if (now - lastBackPress < 1800) {
             super.onBackPressed();
@@ -205,6 +286,41 @@ public class MainActivity extends Activity {
                             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn")));
                         } catch (Exception ignored) {
                         }
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void updatePlaybackState(final String title, final String artist, final boolean playing) {
+            lastTitle = (title != null && !title.isEmpty()) ? title : "SeedWave";
+            lastArtist = (artist != null && !artist.isEmpty()) ? artist : "P2P Музыка";
+            lastPlaying = playing;
+            hasTrackLoaded = (title != null && !title.isEmpty());
+            if (canOverlay() && hasTrackLoaded) {
+                sendIslandIntent(IslandService.ACTION_UPDATE);
+            }
+        }
+
+        @JavascriptInterface
+        public boolean hasOverlayPermission() {
+            return canOverlay();
+        }
+
+        @JavascriptInterface
+        public void requestOverlayPermission() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(MainActivity.this)) {
+                        Intent intent = new Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())
+                        );
+                        startActivity(intent);
+                        Toast.makeText(MainActivity.this, "Включи «Поверх других приложений» для SeedWave", Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(MainActivity.this, "Плавающий остров уже разрешён! Сверни приложение во время музыки.", Toast.LENGTH_LONG).show();
                     }
                 }
             });
