@@ -36,8 +36,11 @@ public class MainActivity extends Activity {
 
     private String lastTitle = "SeedWave";
     private String lastArtist = "Музыка";
-    private String lastTimeLabel = "0:00 / 0:00";
+    private String lastElapsedLabel = "0:00";
+    private String lastRemainLabel = "-0:00";
     private String lastCoverB64 = "";
+    private String lastPrevCoverB64 = "";
+    private String lastNextCoverB64 = "";
     private int lastProgressPct = 0;
     private boolean lastPlaying = false;
     private boolean lastLiked = false;
@@ -140,8 +143,11 @@ public class MainActivity extends Activity {
             i.putExtra("playing", lastPlaying);
             i.putExtra("liked", lastLiked);
             i.putExtra("progressPct", lastProgressPct);
-            i.putExtra("timeLabel", lastTimeLabel);
+            i.putExtra("elapsedLabel", lastElapsedLabel);
+            i.putExtra("remainLabel", lastRemainLabel);
             i.putExtra("coverB64", lastCoverB64);
+            i.putExtra("prevCoverB64", lastPrevCoverB64);
+            i.putExtra("nextCoverB64", lastNextCoverB64);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(i);
             } else {
@@ -299,14 +305,28 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void updatePlaybackState(final String title, final String artist, final boolean playing, final int progressPct, final String timeLabel, final boolean liked, final String coverB64) {
+        public void updatePlaybackState(
+            final String title,
+            final String artist,
+            final boolean playing,
+            final int progressPct,
+            final String elapsedLabel,
+            final String remainLabel,
+            final boolean liked,
+            final String coverB64,
+            final String prevCoverB64,
+            final String nextCoverB64
+        ) {
             lastTitle = (title != null && !title.isEmpty()) ? title : "SeedWave";
             lastArtist = (artist != null && !artist.isEmpty()) ? artist : "Музыка";
             lastPlaying = playing;
             lastLiked = liked;
             lastProgressPct = progressPct;
-            lastTimeLabel = (timeLabel != null && !timeLabel.isEmpty()) ? timeLabel : "0:00 / 0:00";
+            lastElapsedLabel = (elapsedLabel != null && !elapsedLabel.isEmpty()) ? elapsedLabel : "0:00";
+            lastRemainLabel = (remainLabel != null && !remainLabel.isEmpty()) ? remainLabel : "-0:00";
             if (coverB64 != null) lastCoverB64 = coverB64;
+            if (prevCoverB64 != null) lastPrevCoverB64 = prevCoverB64;
+            if (nextCoverB64 != null) lastNextCoverB64 = nextCoverB64;
             hasTrackLoaded = (title != null && !title.isEmpty());
             if (canOverlay() && hasTrackLoaded) {
                 sendIslandIntent(IslandService.ACTION_UPDATE);

@@ -1413,22 +1413,51 @@ export default function App() {
 
   const isCurrentLiked = Boolean(currentTrack && favoriteHashes.has(currentTrack.hash));
   const currentIslandCover = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] || '' : '';
+  const { prevIslandCover, nextIslandCover } = useMemo(() => {
+    if (!currentTrack || !settings.loadCovers || tracks.length < 2) {
+      return { prevIslandCover: '', nextIslandCover: '' };
+    }
+    const list = activeQueue && activeQueue.length > 0 ? activeQueue : tracks;
+    const idx = list.findIndex((t) => t.hash === currentTrack.hash);
+    if (idx < 0) return { prevIslandCover: '', nextIslandCover: '' };
+    const prevT = list[(idx - 1 + list.length) % list.length];
+    const nextT = list[(idx + 1) % list.length];
+    return {
+      prevIslandCover: prevT ? trackCovers[prevT.hash] || '' : '',
+      nextIslandCover: nextT ? trackCovers[nextT.hash] || '' : '',
+    };
+  }, [currentTrack, settings.loadCovers, tracks, activeQueue, trackCovers]);
+
   useEffect(() => {
     const androidBridge = (window as any).SeedWaveAndroid;
     if (androidBridge && typeof androidBridge.updatePlaybackState === 'function') {
       const pct = duration > 0 ? Math.min(100, Math.max(0, Math.round((currentTime / duration) * 100))) : 0;
-      const timeLabel = `${formatTime(currentTime)} / ${formatTime(duration)}`;
+      const elapsedLabel = formatTime(currentTime);
+      const remainLabel = `-${formatTime(Math.max(0, duration - currentTime))}`;
       androidBridge.updatePlaybackState(
         currentTrack?.title || '',
         currentTrack?.artist || '',
         Boolean(isPlaying),
         pct,
-        timeLabel,
+        elapsedLabel,
+        remainLabel,
         isCurrentLiked,
-        currentIslandCover
+        currentIslandCover,
+        prevIslandCover,
+        nextIslandCover
       );
     }
-  }, [currentTrack?.title, currentTrack?.artist, isPlaying, isCurrentLiked, currentIslandCover, Math.floor(currentTime), Math.floor(duration)]);
+  }, [
+    currentTrack?.title,
+    currentTrack?.artist,
+    isPlaying,
+    isCurrentLiked,
+    currentIslandCover,
+    prevIslandCover,
+    nextIslandCover,
+    Math.floor(currentTime),
+    Math.floor(duration),
+  ]);
 
   // Media Session API
   useEffect(() => {

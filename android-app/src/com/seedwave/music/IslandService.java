@@ -1,23 +1,24 @@
 package com.seedwave.music;
 
-import android.animation.ObjectAnimator;
-import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -33,7 +34,6 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -48,12 +48,12 @@ public class IslandService extends Service {
     private static final String CHANNEL_ID = "seedwave_island_channel";
     private static final int NOTIF_ID = 1007;
 
-    private static final int STATE_DOT = 0;      // Compact circle near front camera
-    private static final int STATE_PILL = 1;     // Dynamic Island pill (Dislike, Pause, Like)
-    private static final int STATE_EXPANDED = 2; // Full animated Mini-Player (opens on Hold)
+    private static final int STATE_DOT = 0;      // Camera dot with cover + cover-to-orange gradient border + wide touch radius
+    private static final int STATE_PILL = 1;     // Compact pill (Dislike, Pause/Play, Like)
+    private static final int STATE_EXPANDED = 2; // 3D Cover-Flow + Waveform Mini-Player (opens on Hold)
 
     private static final long AUTO_HIDE_PILL_MS = 4500;
-    private static final long AUTO_HIDE_EXPANDED_MS = 10000;
+    private static final long AUTO_HIDE_EXPANDED_MS = 12000;
     private static final long LONG_PRESS_MS = 380;
 
     private WindowManager wm;
@@ -62,42 +62,49 @@ public class IslandService extends Service {
 
     private LinearLayout rootCard;
 
-    // State 0: Camera dot with generous touch hitbox
+    // State 0: Camera dot with huge touch radius & album cover + gradient edge
     private FrameLayout dotHitbox;
-    private FrameLayout dotCircle;
-    private TextView dotInner;
+    private ImageView dotCoverView;
 
-    // State 1: Compact pill (NO prev/next buttons — swipe left/right instead! Has Dislike, Play/Pause, Like)
+    // State 1: Compact pill
     private LinearLayout pillRow;
+    private ImageView pillCoverView;
     private TextView txtPillTitle;
     private TextView txtPillArtist;
     private TextView btnPillPlay;
     private TextView btnPillLike;
 
-    // State 2: Full Animated Mini-Player (Desktop style)
+    // State 2: Expanded 3D Cover-Flow + Waveform Widget (matches desktop modal!)
     private LinearLayout expandedBox;
-    private ImageView expCoverImg;
-    private ObjectAnimator coverSpinAnim;
-    private View[] eqBars = new View[5];
+    private ImageView cfPrevImg;
+    private ImageView cfCurrImg;
+    private ImageView cfNextImg;
+    private TextView cfCurrTitle;
+    private TextView cfCurrArtist;
+
     private TextView txtExpTitle;
     private TextView txtExpArtist;
-    private TextView txtExpTime;
-    private View progressFill;
+    private TextView txtExpElapsed;
+    private TextView txtExpRemain;
+    private WaveformBarView waveformView;
     private TextView btnExpPlay;
     private TextView btnExpLike;
 
     private String currentTitle = "SeedWave";
     private String currentArtist = "Музыка";
-    private String currentTimeLabel = "0:00 / 0:00";
+    private String currentElapsedLabel = "0:00";
+    private String currentRemainLabel = "-0:00";
     private String currentCoverB64 = "";
-    private String renderedCoverHash = "";
+    private String prevCoverB64 = "";
+    private String nextCoverB64 = "";
+    private String renderedCoverKey = "";
+    private String renderedSideKey = "";
     private int currentProgressPct = 0;
     private boolean currentPlaying = false;
     private boolean currentLiked = false;
 
     private int islandState = STATE_PILL;
     private boolean isAdded = false;
-    private int eqPhase = 0;
 
     private final Runnable autoCollapseRunnable = new Runnable() {
         @Override
@@ -105,24 +112,6 @@ public class IslandService extends Service {
             if (isAdded && islandState != STATE_DOT) {
                 setIslandState(STATE_DOT);
             }
-        }
-    };
-
-    private final Runnable eqAnimRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!isAdded || islandState != STATE_EXPANDED) return;
-            eqPhase++;
-            for (int i = 0; i < eqBars.length; i++) {
-                if (eqBars[i] == null) continue;
-                int hDp = currentPlaying
-                    ? (6 + (int) (Math.abs(Math.sin((eqPhase * 0.45) + i * 1.15)) * 16))
-                    : 4;
-                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) eqBars[i].getLayoutParams();
-                lp.height = dp(hDp);
-                eqBars[i].setLayoutParams(lp);
-            }
-            handler.postDelayed(this, 90);
         }
     };
 
@@ -200,29 +189,10 @@ public class IslandService extends Service {
         return btn;
     }
 
-    private TextView makePillAction(String label, String bgHex, String strokeHex, String textHex, final View.OnClickListener click) {
-        TextView btn = new TextView(this);
-        btn.setText(label);
-        btn.setTextColor(Color.parseColor(textHex));
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setGravity(Gravity.CENTER);
-        btn.setPadding(dp(10), dp(8), dp(10), dp(8));
-        btn.setBackground(roundedBg(bgHex, 12, strokeHex, 1));
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                scheduleAutoCollapse();
-                click.onClick(v);
-            }
-        });
-        return btn;
-    }
-
-    // Rock-solid gesture listener:
+    // Gesture handler:
     // - Swipe Left -> Next track
     // - Swipe Right -> Previous track
-    // - Hold (380ms) -> Open full animated Mini-Player
+    // - Hold (380ms) -> Open full 3D Cover-Flow Mini-Player
     // - Single Tap -> Open SeedWave app
     private View.OnTouchListener createIslandTouchListener() {
         return new View.OnTouchListener() {
@@ -263,7 +233,7 @@ public class IslandService extends Service {
                     case MotionEvent.ACTION_MOVE: {
                         float dx = ev.getRawX() - downX;
                         float dy = ev.getRawY() - downY;
-                        if (!swiped && Math.abs(dx) > dp(28) && Math.abs(dx) > Math.abs(dy)) {
+                        if (!swiped && Math.abs(dx) > dp(26) && Math.abs(dx) > Math.abs(dy)) {
                             swiped = true;
                             handler.removeCallbacks(holdRunnable);
                             if (dx < 0) {
@@ -276,7 +246,7 @@ public class IslandService extends Service {
                             } else {
                                 scheduleAutoCollapse();
                             }
-                        } else if (Math.abs(dy) > dp(28)) {
+                        } else if (Math.abs(dy) > dp(30)) {
                             handler.removeCallbacks(holdRunnable);
                         }
                         return true;
@@ -285,7 +255,6 @@ public class IslandService extends Service {
                     case MotionEvent.ACTION_UP:
                         handler.removeCallbacks(holdRunnable);
                         if (!swiped && !longPressFired) {
-                            // Single tap -> open SeedWave app!
                             openMainApp();
                         }
                         return true;
@@ -306,55 +275,42 @@ public class IslandService extends Service {
 
         rootCard = new LinearLayout(this);
         rootCard.setOrientation(LinearLayout.VERTICAL);
-        rootCard.setGravity(Gravity.CENTER);
-        if (Build.VERSION.SDK_INT >= 21) rootCard.setElevation(dp(16));
+        rootCard.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        // ===== STATE 0: COMPACT CAMERA DOT (generous 64x44dp touch hitbox so taps & swipes ALWAYS register!) =====
+        // ===== STATE 0: CAMERA DOT (positioned high at camera, HUGE 124x76dp transparent touch radius!) =====
         dotHitbox = new FrameLayout(this);
-        dotHitbox.setLayoutParams(new LinearLayout.LayoutParams(dp(72), dp(44)));
+        dotHitbox.setLayoutParams(new LinearLayout.LayoutParams(dp(124), dp(76)));
         dotHitbox.setBackgroundColor(Color.TRANSPARENT);
         dotHitbox.setOnTouchListener(islandTouch);
 
-        dotCircle = new FrameLayout(this);
-        FrameLayout.LayoutParams dcLp = new FrameLayout.LayoutParams(dp(36), dp(36));
-        dcLp.gravity = Gravity.CENTER;
-        dotCircle.setLayoutParams(dcLp);
-        dotCircle.setBackground(roundedBg("#F50A090E", 18, "#FF4D1A", 2));
-
-        dotInner = new TextView(this);
-        dotInner.setText("SW");
-        dotInner.setTextColor(Color.parseColor("#FF7A45"));
-        dotInner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-        dotInner.setTypeface(Typeface.DEFAULT_BOLD);
-        dotInner.setGravity(Gravity.CENTER);
-        dotCircle.addView(dotInner, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        dotHitbox.addView(dotCircle);
+        dotCoverView = new ImageView(this);
+        FrameLayout.LayoutParams dcLp = new FrameLayout.LayoutParams(dp(38), dp(38));
+        dcLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        dcLp.topMargin = dp(4);
+        dotCoverView.setLayoutParams(dcLp);
+        dotCoverView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        dotHitbox.addView(dotCoverView);
         rootCard.addView(dotHitbox);
 
-        // ===== STATE 1: COMPACT PILL (Dislike + Pause/Play + Like, NO prev/next — swipe left/right!) =====
+        // ===== STATE 1: COMPACT PILL (Cover + Title + Dislike, Pause/Play, Like) =====
         pillRow = new LinearLayout(this);
         pillRow.setOrientation(LinearLayout.HORIZONTAL);
         pillRow.setGravity(Gravity.CENTER_VERTICAL);
         pillRow.setPadding(dp(10), dp(7), dp(10), dp(7));
-        pillRow.setBackground(roundedBg("#F5100E14", 24, "#CCFF4D1A", 1));
+        pillRow.setBackground(roundedBg("#F5120F15", 24, "#CCFF4D1A", 1));
+        if (Build.VERSION.SDK_INT >= 21) pillRow.setElevation(dp(14));
 
-        TextView badge = new TextView(this);
-        badge.setText("SW");
-        badge.setTextColor(Color.WHITE);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setGravity(Gravity.CENTER);
-        badge.setBackground(roundedBg("#FF4D1A", 15, null, 0));
-        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(30), dp(30));
-        badgeLp.setMargins(0, 0, dp(8), 0);
-        badge.setLayoutParams(badgeLp);
-        badge.setOnTouchListener(islandTouch);
-        pillRow.addView(badge);
+        pillCoverView = new ImageView(this);
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        pcLp.setMargins(0, 0, dp(8), 0);
+        pillCoverView.setLayoutParams(pcLp);
+        pillCoverView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        pillCoverView.setOnTouchListener(islandTouch);
+        pillRow.addView(pillCoverView);
 
         LinearLayout infoCol = new LinearLayout(this);
         infoCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(dp(122), LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(dp(124), LinearLayout.LayoutParams.WRAP_CONTENT);
         infoLp.setMargins(0, 0, dp(6), 0);
         infoCol.setLayoutParams(infoLp);
 
@@ -376,7 +332,6 @@ public class IslandService extends Service {
         infoCol.setOnTouchListener(islandTouch);
         pillRow.addView(infoCol);
 
-        // Compact pill buttons: Dislike (-), Play/Pause, Like (♥)
         pillRow.addView(makeRoundBtn("−", 28, "#221F28", "#F87171", 14f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("dislike"); }
         }));
@@ -393,182 +348,239 @@ public class IslandService extends Service {
 
         rootCard.addView(pillRow);
 
-        // ===== STATE 2: FULL ANIMATED MINI-PLAYER (Desktop style, opens on Hold) =====
+        // ===== STATE 2: EXPANDED 3D COVER-FLOW + WAVEFORM MINI-PLAYER (matches desktop screenshot!) =====
         expandedBox = new LinearLayout(this);
         expandedBox.setOrientation(LinearLayout.VERTICAL);
-        expandedBox.setPadding(dp(16), dp(14), dp(16), dp(14));
-        expandedBox.setBackground(roundedBg("#FA110F15", 26, "#CCFF4D1A", 1));
-        expandedBox.setLayoutParams(new LinearLayout.LayoutParams(dp(320), LinearLayout.LayoutParams.WRAP_CONTENT));
-        expandedBox.setOnTouchListener(islandTouch);
+        expandedBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        expandedBox.setPadding(dp(12), dp(12), dp(12), dp(14));
+        expandedBox.setLayoutParams(new LinearLayout.LayoutParams(dp(344), LinearLayout.LayoutParams.WRAP_CONTENT));
+        GradientDrawable expBg = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] { Color.parseColor("#F70F0A08"), Color.parseColor("#FA170E0A"), Color.parseColor("#FA0C0A0D") }
+        );
+        expBg.setCornerRadius(dp(26));
+        expBg.setStroke(dp(1), Color.parseColor("#44FF7A45"));
+        expandedBox.setBackground(expBg);
+        if (Build.VERSION.SDK_INT >= 21) expandedBox.setElevation(dp(20));
 
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        // Top close row
+        FrameLayout topBar = new FrameLayout(this);
+        topBar.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)));
 
-        TextView brand = new TextView(this);
-        brand.setText("SeedWave Мини-плеер");
-        brand.setTextColor(Color.parseColor("#FF7A45"));
-        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        brand.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        topRow.addView(brand);
-
-        TextView btnCollapse = new TextView(this);
-        btnCollapse.setText("Свернуть");
-        btnCollapse.setTextColor(Color.parseColor("#A1A1AA"));
-        btnCollapse.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        btnCollapse.setPadding(dp(8), dp(4), dp(8), dp(4));
-        btnCollapse.setOnClickListener(new View.OnClickListener() {
+        TextView btnMin = new TextView(this);
+        btnMin.setText("Свернуть");
+        btnMin.setTextColor(Color.parseColor("#A1A1AA"));
+        btnMin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        btnMin.setPadding(dp(6), dp(4), dp(6), dp(4));
+        FrameLayout.LayoutParams minLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        minLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        btnMin.setLayoutParams(minLp);
+        btnMin.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { setIslandState(STATE_DOT); }
         });
-        topRow.addView(btnCollapse);
+        topBar.addView(btnMin);
 
-        topRow.addView(makeRoundBtn("X", 26, "#242129", "#A1A1AA", 10f, new View.OnClickListener() {
-            @Override public void onClick(View v) { hideOverlay(); }
-        }));
-        expandedBox.addView(topRow);
+        TextView btnClose = makeRoundBtn("X", 26, "#26222B", "#D4D4D8", 10f, new View.OnClickListener() {
+            @Override public void onClick(View v) { setIslandState(STATE_DOT); }
+        });
+        FrameLayout.LayoutParams clLp = new FrameLayout.LayoutParams(dp(26), dp(26));
+        clLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        btnClose.setLayoutParams(clLp);
+        topBar.addView(btnClose);
+        expandedBox.addView(topBar);
 
-        // Cover art (spinning vinyl disc) + Title/Artist + Live animated EQ bars
-        LinearLayout mediaRow = new LinearLayout(this);
-        mediaRow.setOrientation(LinearLayout.HORIZONTAL);
-        mediaRow.setGravity(Gravity.CENTER_VERTICAL);
-        mediaRow.setPadding(0, dp(12), 0, dp(6));
+        // 3D Cover-Flow Stage (Left Prev Card | Center Main Card | Right Next Card)
+        FrameLayout cfStage = new FrameLayout(this);
+        LinearLayout.LayoutParams cfLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(164));
+        cfLp.setMargins(0, dp(2), 0, dp(10));
+        cfStage.setLayoutParams(cfLp);
+        cfStage.setOnTouchListener(islandTouch);
 
-        expCoverImg = new ImageView(this);
-        LinearLayout.LayoutParams covLp = new LinearLayout.LayoutParams(dp(56), dp(56));
-        covLp.setMargins(0, 0, dp(12), 0);
-        expCoverImg.setLayoutParams(covLp);
-        expCoverImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        expCoverImg.setBackground(roundedBg("#2A1610", 28, "#FF4D1A", 2));
-        mediaRow.addView(expCoverImg);
+        // Prev cover card (left, tilted, darker)
+        cfPrevImg = new ImageView(this);
+        FrameLayout.LayoutParams prevLp = new FrameLayout.LayoutParams(dp(96), dp(116));
+        prevLp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
+        prevLp.leftMargin = dp(18);
+        cfPrevImg.setLayoutParams(prevLp);
+        cfPrevImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cfPrevImg.setAlpha(0.55f);
+        cfPrevImg.setRotation(-6f);
+        cfPrevImg.setBackground(roundedBg("#1B1920", 14, "#33FFFFFF", 1));
+        cfPrevImg.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                scheduleAutoCollapse();
+                MainActivity.dispatchMediaCommand("prev");
+            }
+        });
+        cfStage.addView(cfPrevImg);
 
-        coverSpinAnim = ObjectAnimator.ofFloat(expCoverImg, "rotation", 0f, 360f);
-        coverSpinAnim.setDuration(12000);
-        coverSpinAnim.setRepeatCount(ValueAnimator.INFINITE);
-        coverSpinAnim.setInterpolator(new LinearInterpolator());
+        // Next cover card (right, tilted, darker)
+        cfNextImg = new ImageView(this);
+        FrameLayout.LayoutParams nextLp = new FrameLayout.LayoutParams(dp(96), dp(116));
+        nextLp.gravity = Gravity.CENTER_VERTICAL | Gravity.END;
+        nextLp.rightMargin = dp(18);
+        cfNextImg.setLayoutParams(nextLp);
+        cfNextImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cfNextImg.setAlpha(0.55f);
+        cfNextImg.setRotation(6f);
+        cfNextImg.setBackground(roundedBg("#1B1920", 14, "#33FFFFFF", 1));
+        cfNextImg.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                scheduleAutoCollapse();
+                MainActivity.dispatchMediaCommand("next");
+            }
+        });
+        cfStage.addView(cfNextImg);
 
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        // Center hero cover card (elevated, crisp frame with title & artist underneath!)
+        LinearLayout centerCard = new LinearLayout(this);
+        centerCard.setOrientation(LinearLayout.VERTICAL);
+        centerCard.setPadding(dp(6), dp(6), dp(6), dp(8));
+        centerCard.setBackground(roundedBg("#16151C", 16, "#44FFFFFF", 1));
+        if (Build.VERSION.SDK_INT >= 21) centerCard.setElevation(dp(12));
+        FrameLayout.LayoutParams ccLp = new FrameLayout.LayoutParams(dp(134), dp(156));
+        ccLp.gravity = Gravity.CENTER;
+        centerCard.setLayoutParams(ccLp);
+        centerCard.setOnTouchListener(islandTouch);
+
+        cfCurrImg = new ImageView(this);
+        cfCurrImg.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(108)));
+        cfCurrImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cfCurrImg.setBackground(roundedBg("#261712", 12, null, 0));
+        centerCard.addView(cfCurrImg);
+
+        cfCurrTitle = new TextView(this);
+        cfCurrTitle.setTextColor(Color.WHITE);
+        cfCurrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        cfCurrTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        cfCurrTitle.setSingleLine(true);
+        cfCurrTitle.setEllipsize(TextUtils.TruncateAt.END);
+        cfCurrTitle.setPadding(dp(2), dp(4), dp(2), 0);
+        centerCard.addView(cfCurrTitle);
+
+        cfCurrArtist = new TextView(this);
+        cfCurrArtist.setTextColor(Color.parseColor("#9CA3AF"));
+        cfCurrArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        cfCurrArtist.setSingleLine(true);
+        cfCurrArtist.setEllipsize(TextUtils.TruncateAt.END);
+        cfCurrArtist.setPadding(dp(2), 0, dp(2), 0);
+        centerCard.addView(cfCurrArtist);
+
+        cfStage.addView(centerCard);
+        expandedBox.addView(cfStage);
+
+        // ===== BOTTOM WARM GLASS WIDGET CARD (like screenshot!) =====
+        LinearLayout widgetCard = new LinearLayout(this);
+        widgetCard.setOrientation(LinearLayout.VERTICAL);
+        widgetCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable widgetBg = new GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            new int[] { Color.parseColor("#E6361A0E"), Color.parseColor("#EE1A1210"), Color.parseColor("#F5141216") }
+        );
+        widgetBg.setCornerRadius(dp(20));
+        widgetBg.setStroke(dp(1), Color.parseColor("#44FFFFFF"));
+        widgetCard.setBackground(widgetBg);
+        widgetCard.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Title + Artist on left | Dislike + Like on right
+        LinearLayout wHead = new LinearLayout(this);
+        wHead.setOrientation(LinearLayout.HORIZONTAL);
+        wHead.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout wTitleCol = new LinearLayout(this);
+        wTitleCol.setOrientation(LinearLayout.VERTICAL);
+        wTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         txtExpTitle = new TextView(this);
         txtExpTitle.setTextColor(Color.WHITE);
-        txtExpTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        txtExpTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         txtExpTitle.setTypeface(Typeface.DEFAULT_BOLD);
         txtExpTitle.setSingleLine(true);
         txtExpTitle.setEllipsize(TextUtils.TruncateAt.END);
 
         txtExpArtist = new TextView(this);
-        txtExpArtist.setTextColor(Color.parseColor("#A1A1AA"));
-        txtExpArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        txtExpArtist.setTextColor(Color.parseColor("#B4A9A3"));
+        txtExpArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         txtExpArtist.setSingleLine(true);
         txtExpArtist.setEllipsize(TextUtils.TruncateAt.END);
-        txtExpArtist.setPadding(0, dp(2), 0, 0);
 
-        titleCol.addView(txtExpTitle);
-        titleCol.addView(txtExpArtist);
-        titleCol.setOnTouchListener(islandTouch);
-        mediaRow.addView(titleCol);
+        wTitleCol.addView(txtExpTitle);
+        wTitleCol.addView(txtExpArtist);
+        wHead.addView(wTitleCol);
 
-        // 5 Animated equalizer bars
-        LinearLayout eqBox = new LinearLayout(this);
-        eqBox.setOrientation(LinearLayout.HORIZONTAL);
-        eqBox.setGravity(Gravity.BOTTOM);
-        LinearLayout.LayoutParams eqBoxLp = new LinearLayout.LayoutParams(dp(28), dp(24));
-        eqBoxLp.setMargins(dp(8), 0, 0, 0);
-        eqBox.setLayoutParams(eqBoxLp);
-        for (int i = 0; i < eqBars.length; i++) {
-            View bar = new View(this);
-            bar.setBackground(roundedBg("#FF4D1A", 2, null, 0));
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(3), dp(6));
-            bLp.setMargins(dp(1), 0, dp(1), 0);
-            bar.setLayoutParams(bLp);
-            eqBars[i] = bar;
-            eqBox.addView(bar);
-        }
-        mediaRow.addView(eqBox);
-        expandedBox.addView(mediaRow);
-
-        // Progress bar
-        FrameLayout progTrack = new FrameLayout(this);
-        progTrack.setBackground(roundedBg("#2A2630", 4, null, 0));
-        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(5));
-        ptLp.setMargins(0, dp(8), 0, dp(4));
-        progTrack.setLayoutParams(ptLp);
-
-        progressFill = new View(this);
-        progressFill.setBackground(roundedBg("#FF4D1A", 4, null, 0));
-        progTrack.addView(progressFill, new FrameLayout.LayoutParams(dp(2), FrameLayout.LayoutParams.MATCH_PARENT));
-        expandedBox.addView(progTrack);
-
-        txtExpTime = new TextView(this);
-        txtExpTime.setTextColor(Color.parseColor("#8A8A96"));
-        txtExpTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        txtExpTime.setGravity(Gravity.END);
-        expandedBox.addView(txtExpTime);
-
-        // Full controls row: Dislike, Prev, Play/Pause, Next, Like
-        LinearLayout ctrlRow = new LinearLayout(this);
-        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
-        ctrlRow.setGravity(Gravity.CENTER);
-        ctrlRow.setPadding(0, dp(8), 0, dp(10));
-
-        ctrlRow.addView(makeRoundBtn("−", 36, "#242129", "#F87171", 16f, new View.OnClickListener() {
+        wHead.addView(makeRoundBtn("−", 32, "#282226", "#F87171", 15f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("dislike"); }
         }));
 
-        ctrlRow.addView(makeRoundBtn("<<", 40, "#242129", "#FFFFFF", 12f, new View.OnClickListener() {
+        btnExpLike = makeRoundBtn("♥", 34, "#282226", "#EC4899", 14f, new View.OnClickListener() {
+            @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("like"); }
+        });
+        wHead.addView(btnExpLike);
+        widgetCard.addView(wHead);
+
+        // Waveform bar visualization (like screenshot: white played bars + dark unplayed bars!)
+        waveformView = new WaveformBarView(this);
+        LinearLayout.LayoutParams wfLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30));
+        wfLp.setMargins(0, dp(10), 0, dp(4));
+        waveformView.setLayoutParams(wfLp);
+        widgetCard.addView(waveformView);
+
+        // Time row (0:23 ... -4:08)
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        txtExpElapsed = new TextView(this);
+        txtExpElapsed.setTextColor(Color.parseColor("#9A928E"));
+        txtExpElapsed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        txtExpElapsed.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        timeRow.addView(txtExpElapsed);
+
+        txtExpRemain = new TextView(this);
+        txtExpRemain.setTextColor(Color.parseColor("#9A928E"));
+        txtExpRemain.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        txtExpRemain.setGravity(Gravity.END);
+        timeRow.addView(txtExpRemain);
+        widgetCard.addView(timeRow);
+
+        // Controls row: <<  [BIG WHITE PLAY/PAUSE]  >>   [Открыть]
+        LinearLayout ctrlRow = new LinearLayout(this);
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+        ctrlRow.setPadding(0, dp(8), 0, 0);
+
+        ctrlRow.addView(makeRoundBtn("<<", 38, "#00000000", "#FFFFFF", 13f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("prev"); }
         }));
 
-        btnExpPlay = makeRoundBtn(">", 50, "#FF4D1A", "#FFFFFF", 15f, new View.OnClickListener() {
+        btnExpPlay = makeRoundBtn(">", 46, "#FFFFFF", "#09090B", 16f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("toggle"); }
         });
-        LinearLayout.LayoutParams playLp = (LinearLayout.LayoutParams) btnExpPlay.getLayoutParams();
-        playLp.setMargins(dp(10), 0, dp(10), 0);
-        btnExpPlay.setLayoutParams(playLp);
+        LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) btnExpPlay.getLayoutParams();
+        pLp.setMargins(dp(8), 0, dp(8), 0);
+        btnExpPlay.setLayoutParams(pLp);
         ctrlRow.addView(btnExpPlay);
 
-        ctrlRow.addView(makeRoundBtn(">>", 40, "#242129", "#FFFFFF", 12f, new View.OnClickListener() {
+        ctrlRow.addView(makeRoundBtn(">>", 38, "#00000000", "#FFFFFF", 13f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("next"); }
         }));
 
-        btnExpLike = makeRoundBtn("♥", 36, "#242129", "#A1A1AA", 15f, new View.OnClickListener() {
-            @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("like"); }
-        });
-        ctrlRow.addView(btnExpLike);
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        ctrlRow.addView(spacer);
 
-        expandedBox.addView(ctrlRow);
-
-        // Bottom row: Не моё | Открыть | Любимое
-        LinearLayout bottomRow = new LinearLayout(this);
-        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-        bottomRow.setGravity(Gravity.CENTER);
-
-        TextView bDis = makePillAction("Не моё", "#1F1B24", "#3B2830", "#F87171", new View.OnClickListener() {
-            @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("dislike"); }
-        });
-        LinearLayout.LayoutParams bDisLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bDisLp.setMargins(0, 0, dp(6), 0);
-        bDis.setLayoutParams(bDisLp);
-        bottomRow.addView(bDis);
-
-        TextView bOpen = makePillAction("Открыть", "#28232E", "#4A4256", "#FFFFFF", new View.OnClickListener() {
+        TextView btnOpen = new TextView(this);
+        btnOpen.setText("Открыть");
+        btnOpen.setTextColor(Color.WHITE);
+        btnOpen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        btnOpen.setTypeface(Typeface.DEFAULT_BOLD);
+        btnOpen.setPadding(dp(14), dp(8), dp(14), dp(8));
+        btnOpen.setBackground(roundedBg("#2A2220", 16, "#55FF7A45", 1));
+        btnOpen.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openMainApp(); }
         });
-        LinearLayout.LayoutParams bOpenLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f);
-        bOpenLp.setMargins(0, 0, dp(6), 0);
-        bOpen.setLayoutParams(bOpenLp);
-        bottomRow.addView(bOpen);
+        ctrlRow.addView(btnOpen);
 
-        TextView bLike = makePillAction("Любимое", "#1F1B24", "#4A2538", "#F472B6", new View.OnClickListener() {
-            @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("like"); }
-        });
-        LinearLayout.LayoutParams bLikeLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bLike.setLayoutParams(bLikeLp);
-        bottomRow.addView(bLike);
-
-        expandedBox.addView(bottomRow);
+        widgetCard.addView(ctrlRow);
+        expandedBox.addView(widgetCard);
         rootCard.addView(expandedBox);
 
         int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -587,53 +599,124 @@ public class IslandService extends Service {
         }
         params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         params.x = 0;
-        params.y = dp(24);
+        params.y = dp(4);
     }
 
-    private Bitmap makeCircularBitmap(Bitmap src) {
-        int size = Math.min(src.getWidth(), src.getHeight());
-        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+    private Bitmap decodeBase64Bitmap(String b64) {
+        if (b64 == null || b64.isEmpty()) return null;
+        try {
+            int comma = b64.indexOf(',');
+            String raw = comma >= 0 ? b64.substring(comma + 1) : b64;
+            byte[] bytes = Base64.decode(raw, Base64.DEFAULT);
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // Extracts dominant top color from cover bitmap
+    private int extractTopColor(Bitmap bmp) {
+        if (bmp == null) return Color.parseColor("#FB923C");
+        long r = 0, g = 0, b = 0, count = 0;
+        int w = bmp.getWidth();
+        int h = Math.max(1, bmp.getHeight() / 2);
+        int stepX = Math.max(1, w / 12);
+        int stepY = Math.max(1, h / 8);
+        for (int y = 0; y < h; y += stepY) {
+            for (int x = 0; x < w; x += stepX) {
+                int px = bmp.getPixel(x, y);
+                r += Color.red(px);
+                g += Color.green(px);
+                b += Color.blue(px);
+                count++;
+            }
+        }
+        if (count == 0) return Color.parseColor("#FB923C");
+        int rr = (int) Math.min(255, (r / count) + 35);
+        int gg = (int) Math.min(255, (g / count) + 35);
+        int bb = (int) Math.min(255, (b / count) + 35);
+        return Color.rgb(rr, gg, bb);
+    }
+
+    // Draws circular cover with a vertical gradient glowing border: TOP = cover color -> BOTTOM = SeedWave Orange (#FF4D1A)
+    private Bitmap makeGradientRingCircle(Bitmap src, int sizePx) {
+        Bitmap out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(out);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        Rect srcRect = new Rect((src.getWidth() - size) / 2, (src.getHeight() - size) / 2, (src.getWidth() + size) / 2, (src.getHeight() + size) / 2);
-        RectF dstRect = new RectF(0, 0, size, size);
-        canvas.drawOval(dstRect, paint);
-        paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
-        canvas.drawBitmap(src, srcRect, dstRect, paint);
+        float ringWidth = Math.max(4f, sizePx * 0.085f);
+        int topColor = extractTopColor(src);
+        int bottomColor = Color.parseColor("#FF4D1A");
+
+        // 1. Draw circular cover slightly inset
+        float innerPad = ringWidth * 0.9f;
+        RectF innerRect = new RectF(innerPad, innerPad, sizePx - innerPad, sizePx - innerPad);
+        if (src != null) {
+            Bitmap innerBmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+            Canvas ic = new Canvas(innerBmp);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ic.drawOval(innerRect, p);
+            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            int minS = Math.min(src.getWidth(), src.getHeight());
+            Rect sRect = new Rect((src.getWidth() - minS) / 2, (src.getHeight() - minS) / 2, (src.getWidth() + minS) / 2, (src.getHeight() + minS) / 2);
+            ic.drawBitmap(src, sRect, innerRect, p);
+            canvas.drawBitmap(innerBmp, 0, 0, null);
+            innerBmp.recycle();
+        } else {
+            Paint bgP = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bgP.setShader(new LinearGradient(0, 0, 0, sizePx, Color.parseColor("#2A1610"), Color.parseColor("#0D0B10"), Shader.TileMode.CLAMP));
+            canvas.drawOval(innerRect, bgP);
+        }
+
+        // 2. Draw vertical gradient border ring (top = cover color -> bottom = SeedWave orange!)
+        Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeWidth(ringWidth);
+        ringPaint.setShader(new LinearGradient(0, 0, 0, sizePx, topColor, bottomColor, Shader.TileMode.CLAMP));
+        float half = ringWidth / 2f;
+        canvas.drawOval(new RectF(half, half, sizePx - half, sizePx - half), ringPaint);
         return out;
     }
 
-    private void updateCoverArt() {
-        if (expCoverImg == null) return;
-        String key = currentCoverB64 != null && currentCoverB64.length() > 32
-            ? currentCoverB64.substring(0, 32) + currentCoverB64.length()
-            : "";
-        if (key.equals(renderedCoverHash)) return;
-        renderedCoverHash = key;
-        if (currentCoverB64 == null || currentCoverB64.isEmpty()) {
-            expCoverImg.setImageDrawable(null);
-            return;
-        }
-        try {
-            String rawB64 = currentCoverB64;
-            int comma = rawB64.indexOf(',');
-            if (comma >= 0) rawB64 = rawB64.substring(comma + 1);
-            byte[] decoded = Base64.decode(rawB64, Base64.DEFAULT);
-            Bitmap bmp = BitmapFactory.decodeByteArray(decoded, 0, decoded.length);
-            if (bmp != null) {
-                expCoverImg.setImageBitmap(makeCircularBitmap(bmp));
-            }
-        } catch (Exception ignored) {
-        }
+    private Bitmap makeRoundedRectBitmap(Bitmap src, int radiusPx) {
+        if (src == null) return null;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        RectF r = new RectF(0, 0, w, h);
+        c.drawRoundRect(r, radiusPx, radiusPx, p);
+        p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+        c.drawBitmap(src, 0, 0, p);
+        return out;
     }
 
-    private void syncSpinAnimation() {
-        if (coverSpinAnim == null) return;
-        if (isAdded && islandState == STATE_EXPANDED && currentPlaying) {
-            if (!coverSpinAnim.isStarted()) coverSpinAnim.start();
-            else if (Build.VERSION.SDK_INT >= 19 && coverSpinAnim.isPaused()) coverSpinAnim.resume();
-        } else {
-            if (Build.VERSION.SDK_INT >= 19 && coverSpinAnim.isRunning()) coverSpinAnim.pause();
+    private void updateCoversUi() {
+        String key = currentCoverB64 != null ? (currentCoverB64.length() + ":" + (currentCoverB64.length() > 40 ? currentCoverB64.substring(0, 40) : currentCoverB64)) : "";
+        if (!key.equals(renderedCoverKey)) {
+            renderedCoverKey = key;
+            Bitmap bmp = decodeBase64Bitmap(currentCoverB64);
+            Bitmap ringBmp = makeGradientRingCircle(bmp, dp(38));
+            if (dotCoverView != null) dotCoverView.setImageBitmap(ringBmp);
+            if (pillCoverView != null) pillCoverView.setImageBitmap(ringBmp);
+            if (cfCurrImg != null) {
+                if (bmp != null) cfCurrImg.setImageBitmap(makeRoundedRectBitmap(bmp, 18));
+                else cfCurrImg.setImageDrawable(null);
+            }
+        }
+
+        String sideKey = (prevCoverB64 != null ? prevCoverB64.length() : 0) + "|" + (nextCoverB64 != null ? nextCoverB64.length() : 0);
+        if (!sideKey.equals(renderedSideKey)) {
+            renderedSideKey = sideKey;
+            Bitmap pBmp = decodeBase64Bitmap(prevCoverB64);
+            Bitmap nBmp = decodeBase64Bitmap(nextCoverB64);
+            if (cfPrevImg != null) {
+                if (pBmp != null) cfPrevImg.setImageBitmap(makeRoundedRectBitmap(pBmp, 16));
+                else cfPrevImg.setImageDrawable(null);
+            }
+            if (cfNextImg != null) {
+                if (nBmp != null) cfNextImg.setImageBitmap(makeRoundedRectBitmap(nBmp, 16));
+                else cfNextImg.setImageDrawable(null);
+            }
         }
     }
 
@@ -651,9 +734,9 @@ public class IslandService extends Service {
         if (expandedBox != null) expandedBox.setVisibility(nextState == STATE_EXPANDED ? View.VISIBLE : View.GONE);
 
         if (params != null) {
-            // Keep dot at y=22dp (just below status bar dead zone so taps & swipes ALWAYS register!)
+            // Dot sits back UP around the front camera (y=4dp), while dotHitbox extends 76dp down & 124dp wide so touch ALWAYS works!
             params.x = 0;
-            params.y = (nextState == STATE_DOT) ? dp(22) : (nextState == STATE_PILL ? dp(26) : dp(42));
+            params.y = (nextState == STATE_DOT) ? dp(4) : (nextState == STATE_PILL ? dp(14) : dp(38));
         }
 
         updateUiText();
@@ -662,16 +745,10 @@ public class IslandService extends Service {
                 wm.updateViewLayout(rootCard, params);
                 rootCard.setScaleX(0.92f);
                 rootCard.setScaleY(0.92f);
-                rootCard.animate().scaleX(1f).scaleY(1f).setDuration(170).start();
+                rootCard.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
             } catch (Exception ignored) {
             }
         }
-
-        handler.removeCallbacks(eqAnimRunnable);
-        if (nextState == STATE_EXPANDED) {
-            handler.post(eqAnimRunnable);
-        }
-        syncSpinAnimation();
         scheduleAutoCollapse();
     }
 
@@ -700,8 +777,6 @@ public class IslandService extends Service {
 
     private void hideOverlay() {
         handler.removeCallbacks(autoCollapseRunnable);
-        handler.removeCallbacks(eqAnimRunnable);
-        if (coverSpinAnim != null && coverSpinAnim.isRunning()) coverSpinAnim.cancel();
         if (isAdded && wm != null && rootCard != null) {
             try {
                 wm.removeView(rootCard);
@@ -713,12 +788,6 @@ public class IslandService extends Service {
 
     private void updateUiText() {
         String playIcon = currentPlaying ? "II" : ">";
-        if (dotInner != null) {
-            dotInner.setText(currentPlaying ? "SW" : "II");
-        }
-        if (dotCircle != null) {
-            dotCircle.setBackground(roundedBg("#F50A090E", 18, currentPlaying ? "#FF4D1A" : "#52525B", 2));
-        }
         if (txtPillTitle != null) txtPillTitle.setText(currentTitle);
         if (txtPillArtist != null) txtPillArtist.setText(currentArtist);
         if (btnPillPlay != null) btnPillPlay.setText(playIcon);
@@ -727,25 +796,22 @@ public class IslandService extends Service {
             btnPillLike.setTextColor(Color.parseColor(currentLiked ? "#FFFFFF" : "#A1A1AA"));
         }
 
+        if (cfCurrTitle != null) cfCurrTitle.setText(currentTitle);
+        if (cfCurrArtist != null) cfCurrArtist.setText(currentArtist);
         if (txtExpTitle != null) txtExpTitle.setText(currentTitle);
         if (txtExpArtist != null) txtExpArtist.setText(currentArtist);
-        if (txtExpTime != null) txtExpTime.setText(currentTimeLabel);
+        if (txtExpElapsed != null) txtExpElapsed.setText(currentElapsedLabel);
+        if (txtExpRemain != null) txtExpRemain.setText(currentRemainLabel);
         if (btnExpPlay != null) btnExpPlay.setText(playIcon);
         if (btnExpLike != null) {
-            btnExpLike.setBackground(roundedBg(currentLiked ? "#EC4899" : "#242129", 18, null, 0));
-            btnExpLike.setTextColor(Color.parseColor(currentLiked ? "#FFFFFF" : "#A1A1AA"));
+            btnExpLike.setBackground(roundedBg(currentLiked ? "#EC4899" : "#282226", 17, null, 0));
+            btnExpLike.setTextColor(Color.parseColor(currentLiked ? "#FFFFFF" : "#EC4899"));
+        }
+        if (waveformView != null) {
+            waveformView.setProgressPct(currentProgressPct);
         }
 
-        if (progressFill != null) {
-            int maxW = dp(288);
-            int w = Math.max(dp(2), (maxW * Math.max(0, Math.min(100, currentProgressPct))) / 100);
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) progressFill.getLayoutParams();
-            lp.width = w;
-            progressFill.setLayoutParams(lp);
-        }
-
-        updateCoverArt();
-        syncSpinAnimation();
+        updateCoversUi();
 
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildNotification());
@@ -761,8 +827,11 @@ public class IslandService extends Service {
             if (intent.hasExtra("playing")) currentPlaying = intent.getBooleanExtra("playing", false);
             if (intent.hasExtra("liked")) currentLiked = intent.getBooleanExtra("liked", false);
             if (intent.hasExtra("progressPct")) currentProgressPct = intent.getIntExtra("progressPct", 0);
-            if (intent.hasExtra("timeLabel")) currentTimeLabel = intent.getStringExtra("timeLabel");
+            if (intent.hasExtra("elapsedLabel")) currentElapsedLabel = intent.getStringExtra("elapsedLabel");
+            if (intent.hasExtra("remainLabel")) currentRemainLabel = intent.getStringExtra("remainLabel");
             if (intent.hasExtra("coverB64")) currentCoverB64 = intent.getStringExtra("coverB64");
+            if (intent.hasExtra("prevCoverB64")) prevCoverB64 = intent.getStringExtra("prevCoverB64");
+            if (intent.hasExtra("nextCoverB64")) nextCoverB64 = intent.getStringExtra("nextCoverB64");
 
             if (ACTION_SHOW.equals(act)) {
                 showOverlay();
@@ -792,5 +861,49 @@ public class IslandService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    // Custom Waveform Progress Bar View (matches desktop widget!)
+    private static class WaveformBarView extends View {
+        private final Paint playedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint unplayedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float[] heights = new float[] {
+            0.22f, 0.35f, 0.55f, 0.42f, 0.72f, 0.88f, 0.64f, 0.95f, 0.78f, 0.50f,
+            0.84f, 0.92f, 0.60f, 0.75f, 0.98f, 0.80f, 0.58f, 0.86f, 0.70f, 0.44f,
+            0.66f, 0.90f, 0.76f, 0.54f, 0.82f, 0.94f, 0.68f, 0.48f, 0.74f, 0.86f,
+            0.62f, 0.78f, 0.52f, 0.64f, 0.45f, 0.34f
+        };
+        private int progressPct = 0;
+
+        public WaveformBarView(Context ctx) {
+            super(ctx);
+            playedPaint.setColor(Color.WHITE);
+            unplayedPaint.setColor(Color.parseColor("#524844"));
+        }
+
+        public void setProgressPct(int pct) {
+            this.progressPct = Math.max(0, Math.min(100, pct));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int n = heights.length;
+            float step = (float) w / n;
+            float barW = Math.max(3f, step * 0.54f);
+            float playedCount = (n * progressPct) / 100f;
+
+            for (int i = 0; i < n; i++) {
+                float bh = Math.max(6f, h * heights[i]);
+                float left = i * step + (step - barW) / 2f;
+                float top = (h - bh) / 2f;
+                RectF r = new RectF(left, top, left + barW, top + bh);
+                canvas.drawRoundRect(r, barW / 2f, barW / 2f, i < playedCount ? playedPaint : unplayedPaint);
+            }
+        }
     }
 }
