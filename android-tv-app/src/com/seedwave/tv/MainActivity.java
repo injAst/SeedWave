@@ -1,16 +1,22 @@
 package com.seedwave.tv;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -27,6 +33,7 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "seedwave_tv_prefs";
     private static final String KEY_SERVER_URL = "server_url";
     private static final int VOICE_REQ_CODE = 2026;
+    private static final int AUDIO_PERM_REQ = 2027;
     private static final String[] DEFAULT_CANDIDATES = new String[] {
         "http://192.168.0.232:3001",
         "http://100.104.180.73:3001",
@@ -34,6 +41,7 @@ public class MainActivity extends Activity {
     };
 
     private WebView webView;
+    private SpeechRecognizer speechRecognizer;
     private long lastBackPress = 0;
 
     @Override
@@ -59,7 +67,17 @@ public class MainActivity extends Activity {
         s.setUserAgentString(s.getUserAgentString() + " SeedWaveTVApp/1.0 AndroidTV");
 
         webView.addJavascriptInterface(new TVBridge(), "SeedWaveTV");
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        request.grant(request.getResources());
+                    }
+                });
+            }
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -71,6 +89,18 @@ public class MainActivity extends Activity {
 
         showLoadingScreen();
         discoverAndConnect();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (speechRecognizer != null) {
+            try {
+                speechRecognizer.destroy();
+            } catch (Exception ignored) {
+            }
+            speechRecognizer = null;
+        }
+        super.onDestroy();
     }
 
     private String getSavedServerUrl() {
@@ -186,28 +216,107 @@ public class MainActivity extends Activity {
                 return true;
             }
             if (code == KeyEvent.KEYCODE_SEARCH || code == KeyEvent.KEYCODE_VOICE_ASSIST || code == KeyEvent.KEYCODE_ASSIST) {
-                launchVoiceRecognizer();
+                startVoiceWithPermission();
                 return true;
             }
         }
         return super.dispatchKeyEvent(event);
     }
 
-    private void launchVoiceRecognizer() {
+    private void deliverVoiceText(final String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        final String escaped = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                try {
-                    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
-                    intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Скажи: «Включи мою волну», «Дальше» или название трека...");
-                    startActivityForResult(intent, VOICE_REQ_CODE);
-                } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, "Голосовой ввод не поддерживается на этом ТВ", Toast.LENGTH_SHORT).show();
-                }
+                webView.evaluateJavascript("window.__seedwaveTVVoice && window.__seedwaveTVVoice('" + escaped + "')", null);
             }
         });
+    }
+
+    private void startVoiceWithPermission() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, AUDIO_PERM_REQ);
+                    return;
+                }
+                launchVoiceRecognizerInternal();
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AUDIO_PERM_REQ) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchVoiceRecognizerInternal();
+            } else {
+                Toast.makeText(this, "Нужен доступ к микрофону пульта для голосовых команд", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void launchVoiceRecognizerInternal() {
+        // Tier 1: Direct in-app Android SpeechRecognizer (works on Android TV & YaOS if a system RecognitionService is present)
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            try {
+                if (speechRecognizer != null) {
+                    speechRecognizer.destroy();
+                }
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                    @Override public void onReadyForSpeech(Bundle params) {
+                        Toast.makeText(MainActivity.this, "🎙️ Слушаю... говорите в пульт!", Toast.LENGTH_SHORT).show();
+                    }
+                    @Override public void onBeginningOfSpeech() {}
+                    @Override public void onRmsChanged(float rmsdB) {}
+                    @Override public void onBufferReceived(byte[] buffer) {}
+                    @Override public void onEndOfSpeech() {}
+                    @Override public void onError(int error) {
+                        // Fallback to Intent dialog if inline recognizer fails
+                        launchVoiceIntentFallback();
+                    }
+                    @Override public void onResults(Bundle results) {
+                        ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                        if (matches != null && !matches.isEmpty()) {
+                            deliverVoiceText(matches.get(0));
+                        } else {
+                            Toast.makeText(MainActivity.this, "Не расслышал — попробуй ещё раз", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                    @Override public void onPartialResults(Bundle partialResults) {}
+                    @Override public void onEvent(int eventType, Bundle params) {}
+                });
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                speechRecognizer.startListening(intent);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        // Tier 2: System RecognizerIntent popup
+        launchVoiceIntentFallback();
+    }
+
+    private void launchVoiceIntentFallback() {
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Скажи: «Включи мою волну», «Дальше» или название трека...");
+            if (intent.resolveActivity(getPackageManager()) != null) {
+                startActivityForResult(intent, VOICE_REQ_CODE);
+            } else {
+                Toast.makeText(this, "На этом ТВ нет системного распознавания речи (YaOS отдаёт микрофон только Алисе)", Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Голосовой сервис ТВ недоступен: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -216,11 +325,7 @@ public class MainActivity extends Activity {
         if (requestCode == VOICE_REQ_CODE && resultCode == RESULT_OK && data != null) {
             ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if (matches != null && !matches.isEmpty()) {
-                String text = matches.get(0);
-                if (text != null && !text.trim().isEmpty()) {
-                    String escaped = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
-                    webView.evaluateJavascript("window.__seedwaveTVVoice && window.__seedwaveTVVoice('" + escaped + "')", null);
-                }
+                deliverVoiceText(matches.get(0));
             }
         }
     }
@@ -263,7 +368,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void startVoiceSearch() {
-            launchVoiceRecognizer();
+            startVoiceWithPermission();
         }
     }
 }

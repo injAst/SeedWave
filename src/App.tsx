@@ -4,6 +4,7 @@ import {
   Users,
   Smartphone,
   Monitor,
+  Tv,
   Sparkles,
   HardDrive,
   Play,
@@ -3088,10 +3089,20 @@ export default function App() {
                   return (
                     <div key={d.peerId} className={`device-card ${isMe ? 'me' : ''}`}>
                       <div className="row">
-                        {d.deviceType === 'mobile' ? <Smartphone size={19} color="#ff4d1a" /> : <Monitor size={19} color="#f59e0b" />}
+                        {d.deviceType === 'tv' ? (
+                          <Tv size={19} color="#38bdf8" />
+                        ) : d.deviceType === 'mobile' ? (
+                          <Smartphone size={19} color="#ff4d1a" />
+                        ) : (
+                          <Monitor size={19} color="#f59e0b" />
+                        )}
                         <div>
                           <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                            {d.deviceName} {isMe && '(это)'}
+                            {d.deviceName}{' '}
+                            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>
+                              • {d.deviceType === 'tv' ? 'Телевизор' : d.deviceType === 'mobile' ? 'Телефон' : 'ПК'}
+                            </span>
+                            {isMe && ' (это)'}
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                             {d.playbackState?.trackTitle

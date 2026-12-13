@@ -68,10 +68,10 @@ function base64ToUint8(b64: string): Uint8Array {
   return bytes;
 }
 
-export function detectDeviceInfo(): { deviceName: string; deviceType: 'desktop' | 'mobile' } {
+export function detectDeviceInfo(): { deviceName: string; deviceType: 'desktop' | 'mobile' | 'tv' } {
   const ua = navigator.userAgent || '';
   if (/SeedWaveTVApp|AndroidTV|Android TV|YaOS|SmartTV|BRAVIA|AFT/i.test(ua)) {
-    return { deviceName: 'Яндекс ТВ', deviceType: 'mobile' };
+    return { deviceName: 'Яндекс ТВ', deviceType: 'tv' };
   }
   const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
   if (/iPhone/i.test(ua)) return { deviceName: 'iPhone', deviceType: 'mobile' };
@@ -131,7 +131,7 @@ export function normalizeRoomCode(raw: string): string {
 export class P2PEngine {
   public readonly peerId: string;
   public deviceName: string;
-  public readonly deviceType: 'desktop' | 'mobile';
+  public readonly deviceType: 'desktop' | 'mobile' | 'tv';
   public accountKey: string;
   public authToken: string | null;
 
@@ -384,8 +384,8 @@ export class P2PEngine {
   }
 
   public announceLocalTracks(): void {
-    // Phones act strictly as lightweight consumers (tracks uploaded from phone are seeded by PC servers)
-    if (this.deviceType === 'mobile') {
+    // Phones & TVs act strictly as lightweight consumers (tracks uploaded are seeded by PC servers)
+    if (this.deviceType === 'mobile' || this.deviceType === 'tv') {
       this.sendWS({ type: 'announce', tracks: [] });
       return;
     }

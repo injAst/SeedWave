@@ -114,14 +114,14 @@ export interface DevicePlaybackState {
 export interface LinkedDevice {
   peerId: string;
   deviceName: string;
-  deviceType: 'desktop' | 'mobile';
+  deviceType: 'desktop' | 'mobile' | 'tv';
   playbackState: DevicePlaybackState | null;
 }
 
 export interface RoomMember {
   peerId: string;
   deviceName: string;
-  deviceType: 'desktop' | 'mobile';
+  deviceType: 'desktop' | 'mobile' | 'tv';
 }
 
 export interface RoomMessage {

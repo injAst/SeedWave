@@ -582,7 +582,7 @@ function applyClusterRoomUpdate(originNodeId, remoteRoom, excludeWs = null) {
         room.remoteMembers.set(m.peerId, {
           peerId: m.peerId,
           deviceName: m.deviceName || 'Устройство',
-          deviceType: m.deviceType === 'mobile' ? 'mobile' : 'desktop',
+          deviceType: m.deviceType === 'tv' ? 'tv' : m.deviceType === 'mobile' ? 'mobile' : 'desktop',
           nodeId: originNodeId,
         });
       }
@@ -1900,7 +1900,7 @@ wss.on('connection', (ws) => {
         authToken: authedUser ? rawToken : null,
         userId: authedUser ? authedUser.id : null,
         deviceName: authedUser ? authedUser.displayName : String(msg.deviceName || 'Устройство').slice(0, 48),
-        deviceType: msg.deviceType === 'mobile' ? 'mobile' : 'desktop',
+        deviceType: msg.deviceType === 'tv' ? 'tv' : msg.deviceType === 'mobile' ? 'mobile' : 'desktop',
         accountKey,
         roomCode: null,
         seeding: new Set(),
