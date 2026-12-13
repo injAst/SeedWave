@@ -1,0 +1,183 @@
+export type VibeId = 'all' | 'night' | 'focus' | 'chill' | 'energy' | 'rain';
+export type VisualizerMode = 'aurora' | 'radial' | 'bars' | 'mesh';
+export type RepeatMode = 'off' | 'all' | 'one';
+export type WaveCharacter = 'mix' | 'favorites' | 'discovery';
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+  bio: string;
+  avatarDataUrl?: string;
+  createdAt: number;
+}
+
+export interface AppSettings {
+  loadCovers: boolean;
+  enable3DAnimations: boolean;
+  prefetchNextTrack: boolean;
+  autoSeedDownloaded: boolean;
+  ephemeralCache: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  loadCovers: true,
+  enable3DAnimations: true,
+  prefetchNextTrack: true,
+  autoSeedDownloaded: true,
+  ephemeralCache: false,
+};
+
+export interface Artist {
+  id: string;
+  name: string;
+  bio: string;
+  avatarDataUrl?: string;
+  vibe: Exclude<VibeId, 'all'>;
+  createdAt: number;
+  createdBy: string;
+}
+
+export interface Playlist {
+  id: string;
+  space: string;
+  name: string;
+  description: string;
+  coverDataUrl?: string;
+  coverGradient: string;
+  trackHashes: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FavoriteItem {
+  hash: string;
+  addedAt: number;
+}
+
+export interface TrackMeta {
+  hash: string;
+  title: string;
+  artist: string;
+  artistId?: string;
+  duration: number;
+  size: number;
+  mimeType: string;
+  chunkSize: number;
+  totalChunks: number;
+  vibe: Exclude<VibeId, 'all'>;
+  bpm: number;
+  coverGradient: string;
+  hasCover?: boolean;
+  coverHash?: string;
+  waveformPeaks: number[];
+  isDemo?: boolean;
+  origin?: 'local' | 'downloaded' | 'demo';
+}
+
+export interface SwarmTrack extends TrackMeta {
+  seeders: string[];
+  seedsCount: number;
+  peersCount: number;
+}
+
+export interface TransferProgress {
+  hash: string;
+  receivedChunks: number;
+  totalChunks: number;
+  speedBps: number;
+  transport: 'webrtc' | 'relay' | 'local';
+  fromPeerId?: string;
+}
+
+export interface P2PTelemetry {
+  onlinePeers: number;
+  activeRtcPeers: number;
+  downloadBps: number;
+  uploadBps: number;
+  totalUploadedBytes: number;
+  totalDownloadedBytes: number;
+  seededCount: number;
+  wsConnected: boolean;
+}
+
+export interface DevicePlaybackState {
+  trackHash: string | null;
+  trackTitle?: string;
+  trackArtist?: string;
+  position: number;
+  duration: number;
+  isPlaying: boolean;
+  updatedAt: number;
+}
+
+export interface LinkedDevice {
+  peerId: string;
+  deviceName: string;
+  deviceType: 'desktop' | 'mobile';
+  playbackState: DevicePlaybackState | null;
+}
+
+export interface RoomMember {
+  peerId: string;
+  deviceName: string;
+  deviceType: 'desktop' | 'mobile';
+}
+
+export interface RoomMessage {
+  id: string;
+  from: string;
+  text: string;
+  ts: number;
+  system?: boolean;
+}
+
+export interface RoomState {
+  code: string;
+  name: string;
+  hostPeerId: string;
+  hasPassword: boolean;
+  isPrivate: boolean;
+  onlyHostControls: boolean;
+  maxMembers: number;
+  members: RoomMember[];
+  currentTrackHash: string | null;
+  isPlaying: boolean;
+  position: number;
+  updatedAt: number;
+  syncNonce?: number;
+  queue: string[];
+  messages: RoomMessage[];
+}
+
+export interface RoomSummary {
+  code: string;
+  name: string;
+  membersCount: number;
+  maxMembers: number;
+  hasPassword: boolean;
+  onlyHostControls: boolean;
+  currentTrackHash: string | null;
+  isPlaying: boolean;
+}
+
+export interface FloatingReaction {
+  id: string;
+  emoji: string;
+  from: string;
+  x: number;
+}
+
+export interface MusicalPostcard {
+  id: string;
+  trackHash: string;
+  trackTitle: string;
+  trackArtist: string;
+  startTime: number;
+  endTime: number;
+  message: string;
+  author: string;
+  theme: 'aurora' | 'sunset' | 'midnight' | 'emerald';
+  coverGradient: string;
+  createdAt: number;
+}

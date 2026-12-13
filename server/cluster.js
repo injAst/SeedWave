@@ -1,0 +1,263 @@
+import { execFile } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+
+/**
+ * SeedWave Multi-Node Mesh Cluster Engine
+ * Automatically discovers other SeedWave nodes on Tailscale (and configured bootstrap peers),
+ * synchronizes accounts, playlists, favorites, dislikes, artists, covers, and replicates
+ * audio library tracks across all online nodes so the app keeps working even if any PC shuts down.
+ */
+export function createClusterManager(ctx) {
+  const {
+    PORT,
+    DATA_DIR,
+    getLocalIPs,
+    getStores,
+    mergeRemoteState,
+    hasLibraryFile,
+    saveLibraryTrackFromPeer,
+    broadcastAll,
+  } = ctx;
+
+  const PEERS_FILE = path.join(DATA_DIR, 'cluster_peers.json');
+  const nodeId = `node-${Math.random().toString(36).slice(2, 10)}`;
+
+  // Known peer base URLs (e.g. "http://100.104.180.73:3001")
+  let configuredPeers = new Set();
+  const onlineNodes = new Map(); // url -> { url, nodeId, hostname, tracksCount, lastSeen, latencyMs }
+  const syncingHashes = new Set();
+  let lastSyncAt = 0;
+
+  function loadConfiguredPeers() {
+    try {
+      if (fs.existsSync(PEERS_FILE)) {
+        const list = JSON.parse(fs.readFileSync(PEERS_FILE, 'utf-8'));
+        if (Array.isArray(list)) {
+          for (const u of list) {
+            const norm = normalizePeerUrl(u);
+            if (norm) configuredPeers.add(norm);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    if (process.env.SEEDWAVE_CLUSTER_PEERS) {
+      for (const raw of process.env.SEEDWAVE_CLUSTER_PEERS.split(',')) {
+        const norm = normalizePeerUrl(raw);
+        if (norm) configuredPeers.add(norm);
+      }
+    }
+  }
+
+  function saveConfiguredPeers() {
+    try {
+      fs.writeFileSync(PEERS_FILE, JSON.stringify(Array.from(configuredPeers), null, 2), 'utf-8');
+    } catch {
+      // ignore
+    }
+  }
+
+  function normalizePeerUrl(raw) {
+    const s = String(raw || '').trim().replace(/\/+$/, '');
+    if (!s) return null;
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.includes(':')) return `http://${s}`;
+    return `http://${s}:${PORT}`;
+  }
+
+  function isSelfUrl(url) {
+    try {
+      const parsed = new URL(url);
+      const host = parsed.hostname;
+      if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+      const myIps = getLocalIPs();
+      return myIps.includes(host) && Number(parsed.port || 80) === PORT;
+    } catch {
+      return true;
+    }
+  }
+
+  function discoverTailscalePeers() {
+    return new Promise((resolve) => {
+      const candidates = [
+        'C:\\Program Files\\Tailscale\\tailscale.exe',
+        'tailscale',
+      ];
+      let tried = 0;
+
+      const tryNext = () => {
+        if (tried >= candidates.length) return resolve([]);
+        const bin = candidates[tried++];
+        execFile(bin, ['status', '--json'], { timeout: 4000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+          if (err || !stdout) return tryNext();
+          try {
+            const data = JSON.parse(stdout);
+            const peers = [];
+            const selfIps = new Set(data?.Self?.TailscaleIPs || []);
+            const peerMap = data?.Peer || {};
+            for (const p of Object.values(peerMap)) {
+              if (!p || !p.Online) continue;
+              const ipv4 = (p.TailscaleIPs || []).find((ip) => /^\d+\.\d+\.\d+\.\d+$/.test(ip));
+              if (ipv4 && !selfIps.has(ipv4)) {
+                peers.push(`http://${ipv4}:${PORT}`);
+              }
+            }
+            resolve(peers);
+          } catch {
+            resolve([]);
+          }
+        });
+      };
+      tryNext();
+    });
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function replicateMissingTracks(peerUrl, remoteLibraryTracks) {
+    if (!remoteLibraryTracks || typeof remoteLibraryTracks !== 'object') return;
+    for (const [hash, meta] of Object.entries(remoteLibraryTracks)) {
+      if (!hash || !meta || meta.isDemo) continue;
+      if (hasLibraryFile(hash) || syncingHashes.has(hash)) continue;
+      syncingHashes.add(hash);
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
+        const res = await fetch(`${peerUrl}/api/library/audio/${encodeURIComponent(hash)}`, {
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (res.ok) {
+          const arrBuf = await res.arrayBuffer();
+          const buf = Buffer.from(arrBuf);
+          if (buf.length > 0) {
+            saveLibraryTrackFromPeer(hash, meta, buf);
+            console.log(`🔄 [Cluster] Replicated track "${meta.title}" from ${peerUrl}`);
+          }
+        }
+      } catch {
+        // will retry on next sync cycle
+      } finally {
+        syncingHashes.delete(hash);
+      }
+    }
+  }
+
+  async function syncWithPeer(peerUrl) {
+    if (isSelfUrl(peerUrl)) return;
+    const t0 = Date.now();
+    const ping = await fetchJsonWithTimeout(`${peerUrl}/api/cluster/ping`, 3000);
+    if (!ping || !ping.ok || ping.nodeId === nodeId) {
+      onlineNodes.delete(peerUrl);
+      return;
+    }
+
+    const latencyMs = Date.now() - t0;
+    onlineNodes.set(peerUrl, {
+      url: peerUrl,
+      nodeId: ping.nodeId,
+      hostname: ping.hostname || peerUrl,
+      tracksCount: Number(ping.tracksCount) || 0,
+      lastSeen: Date.now(),
+      latencyMs,
+    });
+
+    // Discover peers-of-peers (gossip!)
+    if (Array.isArray(ping.knownPeers)) {
+      let addedPeer = false;
+      for (const kp of ping.knownPeers) {
+        const norm = normalizePeerUrl(kp);
+        if (norm && !isSelfUrl(norm) && !configuredPeers.has(norm)) {
+          configuredPeers.add(norm);
+          addedPeer = true;
+        }
+      }
+      if (addedPeer) saveConfiguredPeers();
+    }
+
+    // Pull state snapshot & merge
+    const remoteState = await fetchJsonWithTimeout(`${peerUrl}/api/cluster/state`, 8000);
+    if (remoteState) {
+      const changed = mergeRemoteState(remoteState);
+      if (changed) {
+        broadcastAll();
+      }
+      // Replicate any missing audio files in background
+      replicateMissingTracks(peerUrl, remoteState.libraryTracks).catch(() => {});
+    }
+  }
+
+  async function runSyncCycle() {
+    const tsPeers = await discoverTailscalePeers();
+    const allCandidates = new Set([...configuredPeers, ...tsPeers]);
+    await Promise.all(Array.from(allCandidates).map((url) => syncWithPeer(url)));
+
+    // Prune stale nodes (> 60s unseen)
+    const now = Date.now();
+    for (const [url, info] of onlineNodes.entries()) {
+      if (now - info.lastSeen > 60000) onlineNodes.delete(url);
+    }
+    lastSyncAt = Date.now();
+  }
+
+  function addPeer(rawUrl) {
+    const norm = normalizePeerUrl(rawUrl);
+    if (!norm || isSelfUrl(norm)) return null;
+    configuredPeers.add(norm);
+    saveConfiguredPeers();
+    syncWithPeer(norm).catch(() => {});
+    return norm;
+  }
+
+  function removePeer(rawUrl) {
+    const norm = normalizePeerUrl(rawUrl);
+    if (!norm) return;
+    configuredPeers.delete(norm);
+    onlineNodes.delete(norm);
+    saveConfiguredPeers();
+  }
+
+  function getStatus() {
+    const stores = getStores();
+    return {
+      nodeId,
+      port: PORT,
+      localIps: getLocalIPs(),
+      localTracksCount: Object.keys(stores.libraryTracks || {}).length,
+      onlineNodes: Array.from(onlineNodes.values()),
+      configuredPeers: Array.from(configuredPeers),
+      lastSyncAt,
+    };
+  }
+
+  function start() {
+    loadConfiguredPeers();
+    // Initial sync shortly after boot, then every 20 seconds
+    setTimeout(() => runSyncCycle().catch(() => {}), 3000);
+    setInterval(() => runSyncCycle().catch(() => {}), 20000);
+  }
+
+  return {
+    nodeId,
+    start,
+    runSyncCycle,
+    addPeer,
+    removePeer,
+    getStatus,
+    getOnlinePeerUrls: () => Array.from(onlineNodes.keys()),
+  };
+}

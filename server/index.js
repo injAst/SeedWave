@@ -1,0 +1,1801 @@
+import express from 'express';
+import http from 'http';
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { fileURLToPath } from 'url';
+import { execFile } from 'child_process';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createClusterManager } from './cluster.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DATA_DIR = path.join(__dirname, 'data');
+const LIBRARY_DIR = path.join(DATA_DIR, 'library');
+const LIBRARY_FILES_DIR = path.join(LIBRARY_DIR, 'files');
+const SERVER_SEED_ID = 'server-seed';
+
+const FILES = {
+  postcards: path.join(DATA_DIR, 'postcards.json'),
+  artists: path.join(DATA_DIR, 'artists.json'),
+  playlists: path.join(DATA_DIR, 'playlists.json'),
+  favorites: path.join(DATA_DIR, 'favorites.json'),
+  dislikes: path.join(DATA_DIR, 'dislikes.json'),
+  covers: path.join(DATA_DIR, 'covers.json'),
+  trackBindings: path.join(DATA_DIR, 'track_bindings.json'),
+  users: path.join(DATA_DIR, 'users.json'),
+  sessions: path.join(DATA_DIR, 'sessions.json'),
+  library: path.join(LIBRARY_DIR, 'tracks.json'),
+};
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+if (!fs.existsSync(LIBRARY_FILES_DIR)) {
+  fs.mkdirSync(LIBRARY_FILES_DIR, { recursive: true });
+}
+
+function loadJson(filePath, fallback) {
+  try {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    }
+  } catch (err) {
+    console.error(`Failed to load ${path.basename(filePath)}:`, err);
+  }
+  return fallback;
+}
+
+function saveJson(filePath, data) {
+  try {
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+  } catch (err) {
+    console.error(`Failed to save ${path.basename(filePath)}:`, err);
+  }
+}
+
+const app = express();
+app.use(express.json({ limit: '4mb' }));
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
+
+const PORT = Number(process.env.PORT) || 3001;
+
+// Runtime maps
+const peers = new Map();
+const swarmTracks = new Map();
+const rooms = new Map();
+
+// Persistent stores
+let postcards = loadJson(FILES.postcards, []);
+let artists = loadJson(FILES.artists, []);
+let playlists = loadJson(FILES.playlists, []);
+let favoritesBySpace = loadJson(FILES.favorites, {}); // user:<id> -> [{ hash, addedAt }]
+let dislikesBySpace = loadJson(FILES.dislikes, {}); // user:<id> -> [hash]
+let rawCoversStore = loadJson(FILES.covers, {}); // migrated to { blobs: { coverHash: dataUrl }, refs: { trackHash: coverHash } }
+let trackBindings = loadJson(FILES.trackBindings, {}); // hash -> { artistId, artist, title }
+let users = loadJson(FILES.users, []);
+let sessions = loadJson(FILES.sessions, {}); // token -> { userId, createdAt }
+let libraryTracks = loadJson(FILES.library, {}); // hash -> TrackMeta (persisted audio on disk)
+
+function safeTrackHash(raw) {
+  return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function getLibraryFilePath(hash) {
+  const safe = safeTrackHash(hash);
+  if (!safe) return null;
+  return path.join(LIBRARY_FILES_DIR, `${safe}.bin`);
+}
+
+function registerServerLibraryInSwarm() {
+  let loaded = 0;
+  let dirty = false;
+  for (const [hash, meta] of Object.entries(libraryTracks)) {
+    const filePath = getLibraryFilePath(hash);
+    if (!filePath || !fs.existsSync(filePath)) {
+      delete libraryTracks[hash];
+      dirty = true;
+      continue;
+    }
+    const resolvedCoverHash = trackCoverRefs[hash] || meta.coverHash;
+    const cleanMeta = {
+      ...meta,
+      hash,
+      title: cleanLabel(meta.title) || meta.title,
+      artist: cleanLabel(meta.artist) || meta.artist,
+      hasCover: Boolean(meta.hasCover || resolvedCoverHash),
+      coverHash: resolvedCoverHash || undefined,
+      isDemo: false,
+    };
+    let entry = swarmTracks.get(hash);
+    if (!entry) {
+      entry = { meta: cleanMeta, seeders: new Set([SERVER_SEED_ID]), leechers: new Set() };
+      swarmTracks.set(hash, entry);
+    } else {
+      entry.meta = { ...entry.meta, ...cleanMeta };
+      entry.seeders.add(SERVER_SEED_ID);
+    }
+    loaded++;
+  }
+  if (dirty) {
+    saveJson(FILES.library, libraryTracks);
+  }
+  if (loaded > 0) {
+    console.log(`📚 Loaded ${loaded} persistent track(s) from server library`);
+  }
+}
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+
+function verifyPassword(password, salt, storedHex) {
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const stored = Buffer.from(storedHex, 'hex');
+    if (derived.length !== stored.length) return false;
+    return crypto.timingSafeEqual(derived, stored);
+  } catch {
+    return false;
+  }
+}
+
+function publicUser(u) {
+  return {
+    id: u.id,
+    username: u.username,
+    displayName: u.displayName,
+    bio: u.bio || '',
+    avatarDataUrl: u.avatarDataUrl || undefined,
+    createdAt: u.createdAt,
+  };
+}
+
+function getAuthUserFromToken(token) {
+  if (!token) return null;
+  const sess = sessions[token];
+  if (!sess) return null;
+  const user = users.find((u) => u.id === sess.userId);
+  return user || null;
+}
+
+function getAuthUserFromReq(req) {
+  const header = String(req.headers.authorization || '');
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const user = getAuthUserFromToken(token);
+  return user ? { user, token } : null;
+}
+
+function hashCoverStr(dataUrl) {
+  let h1 = 0xdeadbeef ^ dataUrl.length;
+  let h2 = 0x41c6ce57 ^ dataUrl.length;
+  const step = Math.max(1, Math.floor(dataUrl.length / 2048));
+  for (let i = 0; i < dataUrl.length; i += step) {
+    const ch = dataUrl.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `cov-${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+// Auto-deduplicate legacy flat covers.json on startup into content-addressed { blobs, refs }
+let coverBlobs = {};
+let trackCoverRefs = {};
+if (rawCoversStore && typeof rawCoversStore === 'object' && rawCoversStore.blobs && rawCoversStore.refs) {
+  coverBlobs = rawCoversStore.blobs;
+  trackCoverRefs = rawCoversStore.refs;
+} else if (rawCoversStore && typeof rawCoversStore === 'object') {
+  for (const [trackHash, dataUrl] of Object.entries(rawCoversStore)) {
+    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+      const cHash = hashCoverStr(dataUrl);
+      coverBlobs[cHash] = dataUrl;
+      trackCoverRefs[trackHash] = cHash;
+    }
+  }
+  saveJson(FILES.covers, { blobs: coverBlobs, refs: trackCoverRefs });
+}
+
+function saveCoversStore() {
+  saveJson(FILES.covers, { blobs: coverBlobs, refs: trackCoverRefs });
+}
+
+// Seed persisted server library into swarm immediately on startup
+registerServerLibraryInSwarm();
+
+function getLocalIPs() {
+  const nets = os.networkInterfaces();
+  const candidates = [];
+  for (const name of Object.keys(nets)) {
+    const isVirtual = /vEthernet|WSL|Docker|VMware|VirtualBox|Loopback|ZeroTier|Tailscale/i.test(name);
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        let score = 0;
+        if (!isVirtual) score += 100;
+        if (net.address.startsWith('192.168.')) score += 50;
+        else if (net.address.startsWith('10.')) score += 30;
+        candidates.push({ address: net.address, score });
+      }
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.map((c) => c.address);
+}
+
+function sendJson(ws, data) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(data));
+  }
+}
+
+function cleanLabel(raw) {
+  return String(raw || '')
+    .replace(
+      /\s*[\(\[]\s*(?:https?:\/\/|www\.)?[a-z0-9._-]+\.(?:net|com|ru|org|me|info|cc|su|fm|tv|kz|ua|by|pro|top|club|site|online|xyz|io|gg|ws|mp3)[^\)\]]*[\)\]]/gi,
+      ''
+    )
+    .replace(
+      /(?:\s*[-|_•]\s*|\s+)(?:https?:\/\/|www\.)?[a-z0-9._-]+\.(?:net|com|ru|org|me|info|cc|su|fm|tv|kz|ua|by|pro|top|club|site|online|xyz|io|gg|ws)\b/gi,
+      ''
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const DEMO_TITLES = new Set([
+  'Hyperion Drift',
+  'Midnight Tram & Rain',
+  'Neon Highway (P2P Seed)',
+  'Orbital Glass',
+  'Velvet Rooftop',
+]);
+
+function isDemoTrackMeta(meta) {
+  return Boolean(meta && (meta.isDemo || DEMO_TITLES.has(String(meta.title || '').trim())));
+}
+
+function getSwarmSnapshot() {
+  const tracks = [];
+  for (const [hash, entry] of swarmTracks.entries()) {
+    if (entry.seeders.size === 0 && entry.leechers.size === 0) continue;
+    if (isDemoTrackMeta(entry.meta)) continue;
+    const binding = trackBindings[hash];
+    const resolvedCoverHash = trackCoverRefs[hash] || entry.meta.coverHash;
+    const merged = {
+      ...entry.meta,
+      ...(binding || {}),
+      hasCover: Boolean(entry.meta.hasCover || resolvedCoverHash),
+      coverHash: resolvedCoverHash || undefined,
+    };
+    const meta = {
+      ...merged,
+      title: cleanLabel(merged.title) || merged.title,
+      artist: cleanLabel(merged.artist) || merged.artist,
+    };
+    tracks.push({
+      ...meta,
+      hash,
+      seeders: Array.from(entry.seeders),
+      seedsCount: entry.seeders.size,
+      peersCount: entry.leechers.size,
+    });
+  }
+  tracks.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'ru', { numeric: true }) || a.hash.localeCompare(b.hash));
+  return {
+    type: 'swarm_update',
+    onlinePeers: peers.size,
+    tracks,
+  };
+}
+
+function broadcastSwarm() {
+  const payload = JSON.stringify(getSwarmSnapshot());
+  for (const peer of peers.values()) {
+    if (peer.ws.readyState === WebSocket.OPEN) peer.ws.send(payload);
+  }
+}
+
+function broadcastArtists() {
+  const payload = JSON.stringify({ type: 'artists_update', artists });
+  for (const peer of peers.values()) {
+    if (peer.ws.readyState === WebSocket.OPEN) peer.ws.send(payload);
+  }
+}
+
+function broadcastSpacePlaylists(space) {
+  if (!space) return;
+  const list = playlists.filter((p) => p.space === space);
+  const payload = JSON.stringify({ type: 'playlists_update', space, playlists: list });
+  for (const peer of peers.values()) {
+    if (peer.accountKey === space && peer.ws.readyState === WebSocket.OPEN) {
+      peer.ws.send(payload);
+    }
+  }
+}
+
+function broadcastSpaceFavorites(space) {
+  if (!space || !space.startsWith('user:')) return;
+  const list = favoritesBySpace[space] || [];
+  const payload = JSON.stringify({ type: 'favorites_update', space, favorites: list });
+  for (const peer of peers.values()) {
+    if (peer.accountKey === space && peer.ws.readyState === WebSocket.OPEN) {
+      peer.ws.send(payload);
+    }
+  }
+}
+
+function broadcastSpaceDislikes(space) {
+  if (!space || !space.startsWith('user:')) return;
+  const list = dislikesBySpace[space] || [];
+  const payload = JSON.stringify({ type: 'dislikes_update', space, dislikes: list });
+  for (const peer of peers.values()) {
+    if (peer.accountKey === space && peer.ws.readyState === WebSocket.OPEN) {
+      peer.ws.send(payload);
+    }
+  }
+}
+
+function broadcastAccountDevices(accountKey) {
+  if (!accountKey) return;
+  const devices = [];
+  for (const peer of peers.values()) {
+    if (peer.accountKey === accountKey) {
+      devices.push({
+        peerId: peer.peerId,
+        deviceName: peer.deviceName,
+        deviceType: peer.deviceType,
+        playbackState: peer.playbackState || null,
+      });
+    }
+  }
+  const payload = JSON.stringify({ type: 'devices_update', accountKey, devices });
+  for (const peer of peers.values()) {
+    if (peer.accountKey === accountKey && peer.ws.readyState === WebSocket.OPEN) {
+      peer.ws.send(payload);
+    }
+  }
+}
+
+function serializeRoom(room) {
+  const members = [];
+  for (const pid of room.members) {
+    const p = peers.get(pid);
+    if (p) {
+      members.push({ peerId: p.peerId, deviceName: p.deviceName, deviceType: p.deviceType });
+    }
+  }
+  return {
+    code: room.code,
+    name: room.name,
+    hostPeerId: room.hostPeerId,
+    hasPassword: Boolean(room.password),
+    isPrivate: Boolean(room.isPrivate),
+    onlyHostControls: Boolean(room.onlyHostControls),
+    maxMembers: Number(room.maxMembers) || 0,
+    members,
+    currentTrackHash: room.currentTrackHash,
+    isPlaying: room.isPlaying,
+    position: room.position,
+    updatedAt: room.updatedAt,
+    syncNonce: room.syncNonce || 0,
+    queue: room.queue,
+    messages: room.messages.slice(-40),
+  };
+}
+
+function broadcastRoom(room) {
+  const payload = JSON.stringify({ type: 'room_state', room: serializeRoom(room) });
+  for (const pid of room.members) {
+    const p = peers.get(pid);
+    if (p && p.ws.readyState === WebSocket.OPEN) p.ws.send(payload);
+  }
+}
+
+function broadcastRoomList() {
+  const list = [];
+  for (const room of rooms.values()) {
+    if (room.members.size > 0 && !room.isPrivate) {
+      list.push({
+        code: room.code,
+        name: room.name,
+        membersCount: room.members.size,
+        maxMembers: Number(room.maxMembers) || 0,
+        hasPassword: Boolean(room.password),
+        onlyHostControls: Boolean(room.onlyHostControls),
+        currentTrackHash: room.currentTrackHash,
+        isPlaying: room.isPlaying,
+      });
+    }
+  }
+  const payload = JSON.stringify({ type: 'rooms_list', rooms: list });
+  for (const peer of peers.values()) {
+    if (peer.ws.readyState === WebSocket.OPEN) peer.ws.send(payload);
+  }
+}
+
+function leaveCurrentRoom(peer) {
+  if (!peer.roomCode) return;
+  const room = rooms.get(peer.roomCode);
+  peer.roomCode = null;
+  if (!room) return;
+  room.members.delete(peer.peerId);
+  if (room.members.size === 0) {
+    rooms.delete(room.code);
+  } else {
+    if (room.hostPeerId === peer.peerId) {
+      room.hostPeerId = Array.from(room.members)[0];
+    }
+    broadcastRoom(room);
+  }
+  broadcastRoomList();
+}
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
+function normalizeRoomCode(raw) {
+  const cyrMap = {
+    А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X',
+  };
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[АВЕКМНОРСТХ]/g, (ch) => cyrMap[ch] || ch)
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+// ==================== AUTH API ====================
+
+app.post('/api/auth/register', (req, res) => {
+  const { username, password, displayName } = req.body || {};
+  const cleanUser = String(username || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, '');
+  const cleanPass = String(password || '');
+  const cleanDisplay = String(displayName || username || '').trim().slice(0, 48);
+
+  if (cleanUser.length < 3 || cleanUser.length > 28) {
+    return res.status(400).json({ error: 'Логин должен быть от 3 до 28 символов (латиница, цифры, _ . -)' });
+  }
+  if (cleanPass.length < 4) {
+    return res.status(400).json({ error: 'Пароль должен быть не короче 4 символов' });
+  }
+  if (users.some((u) => u.username === cleanUser)) {
+    return res.status(409).json({ error: 'Такой логин уже занят — выбери другой' });
+  }
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  const passwordHash = hashPassword(cleanPass, salt);
+  const user = {
+    id: `usr-${crypto.randomBytes(6).toString('hex')}`,
+    username: cleanUser,
+    displayName: cleanDisplay || cleanUser,
+    bio: '',
+    avatarDataUrl: undefined,
+    salt,
+    passwordHash,
+    createdAt: Date.now(),
+  };
+  users.push(user);
+  saveJson(FILES.users, users);
+
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions[token] = { userId: user.id, createdAt: Date.now() };
+  saveJson(FILES.sessions, sessions);
+
+  res.status(201).json({ token, user: publicUser(user) });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanPass = String(password || '');
+  const user = users.find((u) => u.username === cleanUser);
+  if (!user || !verifyPassword(cleanPass, user.salt, user.passwordHash)) {
+    return res.status(401).json({ error: 'Неверный логин или пароль' });
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions[token] = { userId: user.id, createdAt: Date.now() };
+  saveJson(FILES.sessions, sessions);
+
+  res.json({ token, user: publicUser(user) });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Не авторизован' });
+  res.json({ user: publicUser(auth.user) });
+});
+
+app.patch('/api/auth/profile', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Не авторизован' });
+  const { displayName, bio, avatarDataUrl, newPassword } = req.body || {};
+  const user = auth.user;
+
+  if (typeof displayName === 'string' && displayName.trim()) {
+    user.displayName = displayName.trim().slice(0, 48);
+  }
+  if (typeof bio === 'string') {
+    user.bio = bio.trim().slice(0, 240);
+  }
+  if (typeof avatarDataUrl === 'string') {
+    user.avatarDataUrl = avatarDataUrl.startsWith('data:image/') ? avatarDataUrl : undefined;
+  }
+  if (typeof newPassword === 'string' && newPassword.length >= 4) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    user.salt = salt;
+    user.passwordHash = hashPassword(newPassword, salt);
+  }
+  saveJson(FILES.users, users);
+  res.json({ user: publicUser(user) });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (auth) {
+    delete sessions[auth.token];
+    saveJson(FILES.sessions, sessions);
+  }
+  res.json({ ok: true });
+});
+
+// ==================== REST API ====================
+
+app.get('/api/network', (_req, res) => {
+  res.json({
+    port: PORT,
+    ips: getLocalIPs(),
+    onlinePeers: peers.size,
+    tracksCount: swarmTracks.size,
+  });
+});
+
+app.get('/api/download/windows-installer', (req, res) => {
+  const ips = getLocalIPs();
+  const tailscaleIp = ips.find((ip) => ip.startsWith('100.'));
+  const lanIp = ips.find((ip) => ip.startsWith('192.168.') || ip.startsWith('10.'));
+  const targetHost = tailscaleIp ? `http://${tailscaleIp}:${PORT}` : lanIp ? `http://${lanIp}:${PORT}` : `http://${req.headers.host || `localhost:${PORT}`}`;
+
+  const installerPath = path.join(ROOT_DIR, 'installer', 'SeedWave-Setup.bat');
+  let script = '';
+  try {
+    script = fs.readFileSync(installerPath, 'utf-8');
+    script = script.replace(/set "SERVER_URL=.*?"/, `set "SERVER_URL=${targetHost}"`);
+  } catch {
+    return res.status(404).json({ error: 'Файл установщика не найден' });
+  }
+
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', 'attachment; filename="SeedWave-Setup.bat"');
+  res.send(Buffer.from(script.replace(/\r?\n/g, '\r\n'), 'utf-8'));
+});
+
+app.get('/api/download/android-apk', (_req, res) => {
+  const apkPath = path.join(ROOT_DIR, 'installer', 'SeedWave.apk');
+  if (!fs.existsSync(apkPath)) {
+    return res.status(404).json({ error: 'APK ещё не собран' });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="SeedWave.apk"');
+  fs.createReadStream(apkPath).pipe(res);
+});
+
+// ==================== CLUSTER MESH & NODE BUNDLE API ====================
+
+app.get('/api/download/node-bundle', (_req, res) => {
+  const bundleDir = path.join(DATA_DIR, 'bundle_cache');
+  const zipPath = path.join(bundleDir, 'seedwave-node.zip');
+  if (!fs.existsSync(bundleDir)) fs.mkdirSync(bundleDir, { recursive: true });
+
+  const stageDir = path.join(bundleDir, 'stage');
+  try {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(stageDir, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(stageDir, 'installer'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT_DIR, 'package.json'), path.join(stageDir, 'package.json'));
+    fs.copyFileSync(path.join(__dirname, 'index.js'), path.join(stageDir, 'server', 'index.js'));
+    fs.copyFileSync(path.join(__dirname, 'cluster.js'), path.join(stageDir, 'server', 'cluster.js'));
+    const instSrc = path.join(ROOT_DIR, 'installer', 'SeedWave-Setup.bat');
+    if (fs.existsSync(instSrc)) {
+      fs.copyFileSync(instSrc, path.join(stageDir, 'installer', 'SeedWave-Setup.bat'));
+    }
+    const distSrc = path.join(ROOT_DIR, 'dist');
+    if (fs.existsSync(distSrc)) {
+      fs.cpSync(distSrc, path.join(stageDir, 'dist'), { recursive: true });
+    }
+    if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+
+    const psCmd = `Compress-Archive -Path '${stageDir.replace(/'/g, "''")}\\*' -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`;
+    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], { timeout: 30000 }, (err) => {
+      fs.rmSync(stageDir, { recursive: true, force: true });
+      if (err || !fs.existsSync(zipPath)) {
+        console.error('Failed to build node bundle:', err);
+        return res.status(500).json({ error: 'Не удалось собрать архив узла SeedWave' });
+      }
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="seedwave-node.zip"');
+      fs.createReadStream(zipPath).pipe(res);
+    });
+  } catch (err) {
+    console.error('Bundle stage error:', err);
+    res.status(500).json({ error: 'Ошибка подготовки архива узла' });
+  }
+});
+
+const clusterManager = createClusterManager({
+  PORT,
+  DATA_DIR,
+  getLocalIPs,
+  getStores: () => ({
+    users,
+    artists,
+    playlists,
+    favoritesBySpace,
+    dislikesBySpace,
+    coverBlobs,
+    trackCoverRefs,
+    trackBindings,
+    postcards,
+    libraryTracks,
+  }),
+  hasLibraryFile: (hash) => {
+    const fp = getLibraryFilePath(hash);
+    return Boolean(fp && fs.existsSync(fp) && libraryTracks[hash]);
+  },
+  saveLibraryTrackFromPeer: (hash, rawMeta, buffer) => {
+    const safe = safeTrackHash(hash);
+    const fp = getLibraryFilePath(safe);
+    if (!safe || !fp) return;
+    if (!fs.existsSync(fp)) {
+      fs.writeFileSync(fp, buffer);
+    }
+    const resolvedCoverHash = trackCoverRefs[safe] || rawMeta.coverHash;
+    const meta = {
+      ...rawMeta,
+      hash: safe,
+      title: cleanLabel(rawMeta.title) || rawMeta.title,
+      artist: cleanLabel(rawMeta.artist) || rawMeta.artist,
+      size: buffer.length,
+      hasCover: Boolean(rawMeta.hasCover || resolvedCoverHash),
+      coverHash: resolvedCoverHash || undefined,
+      isDemo: false,
+    };
+    libraryTracks[safe] = meta;
+    saveJson(FILES.library, libraryTracks);
+    let entry = swarmTracks.get(safe);
+    if (!entry) {
+      entry = { meta, seeders: new Set([SERVER_SEED_ID]), leechers: new Set() };
+      swarmTracks.set(safe, entry);
+    } else {
+      entry.meta = { ...entry.meta, ...meta };
+      entry.seeders.add(SERVER_SEED_ID);
+    }
+    broadcastSwarm();
+  },
+  mergeRemoteState: (remote) => {
+    let changed = false;
+
+    // 1. Users (merge by id/username)
+    if (Array.isArray(remote.users)) {
+      let usersDirty = false;
+      for (const ru of remote.users) {
+        if (!ru?.id || !ru?.username) continue;
+        if (!users.some((u) => u.id === ru.id || u.username === ru.username)) {
+          users.push(ru);
+          usersDirty = true;
+          changed = true;
+        }
+      }
+      if (usersDirty) saveJson(FILES.users, users);
+    }
+
+    // 2. Artists (merge by id)
+    if (Array.isArray(remote.artists)) {
+      let artistsDirty = false;
+      for (const ra of remote.artists) {
+        if (!ra?.id) continue;
+        if (!artists.some((a) => a.id === ra.id)) {
+          artists.push(ra);
+          artistsDirty = true;
+          changed = true;
+        }
+      }
+      if (artistsDirty) saveJson(FILES.artists, artists);
+    }
+
+    // 3. Playlists (merge by id, newest updatedAt wins)
+    if (Array.isArray(remote.playlists)) {
+      let plDirty = false;
+      for (const rp of remote.playlists) {
+        if (!rp?.id) continue;
+        const idx = playlists.findIndex((p) => p.id === rp.id);
+        if (idx === -1) {
+          playlists.push(rp);
+          plDirty = true;
+          changed = true;
+        } else if ((rp.updatedAt || 0) > (playlists[idx].updatedAt || 0)) {
+          playlists[idx] = rp;
+          plDirty = true;
+          changed = true;
+        }
+      }
+      if (plDirty) saveJson(FILES.playlists, playlists);
+    }
+
+    // 4. Favorites per user space (union by hash)
+    if (remote.favoritesBySpace && typeof remote.favoritesBySpace === 'object') {
+      let favDirty = false;
+      for (const [space, rList] of Object.entries(remote.favoritesBySpace)) {
+        if (!Array.isArray(rList)) continue;
+        const cur = favoritesBySpace[space] || [];
+        const curSet = new Set(cur.map((x) => x.hash));
+        for (const item of rList) {
+          if (item?.hash && !curSet.has(item.hash)) {
+            cur.push(item);
+            curSet.add(item.hash);
+            favDirty = true;
+            changed = true;
+          }
+        }
+        if (favDirty) favoritesBySpace[space] = cur;
+      }
+      if (favDirty) saveJson(FILES.favorites, favoritesBySpace);
+    }
+
+    // 5. Dislikes per user space (union)
+    if (remote.dislikesBySpace && typeof remote.dislikesBySpace === 'object') {
+      let disDirty = false;
+      for (const [space, rList] of Object.entries(remote.dislikesBySpace)) {
+        if (!Array.isArray(rList)) continue;
+        const cur = new Set(dislikesBySpace[space] || []);
+        for (const h of rList) {
+          if (h && !cur.has(h)) {
+            cur.add(h);
+            disDirty = true;
+            changed = true;
+          }
+        }
+        if (disDirty) dislikesBySpace[space] = Array.from(cur);
+      }
+      if (disDirty) saveJson(FILES.dislikes, dislikesBySpace);
+    }
+
+    // 6. Content-addressed Covers (union)
+    if (remote.coverBlobs && typeof remote.coverBlobs === 'object') {
+      let covDirty = false;
+      for (const [cHash, dataUrl] of Object.entries(remote.coverBlobs)) {
+        if (!coverBlobs[cHash] && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+          coverBlobs[cHash] = dataUrl;
+          covDirty = true;
+          changed = true;
+        }
+      }
+      if (remote.trackCoverRefs && typeof remote.trackCoverRefs === 'object') {
+        for (const [tHash, cHash] of Object.entries(remote.trackCoverRefs)) {
+          if (!trackCoverRefs[tHash] && cHash && coverBlobs[cHash]) {
+            trackCoverRefs[tHash] = cHash;
+            covDirty = true;
+            changed = true;
+          }
+        }
+      }
+      if (covDirty) saveCoversStore();
+    }
+
+    // 7. Track bindings
+    if (remote.trackBindings && typeof remote.trackBindings === 'object') {
+      let bindDirty = false;
+      for (const [h, b] of Object.entries(remote.trackBindings)) {
+        if (!trackBindings[h] && b) {
+          trackBindings[h] = b;
+          bindDirty = true;
+          changed = true;
+        }
+      }
+      if (bindDirty) saveJson(FILES.trackBindings, trackBindings);
+    }
+
+    return changed;
+  },
+  broadcastAll: () => {
+    broadcastSwarm();
+    broadcastArtists();
+    const spaces = new Set();
+    for (const p of peers.values()) {
+      if (p.accountKey) spaces.add(p.accountKey);
+    }
+    for (const sp of spaces) {
+      broadcastSpacePlaylists(sp);
+      broadcastSpaceFavorites(sp);
+      broadcastSpaceDislikes(sp);
+    }
+  },
+});
+
+app.get('/api/cluster/ping', (_req, res) => {
+  res.json({
+    ok: true,
+    nodeId: clusterManager.nodeId,
+    hostname: os.hostname(),
+    tracksCount: Object.keys(libraryTracks).length,
+    knownPeers: clusterManager.getOnlinePeerUrls(),
+  });
+});
+
+app.get('/api/cluster/status', (_req, res) => {
+  res.json(clusterManager.getStatus());
+});
+
+app.get('/api/cluster/state', (_req, res) => {
+  res.json({
+    nodeId: clusterManager.nodeId,
+    users,
+    artists,
+    playlists,
+    favoritesBySpace,
+    dislikesBySpace,
+    coverBlobs,
+    trackCoverRefs,
+    trackBindings,
+    libraryTracks,
+  });
+});
+
+app.post('/api/cluster/peers', (req, res) => {
+  const added = clusterManager.addPeer(req.body?.url);
+  if (!added) return res.status(400).json({ error: 'Некорректный адрес узла' });
+  res.json({ ok: true, url: added, status: clusterManager.getStatus() });
+});
+
+app.post('/api/cluster/sync', async (_req, res) => {
+  await clusterManager.runSyncCycle();
+  res.json({ ok: true, status: clusterManager.getStatus() });
+});
+
+clusterManager.start();
+
+// Content-addressed Covers API (deduplicated by coverHash — downloaded ONCE for all tracks sharing the same cover!)
+app.get('/api/covers/blob/:coverHash', (req, res) => {
+  const dataUrl = coverBlobs[req.params.coverHash];
+  if (!dataUrl) return res.status(404).json({ error: 'Обложка не найдена' });
+  res.json({ coverHash: req.params.coverHash, dataUrl });
+});
+
+app.get('/api/covers/:hash', (req, res) => {
+  const param = req.params.hash;
+  const direct = coverBlobs[param];
+  if (direct) return res.json({ coverHash: param, dataUrl: direct });
+  const ref = trackCoverRefs[param];
+  const dataUrl = ref ? coverBlobs[ref] : null;
+  if (!dataUrl) return res.status(404).json({ error: 'Обложка не найдена' });
+  res.json({ hash: param, coverHash: ref, dataUrl });
+});
+
+app.post('/api/covers/:hash', (req, res) => {
+  const { dataUrl, coverHash: clientCoverHash } = req.body || {};
+  const trackHash = String(req.params.hash || '').trim();
+  if (!trackHash) return res.status(400).json({ error: 'Некорректный hash' });
+
+  // Fast path: bind track to an already-uploaded coverHash without re-uploading image bytes
+  if (clientCoverHash && coverBlobs[clientCoverHash]) {
+    trackCoverRefs[trackHash] = clientCoverHash;
+    saveCoversStore();
+    const entry = swarmTracks.get(trackHash);
+    if (entry) {
+      entry.meta.hasCover = true;
+      entry.meta.coverHash = clientCoverHash;
+    }
+    broadcastSwarm();
+    return res.status(201).json({ ok: true, hash: trackHash, coverHash: clientCoverHash, deduplicated: true });
+  }
+
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+    return res.status(400).json({ error: 'Некорректная обложка' });
+  }
+
+  const cHash = hashCoverStr(dataUrl);
+  const alreadyExisted = Boolean(coverBlobs[cHash]);
+  if (!alreadyExisted) {
+    coverBlobs[cHash] = dataUrl;
+  }
+  trackCoverRefs[trackHash] = cHash;
+  saveCoversStore();
+
+  const entry = swarmTracks.get(trackHash);
+  if (entry) {
+    entry.meta.hasCover = true;
+    entry.meta.coverHash = cHash;
+  }
+  broadcastSwarm();
+  res.status(201).json({ ok: true, hash: trackHash, coverHash: cHash, deduplicated: alreadyExisted });
+});
+
+// Track metadata binding (requires auth)
+app.post('/api/tracks/:hash/meta', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Войди в аккаунт, чтобы привязывать треки к автору' });
+  const hash = String(req.params.hash || '').trim();
+  const { artistId, artist, title } = req.body || {};
+  if (!hash) return res.status(400).json({ error: 'Некорректный hash' });
+  const prev = trackBindings[hash] || {};
+  const next = { ...prev };
+  if (typeof artistId !== 'undefined') next.artistId = artistId || undefined;
+  if (typeof artist === 'string' && artist.trim()) next.artist = artist.trim().slice(0, 120);
+  if (typeof title === 'string' && title.trim()) next.title = title.trim().slice(0, 120);
+  trackBindings[hash] = next;
+  saveJson(FILES.trackBindings, trackBindings);
+  const entry = swarmTracks.get(hash);
+  if (entry) {
+    entry.meta = { ...entry.meta, ...next };
+  }
+  broadcastSwarm();
+  res.json({ ok: true, hash, binding: next });
+});
+
+// Artists API (GET public, mutations require auth)
+app.get('/api/artists', (_req, res) => {
+  res.json(artists);
+});
+
+app.post('/api/artists', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Войди в аккаунт, чтобы создать автора' });
+  const { name, bio, avatarDataUrl, vibe } = req.body || {};
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'Укажите имя автора' });
+  }
+  const artist = {
+    id: `art-${Math.random().toString(36).slice(2, 10)}`,
+    name: String(name).trim().slice(0, 80),
+    bio: String(bio || '').trim().slice(0, 400),
+    avatarDataUrl: typeof avatarDataUrl === 'string' && avatarDataUrl.startsWith('data:image/') ? avatarDataUrl : undefined,
+    vibe: String(vibe || 'chill'),
+    createdAt: Date.now(),
+    createdBy: auth.user.displayName,
+  };
+  artists.push(artist);
+  saveJson(FILES.artists, artists);
+  broadcastArtists();
+  res.status(201).json(artist);
+});
+
+app.patch('/api/artists/:id', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Войди в аккаунт, чтобы редактировать автора' });
+  const idx = artists.findIndex((a) => a.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Автор не найден' });
+  const { name, bio, avatarDataUrl, vibe } = req.body || {};
+  const updated = {
+    ...artists[idx],
+    ...(name ? { name: String(name).trim().slice(0, 80) } : {}),
+    ...(typeof bio === 'string' ? { bio: bio.trim().slice(0, 400) } : {}),
+    ...(typeof avatarDataUrl === 'string' ? { avatarDataUrl: avatarDataUrl || undefined } : {}),
+    ...(vibe ? { vibe: String(vibe) } : {}),
+  };
+  artists[idx] = updated;
+  saveJson(FILES.artists, artists);
+  broadcastArtists();
+  res.json(updated);
+});
+
+app.delete('/api/artists/:id', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Войди в аккаунт, чтобы удалить автора' });
+  const before = artists.length;
+  artists = artists.filter((a) => a.id !== req.params.id);
+  if (artists.length === before) return res.status(404).json({ error: 'Автор не найден' });
+  saveJson(FILES.artists, artists);
+  broadcastArtists();
+  res.json({ ok: true });
+});
+
+// Playlists API (strictly scoped to authenticated user's account!)
+app.get('/api/playlists', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.json([]);
+  const userSpace = `user:${auth.user.id}`;
+  res.json(playlists.filter((p) => p.space === userSpace));
+});
+
+app.post('/api/playlists', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Войди в аккаунт, чтобы создать плейлист' });
+  const { name, description, coverDataUrl, coverGradient, trackHashes } = req.body || {};
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'Укажите название плейлиста' });
+  }
+  const userSpace = `user:${auth.user.id}`;
+  const pl = {
+    id: `pl-${Math.random().toString(36).slice(2, 10)}`,
+    space: userSpace,
+    name: String(name).trim().slice(0, 90),
+    description: String(description || '').trim().slice(0, 300),
+    coverDataUrl: typeof coverDataUrl === 'string' && coverDataUrl.startsWith('data:image/') ? coverDataUrl : undefined,
+    coverGradient: String(coverGradient || 'linear-gradient(145deg, #ff4d1a 0%, #991b1b 55%, #12090b 100%)'),
+    trackHashes: Array.isArray(trackHashes) ? trackHashes.filter(Boolean) : [],
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  playlists.push(pl);
+  saveJson(FILES.playlists, playlists);
+  broadcastSpacePlaylists(userSpace);
+  res.status(201).json(pl);
+});
+
+app.patch('/api/playlists/:id', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Войди в аккаунт, чтобы редактировать плейлист' });
+  const userSpace = `user:${auth.user.id}`;
+  const idx = playlists.findIndex((p) => p.id === req.params.id && p.space === userSpace);
+  if (idx < 0) return res.status(404).json({ error: 'Плейлист не найден' });
+  const { name, description, coverDataUrl, coverGradient, trackHashes } = req.body || {};
+  const cur = playlists[idx];
+  const updated = {
+    ...cur,
+    ...(name ? { name: String(name).trim().slice(0, 90) } : {}),
+    ...(typeof description === 'string' ? { description: description.trim().slice(0, 300) } : {}),
+    ...(typeof coverDataUrl === 'string' ? { coverDataUrl: coverDataUrl || undefined } : {}),
+    ...(coverGradient ? { coverGradient: String(coverGradient) } : {}),
+    ...(Array.isArray(trackHashes) ? { trackHashes: trackHashes.filter(Boolean) } : {}),
+    updatedAt: Date.now(),
+  };
+  playlists[idx] = updated;
+  saveJson(FILES.playlists, playlists);
+  broadcastSpacePlaylists(userSpace);
+  res.json(updated);
+});
+
+app.delete('/api/playlists/:id', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Войди в аккаунт, чтобы удалить плейлист' });
+  const userSpace = `user:${auth.user.id}`;
+  const target = playlists.find((p) => p.id === req.params.id && p.space === userSpace);
+  if (!target) return res.status(404).json({ error: 'Плейлист не найден' });
+  playlists = playlists.filter((p) => p.id !== req.params.id);
+  saveJson(FILES.playlists, playlists);
+  broadcastSpacePlaylists(userSpace);
+  res.json({ ok: true });
+});
+
+// Postcards API
+app.get('/api/postcards', (_req, res) => {
+  res.json(postcards.slice(-30).reverse());
+});
+
+app.get('/api/postcards/:id', (req, res) => {
+  const card = postcards.find((c) => c.id === req.params.id);
+  if (!card) return res.status(404).json({ error: 'Открытка не найдена' });
+  res.json(card);
+});
+
+app.post('/api/postcards', (req, res) => {
+  const { trackHash, trackTitle, trackArtist, startTime, endTime, message, author, theme, coverGradient } = req.body || {};
+  if (!trackHash || typeof startTime !== 'number' || typeof endTime !== 'number') {
+    return res.status(400).json({ error: 'Некорректные данные открытки' });
+  }
+  const id = Math.random().toString(36).slice(2, 10);
+  const card = {
+    id,
+    trackHash,
+    trackTitle: String(trackTitle || 'Без названия').slice(0, 120),
+    trackArtist: String(trackArtist || 'Неизвестный исполнитель').slice(0, 120),
+    startTime: Math.max(0, startTime),
+    endTime: Math.max(startTime + 5, endTime),
+    message: String(message || '').slice(0, 280),
+    author: String(author || 'Аноним').slice(0, 60),
+    theme: String(theme || 'aurora'),
+    coverGradient: String(coverGradient || 'linear-gradient(145deg, #ff4d1a, #991b1b)'),
+    createdAt: Date.now(),
+  };
+  postcards.push(card);
+  if (postcards.length > 200) postcards = postcards.slice(-200);
+  saveJson(FILES.postcards, postcards);
+  res.status(201).json(card);
+});
+
+// ==================== PERSISTENT SERVER LIBRARY API ====================
+
+app.get('/api/library/hashes', (_req, res) => {
+  res.json({ hashes: Object.keys(libraryTracks) });
+});
+
+app.post(
+  '/api/library/upload',
+  express.raw({ type: '*/*', limit: '120mb' }),
+  (req, res) => {
+    try {
+      const metaHeader = req.headers['x-track-meta'];
+      if (!metaHeader || typeof metaHeader !== 'string') {
+        return res.status(400).json({ error: 'Отсутствует заголовок x-track-meta' });
+      }
+      const metaJson = Buffer.from(metaHeader, 'base64').toString('utf-8');
+      const rawMeta = JSON.parse(metaJson);
+      const hash = safeTrackHash(rawMeta?.hash);
+      if (!hash) {
+        return res.status(400).json({ error: 'Некорректный hash трека' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Пустой аудиофайл' });
+      }
+
+      const filePath = getLibraryFilePath(hash);
+      if (!fs.existsSync(filePath)) {
+        fs.writeFileSync(filePath, req.body);
+      }
+
+      const resolvedCoverHash = trackCoverRefs[hash] || rawMeta.coverHash;
+      const meta = {
+        hash,
+        title: cleanLabel(rawMeta.title) || String(rawMeta.title || 'Без названия').slice(0, 120),
+        artist: cleanLabel(rawMeta.artist) || String(rawMeta.artist || 'Локальный сид').slice(0, 120),
+        artistId: rawMeta.artistId ? String(rawMeta.artistId) : undefined,
+        duration: Number(rawMeta.duration) || 0,
+        size: req.body.length,
+        mimeType: String(rawMeta.mimeType || 'audio/mpeg'),
+        chunkSize: Number(rawMeta.chunkSize) || 32768,
+        totalChunks: Number(rawMeta.totalChunks) || Math.ceil(req.body.length / 32768),
+        vibe: String(rawMeta.vibe || 'chill'),
+        bpm: Number(rawMeta.bpm) || 110,
+        coverGradient: String(rawMeta.coverGradient || 'linear-gradient(145deg, #ff4d1a, #991b1b)'),
+        hasCover: Boolean(rawMeta.hasCover || resolvedCoverHash),
+        coverHash: resolvedCoverHash || undefined,
+        waveformPeaks: Array.isArray(rawMeta.waveformPeaks) ? rawMeta.waveformPeaks.slice(0, 80) : [],
+        isDemo: false,
+      };
+
+      libraryTracks[hash] = meta;
+      saveJson(FILES.library, libraryTracks);
+
+      let entry = swarmTracks.get(hash);
+      if (!entry) {
+        entry = { meta, seeders: new Set([SERVER_SEED_ID]), leechers: new Set() };
+        swarmTracks.set(hash, entry);
+      } else {
+        entry.meta = { ...entry.meta, ...meta };
+        entry.seeders.add(SERVER_SEED_ID);
+      }
+
+      broadcastSwarm();
+      res.json({ ok: true, hash });
+    } catch (err) {
+      console.error('Library upload error:', err);
+      res.status(500).json({ error: 'Не удалось сохранить трек на сервере' });
+    }
+  }
+);
+
+app.get('/api/library/audio/:hash', (req, res) => {
+  const hash = safeTrackHash(req.params.hash);
+  const meta = libraryTracks[hash];
+  const filePath = getLibraryFilePath(hash);
+  if (!meta || !filePath || !fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Трек не найден на сервере' });
+  }
+
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const contentType = meta.mimeType || 'audio/mpeg';
+  const range = req.headers.range;
+
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+  if (range) {
+    const match = /bytes=(\d*)-(\d*)/.exec(range);
+    const start = match && match[1] ? parseInt(match[1], 10) : 0;
+    const end = match && match[2] ? Math.min(parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
+    if (isNaN(start) || isNaN(end) || start > end || start >= fileSize) {
+      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`);
+      return res.end();
+    }
+    const chunkSize = end - start + 1;
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+    res.setHeader('Content-Length', chunkSize);
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+  } else {
+    res.status(200);
+    res.setHeader('Content-Length', fileSize);
+    fs.createReadStream(filePath).pipe(res);
+  }
+});
+
+app.delete('/api/library/:hash', (req, res) => {
+  const hash = safeTrackHash(req.params.hash);
+  if (!hash || !libraryTracks[hash]) {
+    return res.status(404).json({ error: 'Трек не найден в библиотеке' });
+  }
+  const filePath = getLibraryFilePath(hash);
+  try {
+    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // ignore unlink error
+  }
+  delete libraryTracks[hash];
+  saveJson(FILES.library, libraryTracks);
+  const entry = swarmTracks.get(hash);
+  if (entry) {
+    entry.seeders.delete(SERVER_SEED_ID);
+    if (entry.seeders.size === 0 && entry.leechers.size === 0) {
+      swarmTracks.delete(hash);
+    }
+  }
+  broadcastSwarm();
+  res.json({ ok: true });
+});
+
+// ==================== WEBSOCKET ====================
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+  let currentPeer = null;
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'hello') {
+      const peerId = String(msg.peerId || `peer-${Math.random().toString(36).slice(2, 10)}`);
+      const authedUser = getAuthUserFromToken(String(msg.authToken || ''));
+      const accountKey = authedUser
+        ? `user:${authedUser.id}`
+        : String(msg.accountKey || 'my-space').trim().toLowerCase() || 'my-space';
+      currentPeer = {
+        ws,
+        peerId,
+        userId: authedUser ? authedUser.id : null,
+        deviceName: authedUser ? authedUser.displayName : String(msg.deviceName || 'Устройство').slice(0, 48),
+        deviceType: msg.deviceType === 'mobile' ? 'mobile' : 'desktop',
+        accountKey,
+        roomCode: null,
+        seeding: new Set(),
+        leeching: new Set(),
+        playbackState: null,
+      };
+      peers.set(peerId, currentPeer);
+      sendJson(ws, { type: 'welcome', peerId, serverTime: Date.now() });
+      sendJson(ws, { type: 'artists_update', artists });
+      sendJson(ws, {
+        type: 'playlists_update',
+        space: accountKey,
+        playlists: authedUser ? playlists.filter((p) => p.space === accountKey) : [],
+      });
+      sendJson(ws, {
+        type: 'favorites_update',
+        space: accountKey,
+        favorites: authedUser ? favoritesBySpace[accountKey] || [] : [],
+      });
+      sendJson(ws, {
+        type: 'dislikes_update',
+        space: accountKey,
+        dislikes: authedUser ? dislikesBySpace[accountKey] || [] : [],
+      });
+      broadcastSwarm();
+      broadcastAccountDevices(accountKey);
+      broadcastRoomList();
+      return;
+    }
+
+    if (!currentPeer) return;
+
+    switch (msg.type) {
+      case 'time_ping': {
+        sendJson(ws, {
+          type: 'time_pong',
+          clientSentAt: Number(msg.clientSentAt) || Date.now(),
+          serverTime: Date.now(),
+        });
+        break;
+      }
+
+      case 'update_profile': {
+        const prevAccount = currentPeer.accountKey;
+        if (typeof msg.authToken !== 'undefined') {
+          const authedUser = getAuthUserFromToken(String(msg.authToken || ''));
+          currentPeer.userId = authedUser ? authedUser.id : null;
+          if (authedUser) {
+            currentPeer.accountKey = `user:${authedUser.id}`;
+            currentPeer.deviceName = authedUser.displayName;
+          } else {
+            currentPeer.accountKey = String(msg.accountKey || 'my-space').trim().toLowerCase() || 'my-space';
+            if (msg.deviceName) currentPeer.deviceName = String(msg.deviceName).slice(0, 48);
+          }
+        } else {
+          if (msg.deviceName) currentPeer.deviceName = String(msg.deviceName).slice(0, 48);
+          if (msg.accountKey && !currentPeer.userId) {
+            currentPeer.accountKey = String(msg.accountKey).trim().toLowerCase() || 'my-space';
+          }
+        }
+        if (prevAccount !== currentPeer.accountKey) {
+          broadcastAccountDevices(prevAccount);
+        }
+        broadcastAccountDevices(currentPeer.accountKey);
+        if (currentPeer.userId) {
+          broadcastSpacePlaylists(currentPeer.accountKey);
+          broadcastSpaceFavorites(currentPeer.accountKey);
+          broadcastSpaceDislikes(currentPeer.accountKey);
+        } else {
+          sendJson(ws, { type: 'playlists_update', space: currentPeer.accountKey, playlists: [] });
+          sendJson(ws, { type: 'favorites_update', space: currentPeer.accountKey, favorites: [] });
+          sendJson(ws, { type: 'dislikes_update', space: currentPeer.accountKey, dislikes: [] });
+        }
+        break;
+      }
+
+      case 'favorites_toggle': {
+        if (!currentPeer.userId) {
+          sendJson(ws, { type: 'room_error', message: 'Войди в аккаунт, чтобы лайкать треки' });
+          break;
+        }
+        const hash = String(msg.hash || '').trim();
+        if (!hash) break;
+        const space = `user:${currentPeer.userId}`;
+        const list = favoritesBySpace[space] || [];
+        const exists = list.some((item) => item.hash === hash);
+        favoritesBySpace[space] = exists
+          ? list.filter((item) => item.hash !== hash)
+          : [{ hash, addedAt: Date.now() }, ...list];
+        saveJson(FILES.favorites, favoritesBySpace);
+        broadcastSpaceFavorites(space);
+        break;
+      }
+
+      case 'dislikes_add': {
+        if (!currentPeer.userId) {
+          sendJson(ws, { type: 'room_error', message: 'Войди в аккаунт, чтобы скрывать треки' });
+          break;
+        }
+        const hash = String(msg.hash || '').trim();
+        if (!hash) break;
+        const space = `user:${currentPeer.userId}`;
+        const list = dislikesBySpace[space] || [];
+        if (!list.includes(hash)) {
+          dislikesBySpace[space] = [...list, hash];
+          saveJson(FILES.dislikes, dislikesBySpace);
+        }
+        broadcastSpaceDislikes(space);
+        break;
+      }
+
+      case 'dislikes_clear': {
+        if (!currentPeer.userId) break;
+        const space = `user:${currentPeer.userId}`;
+        dislikesBySpace[space] = [];
+        saveJson(FILES.dislikes, dislikesBySpace);
+        broadcastSpaceDislikes(space);
+        break;
+      }
+
+      case 'announce': {
+        const tracks = Array.isArray(msg.tracks) ? msg.tracks : [];
+        const canonicalHashes = new Set();
+
+        for (const t of tracks) {
+          if (!t.hash || isDemoTrackMeta(t)) continue;
+          let targetHash = t.hash;
+          let entry = swarmTracks.get(targetHash);
+
+          if (!entry) {
+            const sig = `${String(t.title || '').trim().toLowerCase()}|${String(t.artist || '').trim().toLowerCase()}|${Number(t.size) || 0}`;
+            for (const [existingHash, existingEntry] of swarmTracks.entries()) {
+              const existingSig = `${String(existingEntry.meta.title || '').trim().toLowerCase()}|${String(existingEntry.meta.artist || '').trim().toLowerCase()}|${Number(existingEntry.meta.size) || 0}`;
+              if (existingSig === sig) {
+                targetHash = existingHash;
+                entry = existingEntry;
+                break;
+              }
+            }
+          }
+
+          if (!entry) {
+            entry = {
+              meta: {
+                hash: targetHash,
+                title: String(t.title || 'Без названия').slice(0, 120),
+                artist: String(t.artist || 'Неизвестный').slice(0, 120),
+                artistId: t.artistId ? String(t.artistId) : undefined,
+                duration: Number(t.duration) || 0,
+                size: Number(t.size) || 0,
+                mimeType: String(t.mimeType || 'audio/wav'),
+                chunkSize: Number(t.chunkSize) || 32768,
+                totalChunks: Number(t.totalChunks) || 1,
+                vibe: String(t.vibe || 'chill'),
+                bpm: Number(t.bpm) || 110,
+                coverGradient: String(t.coverGradient || 'linear-gradient(145deg, #ff4d1a, #991b1b)'),
+                hasCover: Boolean(t.hasCover || trackCoverRefs[targetHash] || t.coverHash),
+                coverHash: trackCoverRefs[targetHash] || t.coverHash || undefined,
+                waveformPeaks: Array.isArray(t.waveformPeaks) ? t.waveformPeaks.slice(0, 80) : [],
+                isDemo: Boolean(t.isDemo),
+              },
+              seeders: new Set(),
+              leechers: new Set(),
+              addedAt: Date.now(),
+            };
+            swarmTracks.set(targetHash, entry);
+          } else if (t.hasCover) {
+            entry.meta.hasCover = true;
+          }
+          canonicalHashes.add(targetHash);
+          entry.seeders.add(currentPeer.peerId);
+          entry.leechers.delete(currentPeer.peerId);
+          currentPeer.leeching.delete(targetHash);
+        }
+
+        for (const oldHash of currentPeer.seeding) {
+          if (!canonicalHashes.has(oldHash)) {
+            const entry = swarmTracks.get(oldHash);
+            if (entry) {
+              entry.seeders.delete(currentPeer.peerId);
+              if (entry.seeders.size === 0 && entry.leechers.size === 0) {
+                swarmTracks.delete(oldHash);
+              }
+            }
+          }
+        }
+        currentPeer.seeding = canonicalHashes;
+        broadcastSwarm();
+        break;
+      }
+
+      case 'leech_status': {
+        const { hash, active } = msg;
+        const entry = swarmTracks.get(hash);
+        if (entry) {
+          if (active) {
+            entry.leechers.add(currentPeer.peerId);
+            currentPeer.leeching.add(hash);
+          } else {
+            entry.leechers.delete(currentPeer.peerId);
+            currentPeer.leeching.delete(hash);
+          }
+          broadcastSwarm();
+        }
+        break;
+      }
+
+      case 'signal': {
+        const target = peers.get(msg.toPeerId);
+        if (target) {
+          sendJson(target.ws, {
+            type: 'signal',
+            fromPeerId: currentPeer.peerId,
+            signalType: msg.signalType,
+            payload: msg.payload,
+          });
+        }
+        break;
+      }
+
+      case 'relay_chunk_req': {
+        const target = peers.get(msg.toPeerId);
+        if (target) {
+          sendJson(target.ws, {
+            type: 'relay_chunk_req',
+            fromPeerId: currentPeer.peerId,
+            hash: msg.hash,
+            index: msg.index,
+          });
+        }
+        break;
+      }
+
+      case 'relay_chunk_res': {
+        const target = peers.get(msg.toPeerId);
+        if (target) {
+          sendJson(target.ws, {
+            type: 'relay_chunk_res',
+            fromPeerId: currentPeer.peerId,
+            hash: msg.hash,
+            index: msg.index,
+            data: msg.data,
+          });
+        }
+        break;
+      }
+
+      case 'playback_report': {
+        currentPeer.playbackState = msg.state || null;
+        broadcastAccountDevices(currentPeer.accountKey);
+        break;
+      }
+
+      case 'handoff_transfer': {
+        const target = peers.get(msg.toPeerId);
+        if (target && target.accountKey === currentPeer.accountKey) {
+          sendJson(target.ws, {
+            type: 'handoff_receive',
+            fromPeerId: currentPeer.peerId,
+            fromDeviceName: currentPeer.deviceName,
+            state: msg.state,
+          });
+        }
+        break;
+      }
+
+      case 'handoff_pull': {
+        const target = peers.get(msg.fromPeerId);
+        if (target && target.accountKey === currentPeer.accountKey) {
+          sendJson(target.ws, {
+            type: 'handoff_requested',
+            toPeerId: currentPeer.peerId,
+            toDeviceName: currentPeer.deviceName,
+          });
+        }
+        break;
+      }
+
+      case 'remote_cmd': {
+        const target = peers.get(msg.toPeerId);
+        if (target && target.accountKey === currentPeer.accountKey) {
+          sendJson(target.ws, {
+            type: 'remote_cmd',
+            fromPeerId: currentPeer.peerId,
+            cmd: msg.cmd,
+            value: msg.value,
+          });
+        }
+        break;
+      }
+
+      case 'room_create': {
+        leaveCurrentRoom(currentPeer);
+        const code = generateRoomCode();
+        const password = typeof msg.password === 'string' ? msg.password.trim().slice(0, 64) : '';
+        const room = {
+          code,
+          name: String(msg.name || `Комната ${currentPeer.deviceName}`).trim().slice(0, 60) || 'Эфир SeedWave',
+          hostPeerId: currentPeer.peerId,
+          password,
+          isPrivate: Boolean(msg.isPrivate),
+          onlyHostControls: Boolean(msg.onlyHostControls),
+          maxMembers: Math.max(0, Math.min(100, Number(msg.maxMembers) || 0)),
+          members: new Set([currentPeer.peerId]),
+          currentTrackHash: msg.currentTrackHash || null,
+          isPlaying: Boolean(msg.isPlaying),
+          position: Number(msg.position) || 0,
+          updatedAt: Date.now(),
+          queue: Array.isArray(msg.queue) ? msg.queue.slice(0, 50) : [],
+          messages: [
+            {
+              id: `sys-${Date.now()}`,
+              from: 'Система',
+              text: `${currentPeer.deviceName} создал(а) комнату${password ? ' (защищена паролем 🔒)' : ''}`,
+              ts: Date.now(),
+              system: true,
+            },
+          ],
+        };
+        rooms.set(code, room);
+        currentPeer.roomCode = code;
+        broadcastRoom(room);
+        broadcastRoomList();
+        break;
+      }
+
+      case 'room_join': {
+        const code = normalizeRoomCode(msg.code);
+        const room = rooms.get(code);
+        if (!room) {
+          sendJson(ws, { type: 'room_error', message: `Комната ${code || '?'} не найдена` });
+          break;
+        }
+        if (room.maxMembers > 0 && room.members.size >= room.maxMembers && !room.members.has(currentPeer.peerId)) {
+          sendJson(ws, { type: 'room_error', message: `Комната «${room.name}» заполнена (${room.maxMembers}/${room.maxMembers})` });
+          break;
+        }
+        if (room.password && !room.members.has(currentPeer.peerId)) {
+          const provided = typeof msg.password === 'string' ? msg.password.trim() : '';
+          if (provided !== room.password) {
+            sendJson(ws, {
+              type: 'room_auth_required',
+              code: room.code,
+              name: room.name,
+              message: provided ? 'Неверный пароль от комнаты' : 'Для входа в эту комнату нужен пароль',
+            });
+            break;
+          }
+        }
+        leaveCurrentRoom(currentPeer);
+        room.members.add(currentPeer.peerId);
+        currentPeer.roomCode = code;
+        room.messages.push({
+          id: `sys-${Date.now()}-${Math.random()}`,
+          from: 'Система',
+          text: `${currentPeer.deviceName} присоединился(лась)`,
+          ts: Date.now(),
+          system: true,
+        });
+        broadcastRoom(room);
+        broadcastRoomList();
+        break;
+      }
+
+      case 'room_update_settings': {
+        if (!currentPeer.roomCode) break;
+        const room = rooms.get(currentPeer.roomCode);
+        if (!room) break;
+        if (room.hostPeerId !== currentPeer.peerId) {
+          sendJson(ws, { type: 'room_error', message: 'Менять настройки может только создатель комнаты' });
+          break;
+        }
+        if (typeof msg.name === 'string' && msg.name.trim()) {
+          room.name = msg.name.trim().slice(0, 60);
+        }
+        if (typeof msg.password === 'string') {
+          room.password = msg.password.trim().slice(0, 64);
+        } else if (msg.clearPassword) {
+          room.password = '';
+        }
+        if (typeof msg.isPrivate === 'boolean') room.isPrivate = msg.isPrivate;
+        if (typeof msg.onlyHostControls === 'boolean') room.onlyHostControls = msg.onlyHostControls;
+        if (typeof msg.maxMembers === 'number') room.maxMembers = Math.max(0, Math.min(100, msg.maxMembers));
+
+        room.messages.push({
+          id: `sys-${Date.now()}-${Math.random()}`,
+          from: 'Система',
+          text: `${currentPeer.deviceName} обновил(а) настройки комнаты`,
+          ts: Date.now(),
+          system: true,
+        });
+        broadcastRoom(room);
+        broadcastRoomList();
+        break;
+      }
+
+      case 'room_leave': {
+        leaveCurrentRoom(currentPeer);
+        sendJson(ws, { type: 'room_left' });
+        break;
+      }
+
+      case 'room_sync': {
+        if (!currentPeer.roomCode) break;
+        const room = rooms.get(currentPeer.roomCode);
+        if (!room) break;
+        if (room.onlyHostControls && room.hostPeerId !== currentPeer.peerId) {
+          sendJson(ws, { type: 'room_error', message: 'Включён DJ-режим: управлять воспроизведением может только создатель' });
+          break;
+        }
+        if (typeof msg.currentTrackHash !== 'undefined') room.currentTrackHash = msg.currentTrackHash;
+        if (typeof msg.isPlaying === 'boolean') room.isPlaying = msg.isPlaying;
+        if (typeof msg.position === 'number') room.position = msg.position;
+        room.updatedAt = Date.now();
+        if (msg.force) {
+          room.syncNonce = Date.now();
+        }
+        broadcastRoom(room);
+        broadcastRoomList();
+        break;
+      }
+
+      case 'room_request_sync': {
+        if (!currentPeer.roomCode) break;
+        const room = rooms.get(currentPeer.roomCode);
+        if (!room) break;
+        const host = peers.get(room.hostPeerId);
+        if (host && host.peerId !== currentPeer.peerId && host.ws.readyState === WebSocket.OPEN) {
+          // Ask host to report their exact live audio.currentTime right now
+          sendJson(host.ws, { type: 'room_host_report_request', code: room.code });
+        } else {
+          room.syncNonce = Date.now();
+          broadcastRoom(room);
+        }
+        break;
+      }
+
+      case 'room_queue_add': {
+        if (!currentPeer.roomCode) break;
+        const room = rooms.get(currentPeer.roomCode);
+        if (!room || !msg.hash) break;
+        if (!room.queue.includes(msg.hash)) room.queue.push(msg.hash);
+        broadcastRoom(room);
+        break;
+      }
+
+      case 'room_react': {
+        if (!currentPeer.roomCode) break;
+        const room = rooms.get(currentPeer.roomCode);
+        if (!room) break;
+        const reactionPayload = JSON.stringify({
+          type: 'room_reaction',
+          emoji: String(msg.emoji || '🔥').slice(0, 8),
+          from: currentPeer.deviceName,
+          id: `${Date.now()}-${Math.random()}`,
+        });
+        for (const pid of room.members) {
+          const p = peers.get(pid);
+          if (p && p.ws.readyState === WebSocket.OPEN) p.ws.send(reactionPayload);
+        }
+        break;
+      }
+
+      case 'room_chat': {
+        if (!currentPeer.roomCode) break;
+        const room = rooms.get(currentPeer.roomCode);
+        if (!room || !msg.text) break;
+        room.messages.push({
+          id: `msg-${Date.now()}-${Math.random()}`,
+          from: currentPeer.deviceName,
+          text: String(msg.text).slice(0, 240),
+          ts: Date.now(),
+        });
+        if (room.messages.length > 60) room.messages = room.messages.slice(-60);
+        broadcastRoom(room);
+        break;
+      }
+    }
+  });
+
+  ws.on('close', () => {
+    if (!currentPeer) return;
+    const { peerId, accountKey } = currentPeer;
+    leaveCurrentRoom(currentPeer);
+    for (const hash of currentPeer.seeding) {
+      const entry = swarmTracks.get(hash);
+      if (entry) {
+        entry.seeders.delete(peerId);
+        if (entry.seeders.size === 0 && entry.leechers.size === 0) swarmTracks.delete(hash);
+      }
+    }
+    for (const hash of currentPeer.leeching) {
+      const entry = swarmTracks.get(hash);
+      if (entry) {
+        entry.leechers.delete(peerId);
+        if (entry.seeders.size === 0 && entry.leechers.size === 0) swarmTracks.delete(hash);
+      }
+    }
+    peers.delete(peerId);
+    broadcastSwarm();
+    broadcastAccountDevices(accountKey);
+  });
+});
+
+// Prune dead/stale mobile WebSocket connections every 15s
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 15000);
+
+// Serve built frontend in production
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+if (fs.existsSync(DIST_DIR)) {
+  app.use(express.static(DIST_DIR));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+}
+
+server.listen(PORT, '0.0.0.0', () => {
+  const ips = getLocalIPs();
+  console.log(`\n🌊 SeedWave P2P Server v2.0 running on http://localhost:${PORT}`);
+  if (ips.length > 0) {
+    console.log(`📱 Open on phone (same Wi-Fi): ${ips.map((ip) => `http://${ip}:${PORT}`).join(', ')}`);
+  }
+});

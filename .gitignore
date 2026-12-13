@@ -1,0 +1,20 @@
+# Dependencies & build caches
+node_modules/
+dist/
+.vite/
+
+# Local Android SDK, build artifacts & private signing keystore
+.android-sdk/
+android-app/build/
+android-app/*.jks
+android-app/*.keystore
+
+# Private runtime server data (accounts, sessions, music files, local cache)
+server/data/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.local

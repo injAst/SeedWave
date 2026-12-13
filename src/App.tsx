@@ -1,0 +1,3898 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Radio,
+  Users,
+  Smartphone,
+  Monitor,
+  Sparkles,
+  HardDrive,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Shuffle,
+  Repeat,
+  Repeat1,
+  Volume2,
+  VolumeX,
+  Upload,
+  Wifi,
+  Share2,
+  Send,
+  Plus,
+  Trash2,
+  ArrowRightLeft,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Check,
+  Music2,
+  Heart,
+  LogOut,
+  Disc3,
+  ListMusic,
+  UserCircle2,
+  Settings,
+  Search,
+  Maximize2,
+  Image as ImageIcon,
+  Waves,
+  X,
+  FolderOpen,
+  ThumbsDown,
+  Lock,
+  LogIn,
+} from 'lucide-react';
+import {
+  AppSettings,
+  Artist,
+  AuthUser,
+  DEFAULT_SETTINGS,
+  DevicePlaybackState,
+  FavoriteItem,
+  FloatingReaction,
+  LinkedDevice,
+  MusicalPostcard,
+  P2PTelemetry,
+  Playlist,
+  RepeatMode,
+  RoomState,
+  RoomSummary,
+  SwarmTrack,
+  TransferProgress,
+  VibeId,
+  VisualizerMode,
+  WaveCharacter,
+} from './types';
+import { P2PEngine } from './p2p/p2pEngine';
+import { clearCoversDB, loadAllCoversFromDB, saveCoverToDB } from './p2p/storage';
+import { compressImageToDataUrl, extractAmbientColors, hashCoverDataUrl } from './audio/coverUtils';
+import { analyzeFolderBundle, CollectedFile, collectDroppedFiles, fromFileList } from './audio/folderImport';
+import { buildWaveQueue } from './audio/waveEngine';
+import { PostcardModal } from './components/PostcardModal';
+import { AudioVisualizer } from './components/AudioVisualizer';
+import { MyWaveView } from './components/MyWaveView';
+import { PlaylistsView } from './components/PlaylistsView';
+import { ArtistsView } from './components/ArtistsView';
+import { PlayerWidgetModal } from './components/PlayerWidgetModal';
+import { TiltCard } from './components/TiltCard';
+import { AuthModal } from './components/AuthModal';
+
+type TabId =
+  | 'wave'
+  | 'discover'
+  | 'favorites'
+  | 'playlists'
+  | 'artists'
+  | 'rooms'
+  | 'handoff'
+  | 'postcards'
+  | 'seeds'
+  | 'settings';
+
+const VIBES: Array<{ id: VibeId; label: string; emoji: string }> = [
+  { id: 'all', label: 'Все вайбы', emoji: '✨' },
+  { id: 'night', label: 'Ночной драйв', emoji: '🌃' },
+  { id: 'focus', label: 'Фокус', emoji: '🧊' },
+  { id: 'chill', label: 'Чилл', emoji: '🌅' },
+  { id: 'energy', label: 'Энергия', emoji: '⚡' },
+  { id: 'rain', label: 'Дождь', emoji: '🌧️' },
+];
+
+const VIS_MODES: Array<{ id: VisualizerMode; label: string }> = [
+  { id: 'aurora', label: 'Аврора' },
+  { id: 'radial', label: 'Пульс' },
+  { id: 'bars', label: 'Спектр' },
+  { id: 'mesh', label: 'P2P Сеть' },
+];
+
+const REACTION_EMOJIS = ['🔥', '💜', '🌊', '⚡', '🎧', '✨'];
+
+const POSTCARD_THEMES: Array<{ id: MusicalPostcard['theme']; label: string; bg: string }> = [
+  { id: 'aurora', label: 'Аврора', bg: 'linear-gradient(135deg, #312e81, #701a75)' },
+  { id: 'sunset', label: 'Закат', bg: 'linear-gradient(135deg, #be123c, #c2410c)' },
+  { id: 'midnight', label: 'Полночь', bg: 'linear-gradient(135deg, #0f172a, #1d4ed8)' },
+  { id: 'emerald', label: 'Изумруд', bg: 'linear-gradient(135deg, #065f46, #0e7490)' },
+];
+
+function formatTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem('seedwave_settings');
+    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    // ignore
+  }
+  return DEFAULT_SETTINGS;
+}
+
+export default function App() {
+  const [tab, setTab] = useState<TabId>('wave');
+  const [globalSearch, setGlobalSearch] = useState('');
+
+  // Auth & Account state
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(() => localStorage.getItem('seedwave_auth_token'));
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  // Settings & Covers
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+  const [covers, setCovers] = useState<Record<string, string>>({});
+  const [ambientColors, setAmbientColors] = useState<[string, string] | null>(null);
+  const fetchingCoversRef = useRef<Set<string>>(new Set());
+
+  // Swarm, Artists, Playlists, Favorites
+  const [tracks, setTracks] = useState<SwarmTrack[]>([]);
+  const [artists, setArtists] = useState<Artist[]>([]);
+  const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
+  const [dislikedHashes, setDislikedHashes] = useState<string[]>([]);
+  const [recentHashes, setRecentHashes] = useState<string[]>([]);
+
+  // Telemetry & Transfer
+  const [telemetry, setTelemetry] = useState<P2PTelemetry>({
+    onlinePeers: 1,
+    activeRtcPeers: 0,
+    downloadBps: 0,
+    uploadBps: 0,
+    totalUploadedBytes: 0,
+    totalDownloadedBytes: 0,
+    seededCount: 0,
+    wsConnected: false,
+  });
+  const [transfer, setTransfer] = useState<TransferProgress | null>(null);
+
+  // Playback state
+  const [currentTrack, setCurrentTrack] = useState<SwarmTrack | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(() =>
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? 1 : 0.85
+  );
+  const [prevVol, setPrevVol] = useState(0.85);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatMode>('off');
+  const [activeQueue, setActiveQueue] = useState<SwarmTrack[] | null>(null);
+  const [playerOpen, setPlayerOpen] = useState(false);
+
+  // P2P local Seed & Download folder state (File System Access API)
+  const [seedFolderState, setSeedFolderState] = useState<{
+    supported: boolean;
+    name: string | null;
+    permission: 'granted' | 'prompt' | 'denied' | 'none';
+  }>(() => ({
+    supported: typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function',
+    name: null,
+    permission: 'none',
+  }));
+  const [seedFolderBusy, setSeedFolderBusy] = useState(false);
+
+  // Multi-node Mesh Cluster state
+  const [clusterStatus, setClusterStatus] = useState<{
+    nodeId: string;
+    localTracksCount: number;
+    onlineNodes: Array<{ url: string; hostname: string; tracksCount: number; latencyMs: number }>;
+    configuredPeers: string[];
+    lastSyncAt: number;
+  } | null>(null);
+  const [clusterPeerInput, setClusterPeerInput] = useState('');
+  const [clusterBusy, setClusterBusy] = useState(false);
+
+  const isMobileDevice =
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const isAndroidApk =
+    typeof navigator !== 'undefined' && /SeedWaveAndroidApp/i.test(navigator.userAgent);
+  const [isStandaloneApp, setIsStandaloneApp] = useState(() =>
+    typeof window !== 'undefined' &&
+    (Boolean(/SeedWaveAndroidApp/i.test(navigator.userAgent)) ||
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((navigator as any).standalone))
+  );
+  const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
+  const [mobileServers, setMobileServers] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('seedwave_known_servers') || '[]');
+      const set = new Set<string>(Array.isArray(saved) ? saved : []);
+      if (typeof window !== 'undefined') set.add(window.location.origin);
+      return Array.from(set);
+    } catch {
+      return typeof window !== 'undefined' ? [window.location.origin] : [];
+    }
+  });
+  const [mobileServerInput, setMobileServerInput] = useState('');
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    const onInstalled = () => {
+      setIsStandaloneApp(true);
+      setInstallPromptEvent(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const refreshClusterStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/cluster/status');
+      if (res.ok) {
+        const data = await res.json();
+        setClusterStatus(data);
+        // Sync known online PC servers to mobile failover list
+        if (Array.isArray(data.onlineNodes) || Array.isArray(data.configuredPeers)) {
+          setMobileServers((prev) => {
+            const next = new Set(prev);
+            next.add(window.location.origin);
+            for (const n of data.onlineNodes || []) if (n?.url) next.add(n.url);
+            for (const p of data.configuredPeers || []) if (p) next.add(p);
+            const arr = Array.from(next);
+            try {
+              localStorage.setItem('seedwave_known_servers', JSON.stringify(arr));
+            } catch {
+              // ignore
+            }
+            return arr;
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'settings') {
+      refreshClusterStatus();
+    }
+  }, [tab, refreshClusterStatus]);
+
+  // My Wave state + full Back/Forward history stack (up to 200 tracks)
+  const [isWaveActive, setIsWaveActive] = useState(false);
+  const [waveCharacter, setWaveCharacter] = useState<WaveCharacter>('mix');
+  const [waveSessionSeed] = useState(() => Math.floor(Math.random() * 1_000_000));
+  const prefetchedHashRef = useRef<string | null>(null);
+  const waveHistoryRef = useRef<{ stack: string[]; index: number }>(
+    (() => {
+      try {
+        const raw = localStorage.getItem('seedwave_wave_history');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed?.stack) && typeof parsed?.index === 'number') {
+            return {
+              stack: parsed.stack.slice(-200),
+              index: Math.min(parsed.index, Math.max(-1, parsed.stack.length - 1)),
+            };
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return { stack: [], index: -1 };
+    })()
+  );
+
+  const saveWaveHistory = useCallback(() => {
+    try {
+      localStorage.setItem('seedwave_wave_history', JSON.stringify(waveHistoryRef.current));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Rooms state
+  const [room, setRoom] = useState<RoomState | null>(null);
+  const [roomsList, setRoomsList] = useState<RoomSummary[]>([]);
+  const [roomNameInput, setRoomNameInput] = useState('Ночной эфир');
+  const [roomPasswordInput, setRoomPasswordInput] = useState('');
+  const [roomOnlyHost, setRoomOnlyHost] = useState(false);
+  const [roomIsPrivate, setRoomIsPrivate] = useState(false);
+  const [roomMaxMembers, setRoomMaxMembers] = useState(0);
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [roomJoinPassword, setRoomJoinPassword] = useState('');
+  const [roomAuthPrompt, setRoomAuthPrompt] = useState<{ code: string; name: string; message: string } | null>(null);
+  const [roomSettingsOpen, setRoomSettingsOpen] = useState(false);
+  const [editRoomName, setEditRoomName] = useState('');
+  const [editRoomPass, setEditRoomPass] = useState('');
+  const [editRoomClearPass, setEditRoomClearPass] = useState(false);
+  const [editRoomOnlyHost, setEditRoomOnlyHost] = useState(false);
+  const [editRoomPrivate, setEditRoomPrivate] = useState(false);
+  const [editRoomMax, setEditRoomMax] = useState(0);
+  const [chatInput, setChatInput] = useState('');
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+
+  // Handoff state
+  const [devices, setDevices] = useState<LinkedDevice[]>([]);
+  const [deviceNameInput, setDeviceNameInput] = useState('');
+  const [spaceKeyInput, setSpaceKeyInput] = useState('');
+  const [networkInfo, setNetworkInfo] = useState<{ port: number; ips: string[] }>({ port: 3001, ips: [] });
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  // Postcards state
+  const [postcards, setPostcards] = useState<MusicalPostcard[]>([]);
+  const [activePostcard, setActivePostcard] = useState<MusicalPostcard | null>(null);
+  const [pcTrackHash, setPcTrackHash] = useState('');
+  const [pcStart, setPcStart] = useState(0);
+  const [pcNote, setPcNote] = useState('');
+  const [pcTheme, setPcTheme] = useState<MusicalPostcard['theme']>('aurora');
+
+  // Upload & Cover picker
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadVibe, setUploadVibe] = useState<Exclude<VibeId, 'all'>>('chill');
+  const [uploadArtistId, setUploadArtistId] = useState('');
+  const [coverTargetHash, setCoverTargetHash] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Refs
+  const engineRef = useRef<P2PEngine | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const [analyserState, setAnalyserState] = useState<AnalyserNode | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const glowRef = useRef<HTMLDivElement | null>(null);
+  const cfTouchStartX = useRef<number | null>(null);
+
+  const tracksRef = useRef<SwarmTrack[]>([]);
+  const currentTrackRef = useRef<SwarmTrack | null>(null);
+  const roomRef = useRef<RoomState | null>(null);
+  const activePostcardRef = useRef<MusicalPostcard | null>(null);
+  const isWaveActiveRef = useRef(false);
+  const repeatRef = useRef<RepeatMode>('off');
+  const shuffleRef = useRef(false);
+  const activeQueueRef = useRef<SwarmTrack[] | null>(null);
+  const waveQueueRef = useRef<SwarmTrack[]>([]);
+  const settingsRef = useRef<AppSettings>(settings);
+  const lastSyncNonceRef = useRef<number>(0);
+  const dislikedSetRef = useRef<Set<string>>(new Set());
+  const actionsRef = useRef<{
+    playTrack: typeof playTrack;
+    playAdjacent: typeof playAdjacent;
+    togglePlay: typeof togglePlay;
+    showToast: typeof showToast;
+  } | null>(null);
+
+  useEffect(() => { tracksRef.current = tracks; }, [tracks]);
+  useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
+  useEffect(() => { roomRef.current = room; }, [room]);
+  useEffect(() => { activePostcardRef.current = activePostcard; }, [activePostcard]);
+  useEffect(() => { isWaveActiveRef.current = isWaveActive; }, [isWaveActive]);
+  useEffect(() => { repeatRef.current = repeat; }, [repeat]);
+  useEffect(() => { shuffleRef.current = shuffle; }, [shuffle]);
+  useEffect(() => { activeQueueRef.current = activeQueue; }, [activeQueue]);
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+
+  const favoriteHashes = useMemo(() => new Set(favorites.map((f) => f.hash)), [favorites]);
+  const dislikedSet = useMemo(() => new Set(dislikedHashes), [dislikedHashes]);
+  useEffect(() => { dislikedSetRef.current = dislikedSet; }, [dislikedSet]);
+
+  const waveQueue = useMemo(
+    () =>
+      buildWaveQueue(
+        {
+          tracks,
+          currentHash: currentTrack?.hash || null,
+          character: waveCharacter,
+          favoriteHashes,
+          dislikedHashes: dislikedSet,
+          recentHashes,
+          sessionSeed: waveSessionSeed,
+        },
+        10
+      ),
+    [tracks, currentTrack?.hash, waveCharacter, favoriteHashes, dislikedSet, recentHashes, waveSessionSeed]
+  );
+
+  useEffect(() => {
+    localStorage.setItem('seedwave_disliked', JSON.stringify(dislikedHashes));
+  }, [dislikedHashes]);
+
+  useEffect(() => { waveQueueRef.current = waveQueue; }, [waveQueue]);
+
+  const updateSetting = <K extends keyof AppSettings>(key: K, val: AppSettings[K]) => {
+    setSettings((prev) => {
+      const next = { ...prev, [key]: val };
+      localStorage.setItem('seedwave_settings', JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  const requireAuth = useCallback(
+    (reason: string): boolean => {
+      if (!authUser || !authToken) {
+        showToast(reason);
+        setAuthModalOpen(true);
+        return false;
+      }
+      return true;
+    },
+    [authUser, authToken, showToast]
+  );
+
+  // Cursor glow tracking on desktop when 3D animations enabled
+  useEffect(() => {
+    if (!settings.enable3DAnimations) return;
+    const onMove = (e: MouseEvent) => {
+      if (glowRef.current) {
+        glowRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+      }
+    };
+    window.addEventListener('mousemove', onMove, { passive: true });
+    return () => window.removeEventListener('mousemove', onMove);
+  }, [settings.enable3DAnimations]);
+
+  // Load cached covers from IndexedDB on boot
+  useEffect(() => {
+    loadAllCoversFromDB().then((map) => setCovers(map));
+  }, []);
+
+  // Conditionally fetch unique deduplicated covers by coverHash (downloaded ONCE for all tracks sharing the same cover!)
+  useEffect(() => {
+    if (!settings.loadCovers) return;
+    for (const t of tracks) {
+      if (!t.hasCover) continue;
+      const key = t.coverHash || t.hash;
+      if (covers[key] || fetchingCoversRef.current.has(key)) continue;
+
+      fetchingCoversRef.current.add(key);
+      const endpoint = t.coverHash
+        ? `/api/covers/blob/${encodeURIComponent(t.coverHash)}`
+        : `/api/covers/${encodeURIComponent(t.hash)}`;
+
+      fetch(endpoint)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.dataUrl) {
+            const storeKey = data.coverHash || key;
+            setCovers((prev) => ({ ...prev, [storeKey]: data.dataUrl }));
+            saveCoverToDB(storeKey, data.dataUrl);
+          }
+        })
+        .catch(() => {})
+        .finally(() => fetchingCoversRef.current.delete(key));
+    }
+  }, [tracks, covers, settings.loadCovers]);
+
+  // Map every track.hash -> its shared deduplicated cover dataUrl (zero duplicated image storage!)
+  const trackCovers = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const t of tracks) {
+      const url = (t.coverHash && covers[t.coverHash]) || covers[t.hash];
+      if (url) map[t.hash] = url;
+    }
+    return map;
+  }, [tracks, covers]);
+
+  // Dynamic ambient colors extracted from current track's cover
+  useEffect(() => {
+    const coverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
+    if (!coverUrl || !settings.enable3DAnimations) {
+      setAmbientColors(null);
+      return;
+    }
+    extractAmbientColors(coverUrl).then((cols) => setAmbientColors(cols));
+  }, [currentTrack?.hash, trackCovers, settings.loadCovers, settings.enable3DAnimations]);
+
+  const ensureAudioGraph = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    // On mobile phones, NEVER route <audio> through Web Audio createMediaElementSource():
+    // doing so forces Android/iOS out of native hardware-offloaded Hi-Fi media output (USAGE_MEDIA / Dolby / LDAC)
+    // into low-latency software-mixed PCM, degrading sound quality.
+    if (isMobileDevice) return;
+    if (!audioCtxRef.current) {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioCtx({ latencyHint: 'playback' });
+      const source = ctx.createMediaElementSource(audio);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.82;
+      source.connect(analyser);
+      analyser.connect(ctx.destination);
+      audioCtxRef.current = ctx;
+      setAnalyserState(analyser);
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+  }, [isMobileDevice]);
+
+  const playTrack = useCallback(
+    async (
+      track: SwarmTrack,
+      opts?: {
+        startAt?: number;
+        autoPlay?: boolean;
+        fromRoomSync?: boolean;
+        keepWave?: boolean;
+        fromWaveHistory?: boolean;
+        roomSyncTarget?: { position: number; updatedAt: number; isPlaying: boolean };
+      }
+    ) => {
+      const engine = engineRef.current;
+      const audio = audioRef.current;
+      if (!engine || !audio) return;
+
+      ensureAudioGraph();
+      const autoPlay = opts?.autoPlay ?? true;
+      if (!opts?.keepWave) {
+        setIsWaveActive(false);
+      }
+
+      try {
+        const applyPlayback = async (url: string, isProgressive: boolean) => {
+          setCurrentTrack(track);
+          if (!opts?.fromWaveHistory) {
+            setRecentHashes((prev) => [track.hash, ...prev.filter((h) => h !== track.hash)].slice(0, 24));
+            const hist = waveHistoryRef.current;
+            if (hist.stack[hist.index] !== track.hash) {
+              const nextStack = hist.stack.slice(0, hist.index + 1);
+              nextStack.push(track.hash);
+              if (nextStack.length > 200) nextStack.shift();
+              waveHistoryRef.current = { stack: nextStack, index: nextStack.length - 1 };
+              saveWaveHistory();
+            }
+          }
+          prefetchedHashRef.current = null;
+
+          if (audio.src !== url) audio.src = url;
+          audio.playbackRate = 1.0;
+
+          if (!isProgressive) {
+            if (opts?.roomSyncTarget) {
+              const elapsed = opts.roomSyncTarget.isPlaying
+                ? Math.max(0, (engine.getServerNow() - opts.roomSyncTarget.updatedAt) / 1000)
+                : 0;
+              const exactPos = Math.max(0, opts.roomSyncTarget.position + elapsed);
+              audio.currentTime = Math.min(exactPos, track.duration || exactPos);
+            } else if (typeof opts?.startAt === 'number') {
+              audio.currentTime = Math.max(0, Math.min(opts.startAt, track.duration || 9999));
+            } else if (currentTrackRef.current?.hash !== track.hash) {
+              audio.currentTime = 0;
+            }
+          }
+
+          if (autoPlay) {
+            audio.play().then(() => setIsPlaying(true)).catch(() => {});
+          } else {
+            audio.pause();
+            setIsPlaying(false);
+          }
+
+          if (roomRef.current && !opts?.fromRoomSync) {
+            engine.syncRoom({
+              currentTrackHash: track.hash,
+              isPlaying: autoPlay,
+              position: opts?.startAt ?? 0,
+            });
+          }
+        };
+
+        // Use progressive MSE streaming for remote P2P tracks (starts in ~0.5s while rest downloads in parallel!)
+        if (!engine.hasLocalTrack(track.hash) && !opts?.startAt) {
+          await engine.streamTrackInRoom(track, (url, isProg) => {
+            applyPlayback(url, isProg);
+          });
+        } else {
+          const url = await engine.ensureTrackPlayable(track);
+          await applyPlayback(url, false);
+        }
+      } catch (err: any) {
+        showToast(err?.message || 'Не удалось загрузить трек из P2P-роя');
+      }
+    },
+    [ensureAudioGraph, showToast]
+  );
+
+  const togglePlay = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!currentTrackRef.current) {
+      if (tracksRef.current.length > 0) await playTrack(tracksRef.current[0]);
+      return;
+    }
+    ensureAudioGraph();
+    if (audio.paused) {
+      try {
+        await audio.play();
+        setIsPlaying(true);
+        if (roomRef.current) {
+          engineRef.current?.syncRoom({
+            currentTrackHash: currentTrackRef.current.hash,
+            isPlaying: true,
+            position: audio.currentTime,
+          });
+        }
+      } catch {
+        showToast('Нажми Play ещё раз для запуска аудио');
+      }
+    } else {
+      audio.pause();
+      setIsPlaying(false);
+      if (roomRef.current) {
+        engineRef.current?.syncRoom({
+          currentTrackHash: currentTrackRef.current.hash,
+          isPlaying: false,
+          position: audio.currentTime,
+        });
+      }
+    }
+  }, [ensureAudioGraph, playTrack, showToast]);
+
+  const playNextWaveTrack = useCallback(() => {
+    const hist = waveHistoryRef.current;
+    // If user previously swiped back, walk forward through their exact history first
+    while (hist.index < hist.stack.length - 1) {
+      hist.index += 1;
+      const hash = hist.stack[hist.index];
+      const existing = tracksRef.current.find((t) => t.hash === hash && !dislikedSetRef.current.has(t.hash));
+      if (existing) {
+        saveWaveHistory();
+        setIsWaveActive(true);
+        playTrack(existing, { keepWave: true, fromWaveHistory: true });
+        return;
+      }
+    }
+
+    const next = waveQueueRef.current[0];
+    if (next) {
+      setIsWaveActive(true);
+      playTrack(next, { keepWave: true });
+    } else {
+      const audio = audioRef.current;
+      if (audio) {
+        audio.pause();
+        setIsPlaying(false);
+      }
+      showToast('Нет подходящих треков для выбранного характера волны');
+    }
+  }, [playTrack, saveWaveHistory, showToast]);
+
+  const playPrevWaveTrack = useCallback(() => {
+    const hist = waveHistoryRef.current;
+    // Walk back through the full listening history all the way to the very first track
+    let probe = hist.index - 1;
+    while (probe >= 0) {
+      const hash = hist.stack[probe];
+      const prevTrack = tracksRef.current.find((t) => t.hash === hash);
+      if (prevTrack) {
+        hist.index = probe;
+        saveWaveHistory();
+        setIsWaveActive(true);
+        playTrack(prevTrack, { keepWave: true, fromWaveHistory: true });
+        return;
+      }
+      probe -= 1;
+    }
+
+    if (audioRef.current) {
+      audioRef.current.currentTime = 0;
+    }
+    showToast('Это самый первый трек в твоей истории');
+  }, [playTrack, saveWaveHistory, showToast]);
+
+  const handleDislikeTrack = useCallback(
+    (hash: string) => {
+      if (!requireAuth('Войди в аккаунт, чтобы дизлайкать и скрывать треки')) return;
+      const nextDisliked = dislikedHashes.includes(hash) ? dislikedHashes : [...dislikedHashes, hash];
+      setDislikedHashes(nextDisliked);
+      engineRef.current?.addDislike(hash);
+      showToast('Скрыто навсегда для твоего аккаунта');
+      if (isWaveActiveRef.current) {
+        const remaining = buildWaveQueue(
+          {
+            tracks: tracksRef.current,
+            currentHash: hash,
+            character: waveCharacter,
+            favoriteHashes,
+            dislikedHashes: new Set(nextDisliked),
+            recentHashes,
+          },
+          5
+        );
+        if (remaining[0]) playTrack(remaining[0], { keepWave: true });
+        else {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+        }
+      }
+    },
+    [dislikedHashes, favoriteHashes, playTrack, recentHashes, requireAuth, showToast, waveCharacter]
+  );
+
+  const playAdjacent = useCallback(
+    (dir: 1 | -1) => {
+      if (isWaveActiveRef.current && dir === 1) {
+        playNextWaveTrack();
+        return;
+      }
+      const list = activeQueueRef.current && activeQueueRef.current.length > 0 ? activeQueueRef.current : tracksRef.current;
+      if (list.length === 0) return;
+      if (shuffleRef.current && list.length > 1) {
+        const others = list.filter((t) => t.hash !== currentTrackRef.current?.hash);
+        const pick = others[Math.floor(Math.random() * others.length)] || list[0];
+        playTrack(pick);
+        return;
+      }
+      const curIdx = list.findIndex((t) => t.hash === currentTrackRef.current?.hash);
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + dir + list.length) % list.length;
+      playTrack(list[nextIdx]);
+    },
+    [playNextWaveTrack, playTrack]
+  );
+
+  useEffect(() => {
+    actionsRef.current = { playTrack, playAdjacent, togglePlay, showToast };
+  }, [playTrack, playAdjacent, togglePlay, showToast]);
+
+  // Initialize P2P Engine ONCE on mount (never tear down on state updates!)
+  useEffect(() => {
+    const engine = new P2PEngine({
+      onSwarmUpdate: (nextTracks) => setTracks(nextTracks),
+      onTelemetry: (t) => setTelemetry(t),
+      onTransferProgress: (p) => setTransfer(p),
+      onDevicesUpdate: (devs) => setDevices(devs),
+      onArtistsUpdate: (list) => setArtists(list),
+      onPlaylistsUpdate: (list) => setPlaylists(list),
+      onFavoritesUpdate: (list) => setFavorites(list),
+      onDislikesUpdate: (list) => setDislikedHashes(list),
+      onRoomsList: (list) => setRoomsList(list),
+      onRoomError: (msg) => actionsRef.current?.showToast(msg),
+      onRoomAuthRequired: (info) => {
+        setRoomAuthPrompt(info);
+        setTab('rooms');
+        actionsRef.current?.showToast(info.message);
+      },
+      onRoomHostReportRequest: () => {
+        const audio = audioRef.current;
+        const cur = currentTrackRef.current;
+        if (!audio || !cur) return;
+        engine.syncRoom({
+          currentTrackHash: cur.hash,
+          isPlaying: !audio.paused,
+          position: audio.currentTime,
+          force: true,
+        });
+      },
+      onRoomReaction: (r) => {
+        setReactions((prev) => [...prev.slice(-18), r]);
+        window.setTimeout(() => setReactions((prev) => prev.filter((item) => item.id !== r.id)), 2700);
+      },
+      onRoomState: (nextRoom) => {
+        setRoom(nextRoom);
+        if (nextRoom) setRoomAuthPrompt(null);
+        if (!nextRoom) {
+          if (audioRef.current) audioRef.current.playbackRate = 1.0;
+          return;
+        }
+        if (nextRoom.queue?.length > 0) {
+          const qNext = tracksRef.current.find((t) => t.hash === nextRoom.queue[0]);
+          if (qNext) engine.preloadTrackSilently(qNext);
+        }
+        if (!nextRoom.currentTrackHash) return;
+        const targetTrack = tracksRef.current.find((t) => t.hash === nextRoom.currentTrackHash);
+        const audio = audioRef.current;
+        if (!targetTrack || !audio) return;
+
+        const elapsed = nextRoom.isPlaying
+          ? Math.max(0, (engine.getServerNow() - nextRoom.updatedAt) / 1000)
+          : 0;
+        const expectedPos = Math.max(0, nextRoom.position + elapsed);
+        const isForceSync = Boolean(nextRoom.syncNonce && nextRoom.syncNonce !== lastSyncNonceRef.current);
+        if (nextRoom.syncNonce) lastSyncNonceRef.current = nextRoom.syncNonce;
+
+        if (currentTrackRef.current?.hash !== targetTrack.hash) {
+          actionsRef.current?.playTrack(targetTrack, {
+            autoPlay: nextRoom.isPlaying,
+            fromRoomSync: true,
+            roomSyncTarget: {
+              position: nextRoom.position,
+              updatedAt: nextRoom.updatedAt,
+              isPlaying: nextRoom.isPlaying,
+            },
+          });
+        } else {
+          const drift = Math.abs(audio.currentTime - expectedPos);
+          if (isForceSync || drift > 0.35) {
+            const safeTarget = Math.min(expectedPos, targetTrack.duration || expectedPos);
+            audio.playbackRate = 1.0;
+            try {
+              audio.currentTime = safeTarget;
+              setCurrentTime(safeTarget);
+            } catch {
+              // ignore if media not seekable yet
+            }
+          }
+          if (nextRoom.isPlaying && audio.paused) {
+            audio.play().then(() => setIsPlaying(true)).catch(() => {});
+          } else if (!nextRoom.isPlaying && !audio.paused) {
+            audio.pause();
+            audio.playbackRate = 1.0;
+            setIsPlaying(false);
+          }
+          if (isForceSync) {
+            actionsRef.current?.showToast(`⚡ Синхронизировано (${formatTime(expectedPos)})`);
+          }
+        }
+      },
+      onHandoffReceive: (fromDevice, state) => {
+        actionsRef.current?.showToast(`📲 Handoff от «${fromDevice}» — продолжаем с ${formatTime(state.position)}`);
+        const target = tracksRef.current.find((t) => t.hash === state.trackHash);
+        if (target) actionsRef.current?.playTrack(target, { startAt: state.position, autoPlay: state.isPlaying });
+      },
+      onHandoffRequested: (toPeerId, toDeviceName) => {
+        const cur = currentTrackRef.current;
+        const audio = audioRef.current;
+        if (!cur || !audio) return;
+        const state: DevicePlaybackState = {
+          trackHash: cur.hash,
+          trackTitle: cur.title,
+          trackArtist: cur.artist,
+          position: audio.currentTime,
+          duration: audio.duration || cur.duration,
+          isPlaying: !audio.paused,
+          updatedAt: Date.now(),
+        };
+        audio.pause();
+        setIsPlaying(false);
+        engine.transferToDevice(toPeerId, state);
+        actionsRef.current?.showToast(`Воспроизведение передано на «${toDeviceName}»`);
+      },
+      onRemoteCmd: (cmd, value) => {
+        const audio = audioRef.current;
+        if (!audio) return;
+        if (cmd === 'toggle') actionsRef.current?.togglePlay();
+        if (cmd === 'next') actionsRef.current?.playAdjacent(1);
+        if (cmd === 'prev') actionsRef.current?.playAdjacent(-1);
+        if (cmd === 'seek' && typeof value === 'number') audio.currentTime = value;
+      },
+    });
+
+    engineRef.current = engine;
+    setDeviceNameInput(engine.deviceName);
+    setSpaceKeyInput(engine.accountKey);
+    engine.init().then(() => {
+      engine.restoreSeedFolder().then((info) => {
+        setSeedFolderState({ supported: info.supported, name: info.name, permission: info.permission });
+        if (info.importedCount > 0) {
+          actionsRef.current?.showToast(`📂 Из папки «${info.name}» подгружено для P2P-раздачи: ${info.importedCount}`);
+        }
+      });
+    });
+
+    fetch('/api/network').then((r) => r.json()).then((d) => setNetworkInfo({ port: d.port || 3001, ips: d.ips || [] })).catch(() => {});
+    fetch('/api/postcards').then((r) => r.json()).then((l) => Array.isArray(l) && setPostcards(l)).catch(() => {});
+
+    // Restore authenticated session if token exists
+    const savedToken = localStorage.getItem('seedwave_auth_token');
+    if (savedToken) {
+      fetch('/api/auth/me', { headers: { Authorization: `Bearer ${savedToken}` } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.user) {
+            const u: AuthUser = data.user;
+            setAuthUser(u);
+            setAuthToken(savedToken);
+            const userSpace = `user:${u.id}`;
+            engine.updateProfile(u.displayName, userSpace, savedToken);
+            setDeviceNameInput(u.displayName);
+            setSpaceKeyInput(userSpace);
+          } else {
+            localStorage.removeItem('seedwave_auth_token');
+            setAuthToken(null);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const joinCode = params.get('room');
+    if (joinCode) {
+      setTab('rooms');
+      engine.joinRoom(joinCode);
+    }
+    const postcardId = params.get('postcard');
+    if (postcardId) {
+      fetch(`/api/postcards/${encodeURIComponent(postcardId)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((card) => {
+          if (card) {
+            setActivePostcard(card);
+            setTab('postcards');
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => engine.destroy();
+  }, []);
+
+  // Proactive P2P preloading (2 ahead)
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || tracks.length === 0) return;
+    if (!settings.prefetchNextTrack && !settings.ephemeralCache) return;
+
+    const ahead: SwarmTrack[] = [];
+    if (room) {
+      if (room.currentTrackHash) {
+        const curRoomTrack = tracks.find((t) => t.hash === room.currentTrackHash);
+        if (curRoomTrack) ahead.push(curRoomTrack);
+      }
+      for (const qHash of room.queue.slice(0, 2)) {
+        const qTrack = tracks.find((t) => t.hash === qHash);
+        if (qTrack) ahead.push(qTrack);
+      }
+    }
+
+    if (!currentTrack) {
+      if (waveQueue[0]) ahead.push(waveQueue[0]);
+      if (waveQueue[1]) ahead.push(waveQueue[1]);
+      else if (tracks[0]) ahead.push(tracks[0]);
+    } else if (isWaveActive) {
+      if (waveQueue[0]) ahead.push(waveQueue[0]);
+      if (waveQueue[1]) ahead.push(waveQueue[1]);
+    } else {
+      const list = activeQueue && activeQueue.length > 0 ? activeQueue : tracks;
+      const idx = list.findIndex((t) => t.hash === currentTrack.hash);
+      if (idx >= 0 && list.length > 1) {
+        ahead.push(list[(idx + 1) % list.length]);
+        if (list.length > 2) ahead.push(list[(idx + 2) % list.length]);
+      }
+    }
+
+    for (const t of ahead.slice(0, 2)) {
+      if (!engine.hasLocalTrack(t.hash)) {
+        engine.preloadTrackSilently(t);
+      }
+    }
+  }, [tracks.length, currentTrack?.hash, isWaveActive, waveCharacter, activeQueue, room?.currentTrackHash, settings.prefetchNextTrack, settings.ephemeralCache]);
+
+  // Ephemeral sliding-window pruning: ONLY runs when currentTrack changes or setting is toggled (never on swarm_update!)
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !settings.ephemeralCache) return;
+
+    const keepHashes = new Set<string>();
+    const cur = currentTrackRef.current;
+    if (cur) keepHashes.add(cur.hash);
+    if (roomRef.current?.currentTrackHash) keepHashes.add(roomRef.current.currentTrackHash);
+
+    if (isWaveActiveRef.current) {
+      const hist = waveHistoryRef.current;
+      if (hist.index >= 1 && hist.stack[hist.index - 1]) keepHashes.add(hist.stack[hist.index - 1]);
+      if (hist.index >= 2 && hist.stack[hist.index - 2]) keepHashes.add(hist.stack[hist.index - 2]);
+      if (waveQueueRef.current[0]) keepHashes.add(waveQueueRef.current[0].hash);
+      if (waveQueueRef.current[1]) keepHashes.add(waveQueueRef.current[1].hash);
+    } else if (cur) {
+      const list = activeQueueRef.current && activeQueueRef.current.length > 0 ? activeQueueRef.current : tracksRef.current;
+      const idx = list.findIndex((t) => t.hash === cur.hash);
+      if (idx >= 0 && list.length > 1) {
+        keepHashes.add(list[(idx + 1) % list.length].hash);
+        keepHashes.add(list[(idx - 1 + list.length) % list.length].hash);
+        if (list.length > 2) {
+          keepHashes.add(list[(idx + 2) % list.length].hash);
+          keepHashes.add(list[(idx - 2 + list.length) % list.length].hash);
+        }
+      }
+    } else {
+      if (waveQueueRef.current[0]) keepHashes.add(waveQueueRef.current[0].hash);
+      if (waveQueueRef.current[1]) keepHashes.add(waveQueueRef.current[1].hash);
+    }
+
+    engine.pruneDownloadedCache(keepHashes).catch(() => {});
+  }, [currentTrack?.hash, settings.ephemeralCache, waveCharacter]);
+
+  // Continuous drift-free Room playback synchronization (every 1.5s)
+  useEffect(() => {
+    if (!room) {
+      if (audioRef.current) audioRef.current.playbackRate = 1.0;
+      return;
+    }
+    const id = window.setInterval(() => {
+      const engine = engineRef.current;
+      const audio = audioRef.current;
+      const r = roomRef.current;
+      const cur = currentTrackRef.current;
+      if (!engine || !audio || !r || !cur || r.currentTrackHash !== cur.hash) return;
+
+      if (!r.isPlaying) {
+        if (!audio.paused) {
+          audio.pause();
+          setIsPlaying(false);
+        }
+        audio.playbackRate = 1.0;
+        return;
+      }
+
+      if (audio.paused) return;
+
+      const expectedPos = r.position + Math.max(0, (engine.getServerNow() - r.updatedAt) / 1000);
+      if (expectedPos > (cur.duration || 9999)) return;
+
+      const drift = expectedPos - audio.currentTime;
+      if (Math.abs(drift) > 0.35) {
+        // Hard snap when > 350ms out of sync
+        audio.currentTime = expectedPos;
+        audio.playbackRate = 1.0;
+      } else if (Math.abs(drift) > 0.12) {
+        // Imperceptible smooth glide when 120ms–350ms out of sync
+        audio.playbackRate = drift > 0 ? 1.04 : 0.96;
+      } else if (audio.playbackRate !== 1.0) {
+        audio.playbackRate = 1.0;
+      }
+    }, 1500);
+    return () => {
+      clearInterval(id);
+      if (audioRef.current) audioRef.current.playbackRate = 1.0;
+    };
+  }, [room?.code]);
+
+  // Report playback state for Handoff
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const engine = engineRef.current;
+      const audio = audioRef.current;
+      const cur = currentTrackRef.current;
+      if (!engine || !audio) return;
+      engine.reportPlayback({
+        trackHash: cur?.hash || null,
+        trackTitle: cur?.title,
+        trackArtist: cur?.artist,
+        position: audio.currentTime || 0,
+        duration: audio.duration || cur?.duration || 0,
+        isPlaying: !audio.paused,
+        updatedAt: Date.now(),
+      });
+    }, 2500);
+    return () => clearInterval(id);
+  }, []);
+
+  // Media Session API
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !currentTrack) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: currentTrack.title,
+      artist: `${currentTrack.artist} • SeedWave P2P`,
+      album: `Сидов: ${currentTrack.seedsCount}`,
+    });
+    navigator.mediaSession.setActionHandler('play', () => togglePlay());
+    navigator.mediaSession.setActionHandler('pause', () => togglePlay());
+    navigator.mediaSession.setActionHandler('previoustrack', () => playAdjacent(-1));
+    navigator.mediaSession.setActionHandler('nexttrack', () => playAdjacent(1));
+  }, [currentTrack, playAdjacent, togglePlay]);
+
+  useEffect(() => {
+    if (!pcTrackHash && tracks.length > 0) setPcTrackHash(tracks[0].hash);
+  }, [tracks, pcTrackHash]);
+
+  // Audio events + My Wave prefetch + Repeat
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = volume;
+
+    const onTimeUpdate = () => {
+      setCurrentTime(audio.currentTime);
+      const dur = audio.duration || currentTrackRef.current?.duration || 0;
+      setDuration(dur);
+
+      const card = activePostcardRef.current;
+      if (card && !audio.paused && audio.currentTime >= card.endTime) {
+        audio.currentTime = card.startTime;
+      }
+
+      // Prefetch next My Wave track from P2P 10 seconds before end
+      if (
+        isWaveActiveRef.current &&
+        settingsRef.current.prefetchNextTrack &&
+        dur > 12 &&
+        dur - audio.currentTime <= 10
+      ) {
+        const nextWave = waveQueueRef.current[0];
+        if (nextWave && prefetchedHashRef.current !== nextWave.hash && !engineRef.current?.hasLocalTrack(nextWave.hash)) {
+          prefetchedHashRef.current = nextWave.hash;
+          engineRef.current?.ensureTrackPlayable(nextWave).catch(() => {});
+        }
+      }
+    };
+
+    const onEnded = () => {
+      setIsPlaying(false);
+      if (activePostcardRef.current) {
+        audio.currentTime = activePostcardRef.current.startTime;
+        audio.play().catch(() => {});
+        return;
+      }
+      if (repeatRef.current === 'one') {
+        audio.currentTime = 0;
+        audio.play().then(() => setIsPlaying(true)).catch(() => {});
+        return;
+      }
+      if (isWaveActiveRef.current) {
+        playNextWaveTrack();
+        return;
+      }
+      if (roomRef.current && roomRef.current.queue.length > 0) {
+        const nextTrack = tracksRef.current.find((t) => t.hash === roomRef.current!.queue[0]);
+        if (nextTrack) {
+          playTrack(nextTrack);
+          return;
+        }
+      }
+      playAdjacent(1);
+    };
+
+    const onVolumeChange = () => {
+      if (Number.isFinite(audio.volume)) {
+        const nextVol = audio.muted ? 0 : Number(audio.volume.toFixed(2));
+        setVolume((prev) => (Math.abs(prev - nextVol) >= 0.01 ? nextVol : prev));
+      }
+    };
+
+    const onKeyVolume = (e: KeyboardEvent) => {
+      if (e.key === 'AudioVolumeUp' || e.key === 'VolumeUp') {
+        setVolume((v) => Math.min(1, Number((v + 0.08).toFixed(2))));
+      } else if (e.key === 'AudioVolumeDown' || e.key === 'VolumeDown') {
+        setVolume((v) => Math.max(0, Number((v - 0.08).toFixed(2))));
+      } else if (e.key === 'AudioVolumeMute' || e.key === 'VolumeMute') {
+        setVolume((v) => (v > 0 ? 0 : 0.85));
+      }
+    };
+
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('ended', onEnded);
+    audio.addEventListener('volumechange', onVolumeChange);
+    window.addEventListener('keydown', onKeyVolume);
+    return () => {
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('volumechange', onVolumeChange);
+      window.removeEventListener('keydown', onKeyVolume);
+    };
+  }, [playAdjacent, playNextWaveTrack, playTrack, volume]);
+
+  const handleSeek = (val: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = val;
+    setCurrentTime(val);
+    if (roomRef.current) {
+      engineRef.current?.syncRoom({
+        currentTrackHash: currentTrackRef.current?.hash || null,
+        isPlaying: !audio.paused,
+        position: val,
+      });
+    }
+  };
+
+  const importCollectedFiles = async (items: CollectedFile[], artistOverride?: Artist) => {
+    if (!engineRef.current || items.length === 0) return;
+    const bundle = analyzeFolderBundle(items);
+    if (bundle.audioFiles.length === 0) {
+      showToast('В выбранных файлах не найдено аудио (MP3, WAV, FLAC, OGG, M4A)');
+      return;
+    }
+
+    const chosenArtist = artistOverride || artists.find((a) => a.id === uploadArtistId);
+    let folderCoverDataUrl: string | undefined;
+    if (bundle.coverFile) {
+      try {
+        folderCoverDataUrl = await compressImageToDataUrl(bundle.coverFile, 512, 0.82);
+      } catch {
+        // ignore bad cover image
+      }
+    }
+
+    const importedHashes: string[] = [];
+    let firstCover = folderCoverDataUrl;
+    let detectedArtistName = chosenArtist?.name || bundle.guessedArtist || '';
+    let detectedAlbumName = bundle.guessedAlbum || bundle.folderName || '';
+
+    for (let i = 0; i < bundle.audioFiles.length; i++) {
+      const { file } = bundle.audioFiles[i];
+      setImportProgress({
+        done: i,
+        total: bundle.audioFiles.length,
+        label: file.name,
+      });
+
+      const res = await engineRef.current.addLocalFile(file, uploadVibe, {
+        artistId: chosenArtist?.id,
+        artistName: chosenArtist?.name,
+        fallbackCoverDataUrl: folderCoverDataUrl,
+        fallbackArtistName: bundle.guessedArtist || undefined,
+      });
+
+      importedHashes.push(res.meta.hash);
+      if (res.coverDataUrl) {
+        if (!firstCover) firstCover = res.coverDataUrl;
+        const cKey = res.coverHash || res.meta.hash;
+        setCovers((prev) => (prev[cKey] ? prev : { ...prev, [cKey]: res.coverDataUrl! }));
+      }
+      if (!detectedArtistName && res.meta.artist && res.meta.artist !== 'Локальный сид') {
+        detectedArtistName = res.meta.artist;
+      }
+      if (res.parsedAlbum && !bundle.guessedAlbum) {
+        detectedAlbumName = res.parsedAlbum;
+      }
+    }
+
+    setImportProgress(null);
+
+    // Auto-create or find Artist and bind all imported tracks (only when logged in)
+    let boundArtist = chosenArtist;
+    if (authToken && !boundArtist && detectedArtistName) {
+      boundArtist = artists.find(
+        (a) => a.name.trim().toLowerCase() === detectedArtistName.trim().toLowerCase()
+      );
+      if (!boundArtist) {
+        try {
+          const artRes = await fetch('/api/artists', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({
+              name: detectedArtistName,
+              bio: detectedAlbumName ? `Альбом: ${detectedAlbumName}` : 'Импортированный автор',
+              vibe: uploadVibe,
+              avatarDataUrl: firstCover,
+              createdBy: engineRef.current.deviceName,
+            }),
+          });
+          if (artRes.ok) boundArtist = await artRes.json();
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (authToken && boundArtist) {
+      for (const hash of importedHashes) {
+        fetch(`/api/tracks/${encodeURIComponent(hash)}/meta`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ artistId: boundArtist.id, artist: boundArtist.name }),
+        }).catch(() => {});
+      }
+    }
+
+    // Auto-create or update Album Playlist when importing a folder with 2+ tracks (only when logged in)
+    let createdPlaylistName = '';
+    if (authToken && bundle.folderName && importedHashes.length >= 2) {
+      const plName = detectedAlbumName || bundle.folderName;
+      const existingPl = playlists.find(
+        (p) => p.name.trim().toLowerCase() === plName.trim().toLowerCase()
+      );
+      if (!existingPl) {
+        try {
+          const plRes = await fetch('/api/playlists', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({
+              space: engineRef.current.accountKey,
+              name: plName,
+              description: boundArtist ? `Альбом • ${boundArtist.name}` : 'Импортировано из папки',
+              coverDataUrl: firstCover,
+              trackHashes: importedHashes,
+            }),
+          });
+          if (plRes.ok) createdPlaylistName = plName;
+        } catch {
+          // ignore
+        }
+      } else if (folderCoverDataUrl) {
+        fetch(`/api/playlists/${encodeURIComponent(existingPl.id)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ coverDataUrl: folderCoverDataUrl }),
+        }).catch(() => {});
+      }
+    }
+
+    const parts = [`📁 Импортировано треков: ${importedHashes.length}`];
+    if (boundArtist) parts.push(`Автор: ${boundArtist.name}`);
+    if (createdPlaylistName) parts.push(`Плейлист: «${createdPlaylistName}»`);
+    showToast(parts.join(' • '));
+  };
+
+  const handleFilesSelected = async (files: FileList | null, artistOverride?: Artist) => {
+    await importCollectedFiles(fromFileList(files), artistOverride);
+  };
+
+  const handleManualTrackCover = async (file: File | undefined) => {
+    if (!file || !coverTargetHash) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 512, 0.8);
+      const coverHash = hashCoverDataUrl(dataUrl);
+      setCovers((prev) => ({ ...prev, [coverHash]: dataUrl }));
+      await saveCoverToDB(coverHash, dataUrl);
+      await fetch(`/api/covers/${encodeURIComponent(coverTargetHash)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl, coverHash }),
+      });
+      showToast('🎨 Обложка трека обновлена и дедуплицирована!');
+    } catch {
+      showToast('Не удалось обработать обложку');
+    } finally {
+      setCoverTargetHash(null);
+    }
+  };
+
+  const handleBindTrackToArtist = async (hash: string, artist: Artist) => {
+    if (!requireAuth('Войди в аккаунт, чтобы привязывать треки к автору')) return;
+    const res = await fetch(`/api/tracks/${encodeURIComponent(hash)}/meta`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({ artistId: artist.id, artist: artist.name }),
+    });
+    if (res.ok) showToast(`Трек привязан к автору «${artist.name}»`);
+  };
+
+  const handleToggleFavorite = (hash: string) => {
+    if (!requireAuth('Войди в аккаунт, чтобы добавлять треки в «Любимое»')) return;
+    engineRef.current?.toggleFavorite(hash);
+  };
+
+  const handlePlayPlaylist = (pl: Playlist, isShuffled = false) => {
+    const list = pl.trackHashes
+      .map((h) => tracks.find((t) => t.hash === h))
+      .filter((t): t is SwarmTrack => Boolean(t));
+    if (list.length === 0) {
+      showToast('В этом плейлисте пока нет доступных треков');
+      return;
+    }
+    setActiveQueue(list);
+    setShuffle(isShuffled);
+    const first = isShuffled ? list[Math.floor(Math.random() * list.length)] : list[0];
+    playTrack(first);
+  };
+
+  const openArtistByTrack = (t: SwarmTrack) => {
+    const found = artists.find(
+      (a) => a.id === t.artistId || a.name.trim().toLowerCase() === t.artist.trim().toLowerCase()
+    );
+    if (found) {
+      setSelectedArtistId(found.id);
+      setTab('artists');
+    } else {
+      setGlobalSearch(t.artist);
+    }
+  };
+
+  const handleTransferToDevice = (targetPeerId: string, targetName: string) => {
+    const cur = currentTrackRef.current;
+    const audio = audioRef.current;
+    if (!cur || !audio) {
+      showToast('Сначала включи трек, чтобы передать его');
+      return;
+    }
+    const state: DevicePlaybackState = {
+      trackHash: cur.hash,
+      trackTitle: cur.title,
+      trackArtist: cur.artist,
+      position: audio.currentTime,
+      duration: audio.duration || cur.duration,
+      isPlaying: true,
+      updatedAt: Date.now(),
+    };
+    audio.pause();
+    setIsPlaying(false);
+    engineRef.current?.transferToDevice(targetPeerId, state);
+    showToast(`Передано на «${targetName}» с ${formatTime(state.position)}`);
+  };
+
+  const handleAuthSuccess = (u: AuthUser, tok: string) => {
+    setAuthUser(u);
+    setAuthToken(tok);
+    localStorage.setItem('seedwave_auth_token', tok);
+    const userSpace = `user:${u.id}`;
+    engineRef.current?.updateProfile(u.displayName, userSpace, tok);
+    setDeviceNameInput(u.displayName);
+    setSpaceKeyInput(userSpace);
+    showToast(`Добро пожаловать, ${u.displayName}! Твои лайки, плейлисты и Handoff загружены.`);
+  };
+
+  const handleProfileUpdated = (u: AuthUser) => {
+    setAuthUser(u);
+    const userSpace = `user:${u.id}`;
+    engineRef.current?.updateProfile(u.displayName, userSpace, authToken);
+    setDeviceNameInput(u.displayName);
+    showToast('Профиль обновлён!');
+  };
+
+  const handleLogout = async () => {
+    if (authToken) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }).catch(() => {});
+    }
+    localStorage.removeItem('seedwave_auth_token');
+    setAuthUser(null);
+    setAuthToken(null);
+    setFavorites([]);
+    setDislikedHashes([]);
+    setPlaylists([]);
+    if (roomRef.current) engineRef.current?.leaveRoom();
+    if (['favorites', 'playlists', 'rooms', 'handoff', 'postcards'].includes(tab)) {
+      setTab('wave');
+    }
+    engineRef.current?.updateProfile('Гость', 'my-space', null);
+    setDeviceNameInput('Гость');
+    setSpaceKeyInput('my-space');
+    showToast('Вы вышли из аккаунта (режим гостя)');
+  };
+
+  const handleCreatePostcard = async () => {
+    const track = tracks.find((t) => t.hash === pcTrackHash);
+    if (!track) return;
+    const clipLen = Math.min(30, Math.max(8, track.duration));
+    const start = Math.max(0, Math.min(pcStart, Math.max(0, track.duration - clipLen)));
+    const end = Math.min(track.duration, start + clipLen);
+
+    const res = await fetch('/api/postcards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trackHash: track.hash,
+        trackTitle: track.title,
+        trackArtist: track.artist,
+        startTime: start,
+        endTime: end,
+        message: pcNote.trim() || 'Послушай этот момент — он особенный',
+        author: engineRef.current?.deviceName || 'Слушатель',
+        theme: pcTheme,
+        coverGradient: track.coverGradient,
+      }),
+    });
+    if (res.ok) {
+      const card: MusicalPostcard = await res.json();
+      setPostcards((prev) => [card, ...prev]);
+      setPcNote('');
+      setActivePostcard(card);
+      showToast('✨ Музыкальная открытка создана!');
+    }
+  };
+
+  const handlePlayPostcardSnippet = useCallback(
+    (card: MusicalPostcard) => {
+      const track = tracksRef.current.find((t) => t.hash === card.trackHash);
+      if (track) playTrack(track, { startAt: card.startTime, autoPlay: true });
+      else showToast('Трек открытки сейчас не раздаётся ни одним сидом');
+    },
+    [playTrack, showToast]
+  );
+
+  // Global search filtering
+  const normalizedQuery = globalSearch.trim().toLowerCase().replace(/ё/g, 'е');
+  const matchesQuery = useCallback(
+    (text: string) => !normalizedQuery || text.toLowerCase().replace(/ё/g, 'е').includes(normalizedQuery),
+    [normalizedQuery]
+  );
+
+  const searchArtists = useMemo(
+    () => (normalizedQuery ? artists.filter((a) => matchesQuery(a.name) || matchesQuery(a.bio)) : []),
+    [artists, matchesQuery, normalizedQuery]
+  );
+  const searchTracks = useMemo(
+    () => (normalizedQuery ? tracks.filter((t) => matchesQuery(t.title) || matchesQuery(t.artist)) : []),
+    [tracks, matchesQuery, normalizedQuery]
+  );
+  const searchPlaylists = useMemo(
+    () => (normalizedQuery ? playlists.filter((p) => matchesQuery(p.name) || matchesQuery(p.description)) : []),
+    [playlists, matchesQuery, normalizedQuery]
+  );
+
+  const favoriteTracks = useMemo(
+    () => favorites.map((f) => tracks.find((t) => t.hash === f.hash)).filter((t): t is SwarmTrack => Boolean(t)),
+    [favorites, tracks]
+  );
+
+  const favoriteTotalMin = useMemo(
+    () => Math.max(0, Math.round(favoriteTracks.reduce((acc, t) => acc + (t.duration || 0), 0) / 60)),
+    [favoriteTracks]
+  );
+
+  const mySeededTracks = useMemo(() => {
+    const engine = engineRef.current;
+    if (!engine) return [];
+    return tracks.filter((t) => engine.hasLocalTrack(t.hash));
+  }, [tracks, telemetry.seededCount]);
+
+  const selectedPcTrack = useMemo(
+    () => tracks.find((t) => t.hash === pcTrackHash) || tracks[0] || null,
+    [tracks, pcTrackHash]
+  );
+
+  const phoneLanUrl = useMemo(() => {
+    const ip = networkInfo.ips[0];
+    const port = window.location.port || String(networkInfo.port);
+    const space = encodeURIComponent(engineRef.current?.accountKey || 'my-space');
+    if (ip) return `http://${ip}:${port}/?space=${space}`;
+    return `${window.location.origin}/?space=${space}`;
+  }, [networkInfo, spaceKeyInput]);
+
+  const progressPct = useMemo(() => {
+    if (!duration || duration <= 0) return 0;
+    return Math.max(0, Math.min(100, (currentTime / duration) * 100));
+  }, [currentTime, duration]);
+
+  const volPct = Math.round(volume * 100);
+  const currentCoverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
+  const isWaveFullscreen = tab === 'wave';
+  const shellThemeClass = `${isWaveFullscreen ? 'wave-focus' : ''} ${
+    tab === 'favorites' ? 'theme-fav' : tab === 'seeds' || tab === 'playlists' ? 'theme-mint' : ''
+  }`;
+
+  const shellInlineStyle: React.CSSProperties = ambientColors
+    ? ({ ['--amb-c1' as any]: ambientColors[0], ['--amb-c2' as any]: ambientColors[1] } as React.CSSProperties)
+    : {};
+
+  const renderTrackRow = (t: SwarmTrack) => {
+    const isActive = currentTrack?.hash === t.hash;
+    const isLocal = engineRef.current?.hasLocalTrack(t.hash);
+    const liked = favoriteHashes.has(t.hash);
+    const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+
+    return (
+      <div
+        key={t.hash}
+        className={`track-card ${isActive ? 'active' : ''}`}
+        onClick={() => {
+          setActiveQueue(null);
+          isActive ? togglePlay() : playTrack(t);
+        }}
+      >
+        <div
+          className="track-cover"
+          style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+        >
+          {isActive && isPlaying ? <Pause size={18} /> : <Play size={18} />}
+        </div>
+        <div className="track-info">
+          <div className="track-title">{t.title}</div>
+          <div className="track-meta">
+            <span
+              className="artist-link"
+              onClick={(e) => {
+                e.stopPropagation();
+                openArtistByTrack(t);
+              }}
+            >
+              {t.artist}
+            </span>
+            <span>• {formatTime(t.duration)}</span>
+            <span>• {formatBytes(t.size)}</span>
+          </div>
+        </div>
+        <div className="track-seed-col">
+          <span className={`seed-pill ${isLocal ? '' : 'remote'}`}>
+            <Wifi size={11} />
+            {isLocal ? `Сидируешь (${t.seedsCount})` : `P2P: ${t.seedsCount}`}
+          </span>
+        </div>
+        <div className="track-actions" onClick={(e) => e.stopPropagation()}>
+          <button
+            className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
+            title={liked ? 'Убрать из любимого' : 'В любимое'}
+            onClick={() => handleToggleFavorite(t.hash)}
+          >
+            <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            className="icon-btn"
+            title="Загрузить / сменить обложку трека"
+            onClick={() => {
+              setCoverTargetHash(t.hash);
+              coverInputRef.current?.click();
+            }}
+          >
+            <ImageIcon size={14} />
+          </button>
+          {room && (
+            <button
+              className="icon-btn"
+              title="В очередь комнаты"
+              onClick={() => {
+                engineRef.current?.addRoomQueue(t.hash);
+                showToast(`Добавлено в очередь комнаты: ${t.title}`);
+              }}
+            >
+              <Plus size={14} />
+            </button>
+          )}
+          <button
+            className="icon-btn"
+            title="Сделать открытку"
+            onClick={() => {
+              setPcTrackHash(t.hash);
+              setPcStart(0);
+              setTab('postcards');
+            }}
+          >
+            <Sparkles size={14} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const upNextSidebarTracks = useMemo(() => {
+    if (isWaveActive) return waveQueue.slice(0, 4);
+    const list = activeQueue && activeQueue.length > 0 ? activeQueue : tracks;
+    if (list.length === 0) return [];
+    if (!currentTrack) return list.slice(0, 4);
+    const idx = list.findIndex((t) => t.hash === currentTrack.hash);
+    if (idx < 0) return list.slice(0, 4);
+    const out: SwarmTrack[] = [];
+    for (let i = 1; i <= Math.min(4, list.length - 1); i++) {
+      out.push(list[(idx + i) % list.length]);
+    }
+    return out;
+  }, [isWaveActive, waveQueue, activeQueue, tracks, currentTrack]);
+
+  return (
+    <div className={`app-shell ${shellThemeClass}`} style={shellInlineStyle}>
+      {settings.enable3DAnimations && <div className="film-grain" aria-hidden="true" />}
+      {settings.enable3DAnimations && <div ref={glowRef} className="cursor-glow" aria-hidden="true" />}
+
+      <audio ref={audioRef} crossOrigin="anonymous" playsInline />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a"
+        multiple
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          handleFilesSelected(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        {...({ webkitdirectory: '', directory: '' } as any)}
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          handleFilesSelected(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={coverInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          handleManualTrackCover(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+
+      <div className="reactions-layer">
+        {reactions.map((r) => (
+          <div key={r.id} className="floating-emoji" style={{ left: `${r.x}%` }}>
+            {r.emoji}
+          </div>
+        ))}
+      </div>
+
+      {toast && <div className="toast-banner">{toast}</div>}
+
+      {/* LEFT SIDEBAR */}
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-icon">
+            <Radio size={19} color="#fff" />
+          </div>
+          <div>
+            <h1>
+              Seed<span className="brand-accent">Wave</span>
+            </h1>
+            <div className="brand-sub">P2P Музыка v2.0</div>
+          </div>
+        </div>
+
+        {/* Account Profile Card / Sign-in Button */}
+        <button className="account-sidebar-btn" onClick={() => setAuthModalOpen(true)}>
+          <div
+            className="account-avatar-sm"
+            style={{
+              background: authUser?.avatarDataUrl ? `url(${authUser.avatarDataUrl}) center/cover` : 'var(--gradient)',
+            }}
+          >
+            {!authUser?.avatarDataUrl &&
+              (authUser ? (
+                <span>{authUser.displayName.slice(0, 1).toUpperCase()}</span>
+              ) : (
+                <LogIn size={15} color="#fff" />
+              ))}
+          </div>
+          <div className="track-info" style={{ textAlign: 'left' }}>
+            <div className="track-title" style={{ fontSize: 13 }}>
+              {authUser ? authUser.displayName : 'Войти в аккаунт'}
+            </div>
+            <div className="track-meta" style={{ fontSize: 10.5 }}>
+              {authUser ? `@${authUser.username}` : 'Синхронизация ПК ↔ Телефон'}
+            </div>
+          </div>
+        </button>
+
+        <div className="nav-section-label">Музыка</div>
+        <nav className="nav-list">
+          <button className={`nav-item ${tab === 'wave' ? 'active' : ''}`} onClick={() => setTab('wave')}>
+            <Waves size={17} />
+            <span>Моя волна</span>
+            {isWaveActive && <span className="nav-badge">ON</span>}
+          </button>
+          <button className={`nav-item ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
+            <Disc3 size={17} />
+            <span>Рой</span>
+            <span className="nav-badge">{tracks.length}</span>
+          </button>
+          {authUser && (
+            <>
+              <button className={`nav-item ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
+                <Heart size={17} />
+                <span>Любимое</span>
+                <span className="nav-badge">{favoriteTracks.length}</span>
+              </button>
+              <button className={`nav-item ${tab === 'playlists' ? 'active' : ''}`} onClick={() => setTab('playlists')}>
+                <ListMusic size={17} />
+                <span>Плейлисты</span>
+                <span className="nav-badge">{playlists.length}</span>
+              </button>
+            </>
+          )}
+          <button className={`nav-item ${tab === 'artists' ? 'active' : ''}`} onClick={() => setTab('artists')}>
+            <UserCircle2 size={17} />
+            <span>Авторы</span>
+            <span className="nav-badge">{artists.length}</span>
+          </button>
+        </nav>
+
+        <div className="nav-section-label">{authUser ? 'P2P и Связка' : 'Система'}</div>
+        <nav className="nav-list">
+          {authUser && (
+            <>
+              <button className={`nav-item ${tab === 'rooms' ? 'active' : ''}`} onClick={() => setTab('rooms')}>
+                <Users size={17} />
+                <span>Комнаты</span>
+                {room && <span className="nav-badge">LIVE</span>}
+              </button>
+              <button className={`nav-item ${tab === 'handoff' ? 'active' : ''}`} onClick={() => setTab('handoff')}>
+                <ArrowRightLeft size={17} />
+                <span>Handoff</span>
+                <span className="nav-badge">{devices.length}</span>
+              </button>
+              <button className={`nav-item ${tab === 'postcards' ? 'active' : ''}`} onClick={() => setTab('postcards')}>
+                <Sparkles size={17} />
+                <span>Открытки</span>
+              </button>
+            </>
+          )}
+          <button className={`nav-item ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
+            <HardDrive size={17} />
+            <span>Мои сиды</span>
+            <span className="nav-badge">{telemetry.seededCount}</span>
+          </button>
+          <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+            <Settings size={17} />
+            <span>Настройки</span>
+          </button>
+        </nav>
+
+        <div className="p2p-status-card">
+          <div className="p2p-status-head">
+            <span className={`dot ${telemetry.wsConnected ? '' : 'offline'}`} />
+            <span>{telemetry.wsConnected ? 'P2P Рой активен' : 'Подключение...'}</span>
+          </div>
+          <div className="p2p-stats-grid">
+            <div className="p2p-stat">
+              <span className="p2p-stat-label">Пиры</span>
+              <span className="p2p-stat-val">{telemetry.onlinePeers}</span>
+            </div>
+            <div className="p2p-stat">
+              <span className="p2p-stat-label">WebRTC</span>
+              <span className="p2p-stat-val">{telemetry.activeRtcPeers}</span>
+            </div>
+            <div className="p2p-stat">
+              <span className="p2p-stat-label">↓ Загрузка</span>
+              <span className="p2p-stat-val">{formatBytes(telemetry.downloadBps)}/с</span>
+            </div>
+            <div className="p2p-stat">
+              <span className="p2p-stat-label">↑ Раздача</span>
+              <span className="p2p-stat-val">{formatBytes(telemetry.uploadBps)}/с</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* MAIN AREA */}
+      <main className="main-area">
+        {/* Mobile Header */}
+        <div className="mobile-header">
+          <div className="brand" style={{ padding: 0 }}>
+            <div className="brand-icon" style={{ width: 30, height: 30, borderRadius: 9 }}>
+              <Radio size={15} color="#fff" />
+            </div>
+            <div>
+              <h1 style={{ fontSize: 15 }}>
+                Seed<span className="brand-accent">Wave</span>
+              </h1>
+              <div className="brand-sub">{telemetry.onlinePeers} пир. • P2P</div>
+            </div>
+          </div>
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              className="icon-btn"
+              onClick={() => setAuthModalOpen(true)}
+              title={authUser ? authUser.displayName : 'Войти / Регистрация'}
+              style={
+                authUser?.avatarDataUrl
+                  ? { background: `url(${authUser.avatarDataUrl}) center/cover`, borderColor: 'var(--accent)' }
+                  : authUser
+                  ? { background: 'var(--gradient)', borderColor: 'transparent', fontWeight: 800, fontSize: 12 }
+                  : undefined
+              }
+            >
+              {!authUser?.avatarDataUrl &&
+                (authUser ? authUser.displayName.slice(0, 1).toUpperCase() : <LogIn size={15} />)}
+            </button>
+            {authUser && (
+              <>
+                <button className="icon-btn" onClick={() => setTab('rooms')} title="Комнаты">
+                  <Users size={15} />
+                </button>
+                <button className="icon-btn" onClick={() => setTab('handoff')} title="Handoff">
+                  <ArrowRightLeft size={15} />
+                </button>
+              </>
+            )}
+            <button className="icon-btn" onClick={() => setTab('settings')} title="Настройки">
+              <Settings size={15} />
+            </button>
+          </div>
+        </div>
+
+        {/* Global Search Bar */}
+        <div className="global-topbar">
+          <div className="search-input-wrap">
+            <Search size={16} color="var(--text-muted)" />
+            <input
+              className="search-input"
+              placeholder="Поиск треков, авторов и плейлистов..."
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+            />
+            {globalSearch && (
+              <button className="pill-ctrl-btn" style={{ width: 24, height: 24 }} onClick={() => setGlobalSearch('')}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Global Search Results Overlay */}
+        {normalizedQuery && (
+          <div className="panel-card" style={{ marginBottom: 20 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <h3>Результаты поиска: «{globalSearch}»</h3>
+              <button className="btn-secondary" style={{ padding: '5px 11px', fontSize: 12 }} onClick={() => setGlobalSearch('')}>
+                Закрыть
+              </button>
+            </div>
+            {searchArtists.length > 0 && (
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>Авторы ({searchArtists.length})</div>
+                <div className="row" style={{ flexWrap: 'wrap', marginTop: 6 }}>
+                  {searchArtists.map((a) => (
+                    <button
+                      key={a.id}
+                      className="chip active"
+                      onClick={() => {
+                        setSelectedArtistId(a.id);
+                        setTab('artists');
+                        setGlobalSearch('');
+                      }}
+                    >
+                      <UserCircle2 size={14} /> {a.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {searchPlaylists.length > 0 && (
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>Плейлисты ({searchPlaylists.length})</div>
+                <div className="row" style={{ flexWrap: 'wrap', marginTop: 6 }}>
+                  {searchPlaylists.map((p) => (
+                    <button
+                      key={p.id}
+                      className="chip"
+                      onClick={() => {
+                        setTab('playlists');
+                        setGlobalSearch('');
+                      }}
+                    >
+                      <ListMusic size={14} /> {p.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div>
+              <div className="nav-section-label" style={{ paddingLeft: 0 }}>Треки ({searchTracks.length})</div>
+              {searchTracks.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>Треков не найдено</div>
+              ) : (
+                <div className="track-list" style={{ marginTop: 6 }}>
+                  {searchTracks.map(renderTrackRow)}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Folder Import Progress Banner */}
+        {importProgress && (
+          <div className="transfer-bar">
+            <div className="transfer-top">
+              <span>
+                📁 Импорт папки: {importProgress.done + 1} / {importProgress.total} • {importProgress.label}
+              </span>
+              <span>{Math.round(((importProgress.done + 1) / Math.max(1, importProgress.total)) * 100)}%</span>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${Math.round(((importProgress.done + 1) / Math.max(1, importProgress.total)) * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Active P2P Chunk Transfer Banner */}
+        {transfer && (
+          <div className="transfer-bar">
+            <div className="transfer-top">
+              <span>
+                ⚡ Загрузка из P2P ({transfer.transport === 'webrtc' ? 'WebRTC Direct' : 'P2P Relay'}): кусок{' '}
+                {transfer.receivedChunks} / {transfer.totalChunks}
+              </span>
+              <span>{formatBytes(transfer.speedBps)}/с</span>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${Math.round((transfer.receivedChunks / Math.max(1, transfer.totalChunks)) * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* TAB: MY WAVE (Full-Viewport 3D Parallax Animation + Swipe Gestures) */}
+        {tab === 'wave' && (
+          <MyWaveView
+            analyser={analyserState}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            isWaveActive={isWaveActive}
+            waveCharacter={waveCharacter}
+            waveHasTracks={waveQueue.length > 0 || (isWaveActive && Boolean(currentTrack))}
+            enable3D={settings.enable3DAnimations}
+            onStartOrToggleWave={() => {
+              if (!isWaveActive || !currentTrack) playNextWaveTrack();
+              else togglePlay();
+            }}
+            onChangeCharacter={(c) => {
+              setWaveCharacter(c);
+              if (isWaveActive) {
+                const nextPool = buildWaveQueue(
+                  {
+                    tracks,
+                    currentHash: null,
+                    character: c,
+                    favoriteHashes,
+                    dislikedHashes: dislikedSet,
+                    recentHashes: [],
+                  },
+                  5
+                );
+                if (nextPool[0]) playTrack(nextPool[0], { keepWave: true });
+                else {
+                  audioRef.current?.pause();
+                  setIsPlaying(false);
+                }
+              }
+            }}
+            onNextWave={playNextWaveTrack}
+            onPrevWave={playPrevWaveTrack}
+          />
+        )}
+
+        {/* TAB: DISCOVER / SWARM (Clean Card Grid, no hero clutter) */}
+        {tab === 'discover' && (
+          <>
+            <div className="section-header">
+              <div>
+                <span className="editorial-tag">P2P БИБЛИОТЕКА</span>
+                <h2 style={{ marginTop: 4 }}>
+                  Все треки в <span className="serif-italic">рое</span> ({tracks.length})
+                </h2>
+              </div>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <select
+                  className="input"
+                  style={{ width: 'auto', padding: '7px 11px', fontSize: 12 }}
+                  value={uploadArtistId}
+                  onChange={(e) => setUploadArtistId(e.target.value)}
+                >
+                  <option value="">Автор: из файла</option>
+                  {artists.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      Автор: {a.name}
+                    </option>
+                  ))}
+                </select>
+                <button className="btn-secondary" onClick={() => folderInputRef.current?.click()}>
+                  <FolderOpen size={15} /> Импорт папки
+                </button>
+                <button className="btn-primary" onClick={() => fileInputRef.current?.click()}>
+                  <Plus size={15} /> Добавить файлы
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`dropzone compact-dropzone ${isDragging ? 'dragging' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={async (e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const collected = await collectDroppedFiles(e.dataTransfer);
+                importCollectedFiles(collected);
+              }}
+            >
+              <Upload size={17} color="#ff4d1a" />
+              <span>Перетащи сюда целую папку с альбомом или MP3/FLAC — автор, альбом и обложка подхватятся сами</span>
+            </div>
+
+            <div className="swarm-grid">
+              {tracks.map((t) => {
+                const isActive = currentTrack?.hash === t.hash;
+                const isLocal = engineRef.current?.hasLocalTrack(t.hash);
+                const liked = favoriteHashes.has(t.hash);
+                const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+
+                return (
+                  <TiltCard
+                    key={t.hash}
+                    enabled={settings.enable3DAnimations}
+                    className={`swarm-tile ${isActive ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveQueue(null);
+                      isActive ? togglePlay() : playTrack(t);
+                    }}
+                  >
+                    <div
+                      className="swarm-tile-cover"
+                      style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                    >
+                      {!cUrl && <Music2 size={34} color="rgba(255,255,255,0.78)" />}
+                      <span className={`swarm-tile-badge ${isLocal ? '' : 'remote'}`}>
+                        <Wifi size={10} /> {t.seedsCount}
+                      </span>
+                      <button
+                        className="tile-play-fab"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveQueue(null);
+                          isActive ? togglePlay() : playTrack(t);
+                        }}
+                        aria-label="Play / Pause"
+                      >
+                        {isActive && isPlaying ? <Pause size={17} color="#fff" /> : <Play size={17} color="#fff" />}
+                      </button>
+                    </div>
+
+                    <div className="swarm-tile-body">
+                      <div className="swarm-tile-title">{t.title}</div>
+                      <div className="swarm-tile-meta">
+                        <span
+                          className="artist-link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openArtistByTrack(t);
+                          }}
+                        >
+                          {t.artist}
+                        </span>
+                        <span>• {formatTime(t.duration)}</span>
+                      </div>
+                    </div>
+
+                    <div className="swarm-tile-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
+                        style={{ width: 30, height: 30 }}
+                        onClick={() => handleToggleFavorite(t.hash)}
+                        title="В любимое"
+                      >
+                        <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
+                      </button>
+                      <button
+                        className="icon-btn"
+                        style={{ width: 30, height: 30 }}
+                        onClick={() => {
+                          setCoverTargetHash(t.hash);
+                          coverInputRef.current?.click();
+                        }}
+                        title="Сменить обложку"
+                      >
+                        <ImageIcon size={13} />
+                      </button>
+                      {room && (
+                        <button
+                          className="icon-btn"
+                          style={{ width: 30, height: 30 }}
+                          onClick={() => {
+                            engineRef.current?.addRoomQueue(t.hash);
+                            showToast(`Добавлено в очередь комнаты`);
+                          }}
+                          title="В очередь комнаты"
+                        >
+                          <Plus size={13} />
+                        </button>
+                      )}
+                      <button
+                        className="icon-btn"
+                        style={{ width: 30, height: 30 }}
+                        onClick={() => {
+                          setPcTrackHash(t.hash);
+                          setPcStart(0);
+                          setTab('postcards');
+                        }}
+                        title="Открытка"
+                      >
+                        <Sparkles size={13} />
+                      </button>
+                    </div>
+                  </TiltCard>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {/* TAB: FAVORITES (Soulful Editorial Collection) */}
+        {tab === 'favorites' && (
+          <>
+            <section className="fav-hero">
+              <div className="fav-collage">
+                {[0, 1, 2, 3].map((i) => {
+                  const ft = favoriteTracks[i];
+                  const cUrl = ft && settings.loadCovers ? trackCovers[ft.hash] : undefined;
+                  return (
+                    <div
+                      key={i}
+                      className="fav-collage-cell"
+                      style={{
+                        background: cUrl
+                          ? `url(${cUrl}) center/cover`
+                          : ft?.coverGradient || 'linear-gradient(135deg, rgba(255,77,157,0.35), rgba(126,34,206,0.45))',
+                      }}
+                    >
+                      {!ft && i === 0 && <Heart size={26} color="rgba(255,255,255,0.75)" />}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="fav-hero-copy">
+                <span className="editorial-tag" style={{ color: '#ff85bc' }}>ТВОЯ КОЛЛЕКЦИЯ</span>
+                <h2 className="fav-hero-title">
+                  Моё <span className="serif-italic">любимое</span>
+                </h2>
+                <p className="fav-hero-sub">
+                  {favoriteTracks.length > 0
+                    ? `${favoriteTracks.length} трек. • ${favoriteTotalMin} мин • синхронизируется с телефоном`
+                    : 'Собирай треки, которые цепляют — нажимай ❤️ на любой песне'}
+                </p>
+                {favoriteTracks.length > 0 && (
+                  <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn-primary fav-play-btn"
+                      onClick={() => {
+                        setActiveQueue(favoriteTracks);
+                        setShuffle(false);
+                        playTrack(favoriteTracks[0]);
+                      }}
+                    >
+                      <Play size={16} /> Слушать коллекцию
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      onClick={() => {
+                        setActiveQueue(favoriteTracks);
+                        setShuffle(true);
+                        playTrack(favoriteTracks[Math.floor(Math.random() * favoriteTracks.length)]);
+                      }}
+                    >
+                      <Shuffle size={15} /> Вперемешку
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {favoriteTracks.length === 0 ? (
+              <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13.5, textAlign: 'center', padding: 28 }}>
+                Здесь пока тихо. Открой «Рой» или «Мою волну» и отметь сердечком ❤️ песни, к которым хочется возвращаться.
+              </div>
+            ) : (
+              <div className="track-list">{favoriteTracks.map(renderTrackRow)}</div>
+            )}
+          </>
+        )}
+
+        {/* TAB: PLAYLISTS */}
+        {tab === 'playlists' && (
+          <PlaylistsView
+            playlists={playlists}
+            tracks={tracks}
+            covers={trackCovers}
+            loadCovers={settings.loadCovers}
+            enable3D={settings.enable3DAnimations}
+            spaceKey={engineRef.current?.accountKey || 'my-space'}
+            authToken={authToken}
+            onRequireAuth={(reason) => requireAuth(reason)}
+            onPlayPlaylist={handlePlayPlaylist}
+            onPlayTrack={(t) => playTrack(t)}
+            onToast={showToast}
+          />
+        )}
+
+        {/* TAB: ARTISTS */}
+        {tab === 'artists' && (
+          <ArtistsView
+            artists={artists}
+            tracks={tracks}
+            covers={trackCovers}
+            loadCovers={settings.loadCovers}
+            enable3D={settings.enable3DAnimations}
+            selectedArtistId={selectedArtistId}
+            deviceName={engineRef.current?.deviceName || 'Слушатель'}
+            authToken={authToken}
+            onRequireAuth={(reason) => requireAuth(reason)}
+            onSelectArtist={setSelectedArtistId}
+            onPlayTrack={(t) => playTrack(t)}
+            onUploadForArtist={(artist, files) => handleFilesSelected(files, artist)}
+            onBindTrackToArtist={handleBindTrackToArtist}
+            onToast={showToast}
+          />
+        )}
+
+        {/* TAB: ROOMS */}
+        {tab === 'rooms' && (
+          <div>
+            <div className="section-header">
+              <div>
+                <span className="editorial-tag">05 / LISTENING ROOMS</span>
+                <h2 style={{ marginTop: 4 }}>Комнаты совместного прослушивания</h2>
+              </div>
+            </div>
+
+            {!room ? (
+              <div className="grid-2">
+                <div className="panel-card">
+                  <h3><Radio size={17} color="#ff4d1a" /> Создать и настроить комнату</h3>
+                  <input
+                    className="input"
+                    placeholder="Название комнаты (например, Вечерний Miyagi)"
+                    value={roomNameInput}
+                    onChange={(e) => setRoomNameInput(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="Пароль (необязательно — оставь пустым для открытой)"
+                    value={roomPasswordInput}
+                    onChange={(e) => setRoomPasswordInput(e.target.value)}
+                  />
+                  <div className="setting-row" style={{ padding: '9px 12px' }}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>DJ-режим (только я управляю)</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Гости слушают синхронно, но не ставят паузу</div>
+                    </div>
+                    <button
+                      className={`switch-btn ${roomOnlyHost ? 'on' : ''}`}
+                      onClick={() => setRoomOnlyHost(!roomOnlyHost)}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                  <div className="setting-row" style={{ padding: '9px 12px' }}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>Скрытая комната</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Не видна в списке — вход только по коду/ссылке</div>
+                    </div>
+                    <button
+                      className={`switch-btn ${roomIsPrivate ? 'on' : ''}`}
+                      onClick={() => setRoomIsPrivate(!roomIsPrivate)}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                  <div className="row">
+                    <span style={{ fontSize: 12.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Лимит людей:</span>
+                    <select
+                      className="input"
+                      style={{ padding: '7px 10px', fontSize: 12.5 }}
+                      value={roomMaxMembers}
+                      onChange={(e) => setRoomMaxMembers(Number(e.target.value))}
+                    >
+                      <option value={0}>Без лимита</option>
+                      <option value={2}>2 участника</option>
+                      <option value={5}>5 участников</option>
+                      <option value={10}>10 участников</option>
+                      <option value={25}>25 участников</option>
+                    </select>
+                  </div>
+                  <button
+                    className="btn-primary"
+                    onClick={() =>
+                      engineRef.current?.createRoom({
+                        name: roomNameInput || 'Эфир SeedWave',
+                        password: roomPasswordInput,
+                        isPrivate: roomIsPrivate,
+                        onlyHostControls: roomOnlyHost,
+                        maxMembers: roomMaxMembers,
+                        currentTrackHash: currentTrack?.hash || tracks[0]?.hash || null,
+                        isPlaying,
+                        position: currentTime,
+                      })
+                    }
+                  >
+                    <Plus size={16} /> Запустить комнату
+                  </button>
+                </div>
+
+                <div className="panel-card">
+                  <h3><Users size={17} color="#f59e0b" /> Войти по коду</h3>
+                  <div className="row">
+                    <input
+                      className="input"
+                      placeholder="Код комнаты (например: K7M4P2)"
+                      value={roomCodeInput}
+                      onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+                    />
+                    <button
+                      className="btn-primary"
+                      onClick={() =>
+                        roomCodeInput.trim() && engineRef.current?.joinRoom(roomCodeInput, roomJoinPassword)
+                      }
+                    >
+                      Войти
+                    </button>
+                  </div>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="Пароль (если комната закрыта 🔒)"
+                    value={roomJoinPassword}
+                    onChange={(e) => setRoomJoinPassword(e.target.value)}
+                  />
+
+                  {roomAuthPrompt && (
+                    <div className="device-card me" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <Lock size={14} color="#ff4d1a" /> {roomAuthPrompt.name} ({roomAuthPrompt.code})
+                      </div>
+                      <div style={{ fontSize: 12, color: '#ffb094' }}>{roomAuthPrompt.message}</div>
+                      <form
+                        className="row"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          engineRef.current?.joinRoom(roomAuthPrompt.code, roomJoinPassword);
+                        }}
+                      >
+                        <input
+                          className="input"
+                          type="password"
+                          autoFocus
+                          placeholder="Введи пароль от комнаты..."
+                          value={roomJoinPassword}
+                          onChange={(e) => setRoomJoinPassword(e.target.value)}
+                        />
+                        <button type="submit" className="btn-primary">
+                          Открыть
+                        </button>
+                      </form>
+                    </div>
+                  )}
+
+                  {roomsList.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>Активные комнаты:</div>
+                      {roomsList.map((r) => (
+                        <div key={r.code} className="device-card">
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                              {r.hasPassword && <Lock size={13} color="#ff4d1a" />}
+                              <span>{r.name}</span>
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                              Код: {r.code} • {r.membersCount}{r.maxMembers > 0 ? `/${r.maxMembers}` : ''} чел.
+                              {r.onlyHostControls ? ' • DJ' : ''}
+                            </div>
+                          </div>
+                          <button
+                            className="btn-secondary"
+                            onClick={() => engineRef.current?.joinRoom(r.code, roomJoinPassword)}
+                          >
+                            Войти
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="grid-2">
+                <div className="panel-card">
+                  <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                    <div>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <span className="seed-pill">LIVE • КОД {room.code}</span>
+                        {room.hasPassword && <span className="seed-pill"><Lock size={10} /> Пароль</span>}
+                        {room.onlyHostControls && <span className="seed-pill remote">DJ-режим</span>}
+                        {room.isPrivate && <span className="seed-pill remote">Скрытая</span>}
+                      </div>
+                      <h3 style={{ marginTop: 6 }}>{room.name}</h3>
+                    </div>
+                    <div className="row" style={{ flexWrap: 'wrap' }}>
+                      {room.hostPeerId === engineRef.current?.peerId && (
+                        <button
+                          className="btn-secondary"
+                          onClick={() => {
+                            setEditRoomName(room.name);
+                            setEditRoomPass('');
+                            setEditRoomClearPass(false);
+                            setEditRoomOnlyHost(room.onlyHostControls);
+                            setEditRoomPrivate(room.isPrivate);
+                            setEditRoomMax(room.maxMembers);
+                            setRoomSettingsOpen(!roomSettingsOpen);
+                          }}
+                        >
+                          <Settings size={14} /> Настройки
+                        </button>
+                      )}
+                      <button
+                        className="btn-secondary"
+                        onClick={() => {
+                          engineRef.current?.pingServerTime();
+                          const isHost = room.hostPeerId === engineRef.current?.peerId;
+                          if (isHost && currentTrack && audioRef.current) {
+                            engineRef.current?.syncRoom({
+                              currentTrackHash: currentTrack.hash,
+                              isPlaying: !audioRef.current.paused,
+                              position: audioRef.current.currentTime,
+                              force: true,
+                            });
+                          } else {
+                            // Guest: ask host for their live exact playback second right now!
+                            engineRef.current?.requestRoomSync();
+                            showToast('⚡ Запрос точной позиции у хоста...');
+                          }
+                        }}
+                      >
+                        ⚡ Синхр.
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => {
+                          const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+                          const base = isLocal && networkInfo.ips[0]
+                            ? `http://${networkInfo.ips[0]}:${window.location.port || networkInfo.port}`
+                            : window.location.origin;
+                          const url = `${base}/?room=${room.code}`;
+                          navigator.clipboard?.writeText(url).catch(() => {});
+                          showToast(`Ссылка скопирована: ${url}`);
+                        }}
+                      >
+                        <Share2 size={14} /> Пригласить
+                      </button>
+                      <button className="btn-secondary btn-danger" onClick={() => engineRef.current?.leaveRoom()}>
+                        <LogOut size={14} /> Выйти
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Host Room Settings Editor */}
+                  {roomSettingsOpen && room.hostPeerId === engineRef.current?.peerId && (
+                    <div className="device-card me" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>Настройки комнаты</div>
+                      <input
+                        className="input"
+                        placeholder="Название комнаты"
+                        value={editRoomName}
+                        onChange={(e) => setEditRoomName(e.target.value)}
+                      />
+                      <input
+                        className="input"
+                        type="password"
+                        placeholder={room.hasPassword ? 'Новый пароль (оставь пустым, чтобы не менять)' : 'Установить пароль (необязательно)'}
+                        value={editRoomPass}
+                        onChange={(e) => {
+                          setEditRoomPass(e.target.value);
+                          setEditRoomClearPass(false);
+                        }}
+                      />
+                      {room.hasPassword && (
+                        <button
+                          className={`btn-secondary ${editRoomClearPass ? 'btn-danger' : ''}`}
+                          style={{ alignSelf: 'flex-start', fontSize: 12, padding: '6px 12px' }}
+                          onClick={() => {
+                            setEditRoomClearPass(!editRoomClearPass);
+                            setEditRoomPass('');
+                          }}
+                        >
+                          {editRoomClearPass ? '✓ Пароль будет снят' : 'Убрать пароль'}
+                        </button>
+                      )}
+                      <div className="setting-row" style={{ padding: '8px 11px' }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>DJ-режим (только создатель управляет)</span>
+                        <button
+                          className={`switch-btn ${editRoomOnlyHost ? 'on' : ''}`}
+                          onClick={() => setEditRoomOnlyHost(!editRoomOnlyHost)}
+                        >
+                          <span className="switch-knob" />
+                        </button>
+                      </div>
+                      <div className="setting-row" style={{ padding: '8px 11px' }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>Скрытая комната</span>
+                        <button
+                          className={`switch-btn ${editRoomPrivate ? 'on' : ''}`}
+                          onClick={() => setEditRoomPrivate(!editRoomPrivate)}
+                        >
+                          <span className="switch-knob" />
+                        </button>
+                      </div>
+                      <div className="row">
+                        <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>Лимит:</span>
+                        <select
+                          className="input"
+                          style={{ padding: '6px 10px', fontSize: 12.5 }}
+                          value={editRoomMax}
+                          onChange={(e) => setEditRoomMax(Number(e.target.value))}
+                        >
+                          <option value={0}>Без лимита</option>
+                          <option value={2}>2</option>
+                          <option value={5}>5</option>
+                          <option value={10}>10</option>
+                          <option value={25}>25</option>
+                        </select>
+                      </div>
+                      <div className="row">
+                        <button
+                          className="btn-primary"
+                          onClick={() => {
+                            engineRef.current?.updateRoomSettings({
+                              name: editRoomName,
+                              ...(editRoomPass ? { password: editRoomPass } : {}),
+                              clearPassword: editRoomClearPass,
+                              onlyHostControls: editRoomOnlyHost,
+                              isPrivate: editRoomPrivate,
+                              maxMembers: editRoomMax,
+                            });
+                            setRoomSettingsOpen(false);
+                            showToast('Настройки комнаты сохранены!');
+                          }}
+                        >
+                          <Check size={14} /> Сохранить
+                        </button>
+                        <button className="btn-secondary" onClick={() => setRoomSettingsOpen(false)}>
+                          Отмена
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    Участники ({room.members.length}{room.maxMembers > 0 ? `/${room.maxMembers}` : ''}):{' '}
+                    {room.members.map((m) => `${m.deviceType === 'mobile' ? '📱' : '💻'} ${m.deviceName}`).join(', ')}
+                  </div>
+                  <div className="reaction-bar">
+                    {REACTION_EMOJIS.map((em) => (
+                      <button key={em} className="reaction-btn" onClick={() => engineRef.current?.sendRoomReaction(em)}>
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="panel-card">
+                  <h3>Чат комнаты</h3>
+                  <div className="chat-box">
+                    {room.messages.map((m) => (
+                      <div key={m.id} className={`chat-msg ${m.system ? 'system' : ''}`}>
+                        {!m.system && <strong>{m.from}: </strong>}
+                        {m.text}
+                      </div>
+                    ))}
+                  </div>
+                  <form
+                    className="row"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!chatInput.trim()) return;
+                      engineRef.current?.sendRoomChat(chatInput.trim());
+                      setChatInput('');
+                    }}
+                  >
+                    <input
+                      className="input"
+                      placeholder="Написать в комнату..."
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                    />
+                    <button type="submit" className="btn-primary">
+                      <Send size={14} />
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB: HANDOFF */}
+        {tab === 'handoff' && (
+          <>
+            <div className="section-header">
+              <div>
+                <span className="editorial-tag">06 / DEVICE BRIDGE</span>
+                <h2 style={{ marginTop: 4 }}>Handoff — ПК и телефон</h2>
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="panel-card">
+                <h3><Smartphone size={17} color="#ff4d1a" /> Подключи телефон по Wi-Fi</h3>
+                <div className="row">
+                  <input className="input" readOnly value={phoneLanUrl} />
+                  <button
+                    className="btn-primary"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(phoneLanUrl).catch(() => {});
+                      setCopiedUrl(true);
+                      setTimeout(() => setCopiedUrl(false), 2000);
+                    }}
+                  >
+                    {copiedUrl ? <Check size={15} /> : <Copy size={15} />}
+                  </button>
+                </div>
+                <input
+                  className="input"
+                  placeholder="Имя устройства"
+                  value={deviceNameInput}
+                  onChange={(e) => setDeviceNameInput(e.target.value)}
+                />
+                <input
+                  className="input"
+                  placeholder="Ключ пространства"
+                  value={spaceKeyInput}
+                  onChange={(e) => setSpaceKeyInput(e.target.value)}
+                />
+                <button
+                  className="btn-secondary"
+                  onClick={() => {
+                    engineRef.current?.updateProfile(deviceNameInput, spaceKeyInput);
+                    showToast('Профиль устройства обновлён!');
+                  }}
+                >
+                  Сохранить профиль
+                </button>
+              </div>
+
+              <div className="panel-card">
+                <h3><ArrowRightLeft size={17} color="#f59e0b" /> Устройства онлайн ({devices.length})</h3>
+                {devices.map((d) => {
+                  const isMe = d.peerId === engineRef.current?.peerId;
+                  return (
+                    <div key={d.peerId} className={`device-card ${isMe ? 'me' : ''}`}>
+                      <div className="row">
+                        {d.deviceType === 'mobile' ? <Smartphone size={19} color="#ff4d1a" /> : <Monitor size={19} color="#f59e0b" />}
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                            {d.deviceName} {isMe && '(это)'}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                            {d.playbackState?.trackTitle
+                              ? `${d.playbackState.isPlaying ? '▶' : '⏸'} ${d.playbackState.trackTitle} (${formatTime(d.playbackState.position)})`
+                              : 'В ожидании'}
+                          </div>
+                        </div>
+                      </div>
+                      {!isMe && (
+                        <div className="row" style={{ flexWrap: 'wrap' }}>
+                          <button
+                            className="btn-primary"
+                            style={{ padding: '6px 11px', fontSize: 12 }}
+                            onClick={() => handleTransferToDevice(d.peerId, d.deviceName)}
+                          >
+                            Передать
+                          </button>
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '6px 11px', fontSize: 12 }}
+                            onClick={() => engineRef.current?.pullFromDevice(d.peerId)}
+                          >
+                            Забрать
+                          </button>
+                          <button className="icon-btn" onClick={() => engineRef.current?.sendRemoteCmd(d.peerId, 'toggle')}>
+                            <Play size={13} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* TAB: POSTCARDS */}
+        {tab === 'postcards' && (
+          <>
+            <div className="section-header">
+              <div>
+                <span className="editorial-tag">07 / SOUND POSTCARDS</span>
+                <h2 style={{ marginTop: 4 }}>Музыкальные открытки</h2>
+              </div>
+            </div>
+
+            <div className="panel-card" style={{ marginBottom: 18 }}>
+              <div className="grid-2">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <select
+                    className="input"
+                    value={pcTrackHash}
+                    onChange={(e) => {
+                      setPcTrackHash(e.target.value);
+                      setPcStart(0);
+                    }}
+                  >
+                    {tracks.map((t) => (
+                      <option key={t.hash} value={t.hash}>
+                        {t.title} — {t.artist}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedPcTrack && (
+                    <div
+                      className="waveform-picker"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        const maxStart = Math.max(0, selectedPcTrack.duration - Math.min(30, selectedPcTrack.duration));
+                        setPcStart(Math.round(ratio * maxStart));
+                      }}
+                    >
+                      {(selectedPcTrack.waveformPeaks.length > 0 ? selectedPcTrack.waveformPeaks : Array.from({ length: 48 }, () => 0.5)).map(
+                        (pk, idx, arr) => {
+                          const tSec = (idx / arr.length) * selectedPcTrack.duration;
+                          const inRange = tSec >= pcStart && tSec <= pcStart + 30;
+                          return <div key={idx} className={`wf-bar ${inRange ? 'selected' : ''}`} style={{ height: `${Math.round(pk * 100)}%` }} />;
+                        }
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <textarea
+                    className="input"
+                    rows={3}
+                    placeholder="Заметка к фрагменту..."
+                    value={pcNote}
+                    onChange={(e) => setPcNote(e.target.value)}
+                  />
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
+                    {POSTCARD_THEMES.map((th) => (
+                      <button key={th.id} className={`chip ${pcTheme === th.id ? 'active' : ''}`} onClick={() => setPcTheme(th.id)}>
+                        {th.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button className="btn-primary" onClick={handleCreatePostcard} disabled={!selectedPcTrack}>
+                    <Heart size={14} /> Создать открытку
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="postcard-grid">
+              {postcards.map((card) => {
+                const th = POSTCARD_THEMES.find((x) => x.id === card.theme) || POSTCARD_THEMES[0];
+                return (
+                  <div key={card.id} className="postcard-tile" style={{ background: th.bg }} onClick={() => setActivePostcard(card)}>
+                    <div style={{ fontSize: 11, opacity: 0.85, fontWeight: 700 }}>
+                      ✨ {formatTime(card.startTime)}–{formatTime(card.endTime)}
+                    </div>
+                    <div style={{ fontSize: 15, fontWeight: 800 }}>{card.trackTitle}</div>
+                    <div style={{ fontSize: 12, opacity: 0.8 }}>{card.trackArtist}</div>
+                    <div style={{ fontSize: 12.5 }}>«{card.message}»</div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {/* TAB: MY SEEDS */}
+        {tab === 'seeds' && (
+          <>
+            <div className="section-header">
+              <div>
+                <span className="editorial-tag">08 / MY SEEDS</span>
+                <h2 style={{ marginTop: 4 }}>Мои сиды ({mySeededTracks.length})</h2>
+              </div>
+              <div className="row">
+                <button className="btn-secondary" onClick={() => folderInputRef.current?.click()}>
+                  <FolderOpen size={15} /> Импорт папки
+                </button>
+                <button className="btn-primary" onClick={() => fileInputRef.current?.click()}>
+                  <Upload size={15} /> Добавить файлы
+                </button>
+              </div>
+            </div>
+            <div className="grid-2" style={{ marginBottom: 16 }}>
+              <div className="panel-card">
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Отдано пирам (↑)</span>
+                <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--accent)' }}>
+                  {formatBytes(telemetry.totalUploadedBytes)}
+                </div>
+              </div>
+              <div className="panel-card">
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Получено из роя (↓)</span>
+                <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--mint)' }}>
+                  {formatBytes(telemetry.totalDownloadedBytes)}
+                </div>
+              </div>
+            </div>
+            <div className="track-list">
+              {mySeededTracks.map((t) => (
+                <div key={t.hash} className="track-card" onClick={() => playTrack(t)}>
+                  <div
+                    className="track-cover"
+                    style={{
+                      background: settings.loadCovers && trackCovers[t.hash] ? `url(${trackCovers[t.hash]}) center/cover` : t.coverGradient,
+                    }}
+                  >
+                    {(!settings.loadCovers || !trackCovers[t.hash]) && <HardDrive size={18} />}
+                  </div>
+                  <div className="track-info">
+                    <div className="track-title">{t.title}</div>
+                    <div className="track-meta">
+                      {t.artist} • {t.totalChunks} чанков • {formatBytes(t.size)}
+                    </div>
+                  </div>
+                  <div className="track-seed-col">
+                    <span className="seed-pill">Сидов: {t.seedsCount}</span>
+                  </div>
+                  <div className="track-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      className="icon-btn btn-danger"
+                      onClick={() => {
+                        engineRef.current?.removeSeed(t.hash);
+                        showToast(`Остановлена раздача: ${t.title}`);
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* TAB: SETTINGS */}
+        {tab === 'settings' && (
+          <>
+            <div className="section-header">
+              <div>
+                <span className="editorial-tag">09 / SETTINGS</span>
+                <h2 style={{ marginTop: 4 }}>Настройки приложения</h2>
+              </div>
+            </div>
+
+            <div className="panel-card">
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>
+                    {authUser ? `Аккаунт: ${authUser.displayName} (@${authUser.username})` : 'Аккаунт SeedWave'}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {authUser
+                      ? 'Вход выполнен — «Любимое», плейлисты и Handoff привязаны к твоему профилю'
+                      : 'Войди или создай аккаунт для синхронизации между ПК и телефоном'}
+                  </div>
+                </div>
+                <button className="btn-primary" onClick={() => setAuthModalOpen(true)}>
+                  {authUser ? 'Профиль' : 'Войти / Регистрация'}
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Подгружать обложки треков</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Отключи для экономии трафика и памяти на телефоне — вместо картинок будут стильные градиенты
+                  </div>
+                </div>
+                <button
+                  className={`switch-btn ${settings.loadCovers ? 'on' : ''}`}
+                  onClick={() => {
+                    const next = !settings.loadCovers;
+                    updateSetting('loadCovers', next);
+                    showToast(next ? 'Подгрузка обложек включена' : 'Подгрузка обложек отключена');
+                  }}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>3D-эффекты, винил и анимации</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    3D-наклон карточек, Cover-Flow перспектива, динамический свет под обложку и след курсора
+                  </div>
+                </div>
+                <button
+                  className={`switch-btn ${settings.enable3DAnimations ? 'on' : ''}`}
+                  onClick={() => updateSetting('enable3DAnimations', !settings.enable3DAnimations)}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              {isMobileDevice && (
+                <div className="setting-row">
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>
+                      {isAndroidApk
+                        ? 'SeedWave для Android (APK)'
+                        : isStandaloneApp
+                          ? 'Приложение SeedWave установлено'
+                          : 'Установить приложение на телефон'}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {isAndroidApk
+                        ? 'Нативное Android-приложение (режим слушателя — телефон не нагружается как сервер)'
+                        : isStandaloneApp
+                          ? 'Запущено как отдельное мобильное приложение (режим слушателя)'
+                          : /Android/i.test(navigator.userAgent)
+                            ? 'Скачай готовый SeedWave.apk или добавь на главный экран через меню браузера'
+                            : 'В Safari нажми «Поделиться» (⬆️) → «На экран „Домой“» — появится иконка отдельного приложения'}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    {!isAndroidApk && /Android/i.test(navigator.userAgent) && (
+                      <a
+                        className="btn-primary"
+                        href="/api/download/android-apk"
+                        download="SeedWave.apk"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        Скачать APK
+                      </a>
+                    )}
+                    {!isStandaloneApp && installPromptEvent && (
+                      <button
+                        className="btn-secondary"
+                        onClick={async () => {
+                          try {
+                            installPromptEvent.prompt();
+                            const choice = await installPromptEvent.userChoice;
+                            if (choice?.outcome === 'accepted') {
+                              setIsStandaloneApp(true);
+                              setInstallPromptEvent(null);
+                              showToast('SeedWave установлен на телефон!');
+                            }
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                      >
+                        На экран
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {!isMobileDevice && (
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Папка P2P-раздачи и скачивания</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {!seedFolderState.supported
+                      ? 'Прямой выбор папки на диске работает в Chrome/Edge по адресу http://localhost:3001 или HTTPS. На остальных адресах раздача пирам работает через встроенный кэш IndexedDB.'
+                      : seedFolderState.name && seedFolderState.permission === 'granted'
+                        ? `Подключена папка «${seedFolderState.name}» — все треки оттуда раздаются другим пользователям по P2P, а скачанные треки сохраняются в неё автоматически`
+                        : seedFolderState.name && seedFolderState.permission === 'prompt'
+                          ? `Папка «${seedFolderState.name}» сохранена — нажми «Подключить», чтобы возобновить раздачу и сохранение после перезапуска браузера`
+                          : 'Выбери папку на диске: все аудиофайлы из неё будут раздаваться другим пользователям по P2P, а прослушанные треки будут скачиваться туда же'}
+                  </div>
+                </div>
+                <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                  {seedFolderState.supported && seedFolderState.name && seedFolderState.permission === 'prompt' && (
+                    <button
+                      className="btn-primary"
+                      disabled={seedFolderBusy}
+                      onClick={async () => {
+                        setSeedFolderBusy(true);
+                        try {
+                          const res = await engineRef.current?.grantSeedFolderPermission();
+                          const info = engineRef.current?.getSeedFolderInfo();
+                          if (info) setSeedFolderState(info);
+                          if (res) {
+                            showToast(`📂 Папка «${res.name}» подключена (новых треков: ${res.importedCount})`);
+                          }
+                        } finally {
+                          setSeedFolderBusy(false);
+                        }
+                      }}
+                    >
+                      <FolderOpen size={14} /> Подключить «{seedFolderState.name}»
+                    </button>
+                  )}
+                  {seedFolderState.supported && seedFolderState.name && seedFolderState.permission === 'granted' && (
+                    <button
+                      className="btn-secondary"
+                      disabled={seedFolderBusy}
+                      onClick={async () => {
+                        setSeedFolderBusy(true);
+                        try {
+                          const added = (await engineRef.current?.rescanSeedFolder()) || 0;
+                          showToast(
+                            added > 0
+                              ? `📂 Найдено и добавлено в раздачу: ${added}`
+                              : `📂 Папка «${seedFolderState.name}» синхронизирована`
+                          );
+                        } finally {
+                          setSeedFolderBusy(false);
+                        }
+                      }}
+                    >
+                      Сканировать
+                    </button>
+                  )}
+                  {seedFolderState.supported && (
+                    <button
+                      className={seedFolderState.name ? 'btn-secondary' : 'btn-primary'}
+                      disabled={seedFolderBusy}
+                      onClick={async () => {
+                        setSeedFolderBusy(true);
+                        try {
+                          const res = await engineRef.current?.selectSeedFolder();
+                          const info = engineRef.current?.getSeedFolderInfo();
+                          if (info) setSeedFolderState(info);
+                          if (res) {
+                            showToast(`📂 Папка «${res.name}» выбрана для P2P-раздачи и скачивания`);
+                          }
+                        } catch {
+                          showToast('Не удалось открыть выбор папки');
+                        } finally {
+                          setSeedFolderBusy(false);
+                        }
+                      }}
+                    >
+                      <FolderOpen size={14} /> {seedFolderState.name ? 'Сменить' : 'Выбрать папку'}
+                    </button>
+                  )}
+                  {seedFolderState.supported && seedFolderState.name && (
+                    <button
+                      className="btn-secondary btn-danger"
+                      disabled={seedFolderBusy}
+                      onClick={async () => {
+                        await engineRef.current?.disconnectSeedFolder();
+                        const info = engineRef.current?.getSeedFolderInfo();
+                        if (info) setSeedFolderState(info);
+                        showToast('Папка P2P-раздачи отключена');
+                      }}
+                    >
+                      Отключить
+                    </button>
+                  )}
+                </div>
+              </div>
+              )}
+
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Экономный буфер (2 назад + 2 вперёд)</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Держит в памяти только 2 трека вперёд, текущий и 2 назад — остальные скачанные из P2P треки автоматически удаляются (твои загруженные файлы не трогаются)
+                  </div>
+                </div>
+                <button
+                  className={`switch-btn ${settings.ephemeralCache ? 'on' : ''}`}
+                  onClick={() => {
+                    const next = !settings.ephemeralCache;
+                    updateSetting('ephemeralCache', next);
+                    showToast(
+                      next
+                        ? 'Экономный буфер включён: лишние P2P-треки удаляются автоматически'
+                        : 'Экономный буфер выключен: все треки сохраняются в кэше'
+                    );
+                  }}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Предзагрузка следующего трека в «Моей волне»</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Заранее скачивает следующий трек из P2P за 10 секунд до конца текущего
+                  </div>
+                </div>
+                <button
+                  className={`switch-btn ${settings.prefetchNextTrack ? 'on' : ''}`}
+                  onClick={() => updateSetting('prefetchNextTrack', !settings.prefetchNextTrack)}
+                >
+                  <span className="switch-knob" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Скрытые из «Моей волны» треки ({dislikedHashes.length})</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Треки, отмеченные «Не моё», никогда не включаются в волне
+                  </div>
+                </div>
+                <button
+                  className="btn-secondary"
+                  disabled={dislikedHashes.length === 0 || !authUser}
+                  onClick={() => {
+                    engineRef.current?.clearDislikes();
+                    setDislikedHashes([]);
+                    showToast('Список скрытых треков очищен');
+                  }}
+                >
+                  Сбросить
+                </button>
+              </div>
+
+              {isMobileDevice && (
+                <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>Серверы подключения (ПК)</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      Телефон работает только как слушатель. Если основной ПК выключен — переключись в 1 клик на любой включённый ПК друзей
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {mobileServers.map((srv) => {
+                      const isCurrent = srv === window.location.origin;
+                      return (
+                        <div
+                          key={srv}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '8px 12px',
+                            borderRadius: 10,
+                            background: isCurrent ? 'rgba(255,77,26,0.12)' : 'rgba(255,255,255,0.03)',
+                            border: isCurrent ? '1px solid rgba(255,77,26,0.4)' : '1px solid var(--border)',
+                            fontSize: 12.5,
+                          }}
+                        >
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {isCurrent ? '🟢 ' : '⚪ '}
+                            {srv.replace(/^https?:\/\//, '')}
+                          </span>
+                          {isCurrent ? (
+                            <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>Текущий</span>
+                          ) : (
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: '4px 10px', fontSize: 11.5 }}
+                              onClick={() => {
+                                window.location.href = srv;
+                              }}
+                            >
+                              Подключиться
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1 }}
+                      placeholder="Резервный ПК (например 100.x.x.x)"
+                      value={mobileServerInput}
+                      onChange={(e) => setMobileServerInput(e.target.value)}
+                    />
+                    <button
+                      className="btn-secondary"
+                      disabled={!mobileServerInput.trim()}
+                      onClick={() => {
+                        const raw = mobileServerInput.trim().replace(/\/+$/, '');
+                        const url = /^https?:\/\//i.test(raw) ? raw : raw.includes(':') ? `http://${raw}` : `http://${raw}:3001`;
+                        const next = Array.from(new Set([...mobileServers, url]));
+                        setMobileServers(next);
+                        try {
+                          localStorage.setItem('seedwave_known_servers', JSON.stringify(next));
+                        } catch {
+                          // ignore
+                        }
+                        setMobileServerInput('');
+                        showToast(`Сервер ${url} добавлен`);
+                      }}
+                    >
+                      Добавить
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!isMobileDevice && (
+              <>
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Установщики SeedWave (ПК и Android)</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Windows-установщик разворачивает узел-сервер с автосинхронизацией; Android APK — лёгкое приложение-слушатель для телефона
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <a
+                    className="btn-secondary"
+                    href="/api/download/android-apk"
+                    download="SeedWave.apk"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Smartphone size={14} /> Скачать APK
+                  </a>
+                  <a
+                    className="btn-primary"
+                    href="/api/download/windows-installer"
+                    download="SeedWave-Setup.bat"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <HardDrive size={14} /> Для Windows
+                  </a>
+                </div>
+              </div>
+
+              <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>
+                      Кластер узлов (Mesh-серверы): онлайн {1 + (clusterStatus?.onlineNodes.length || 0)}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      Этот ПК автоматически находит другие ПК с SeedWave в Tailscale и синхронизирует с ними треки, обложки, плейлисты и аккаунты
+                    </div>
+                  </div>
+                  <button
+                    className="btn-secondary"
+                    disabled={clusterBusy}
+                    onClick={async () => {
+                      setClusterBusy(true);
+                      try {
+                        const res = await fetch('/api/cluster/sync', { method: 'POST' });
+                        if (res.ok) {
+                          const data = await res.json();
+                          setClusterStatus(data.status);
+                          showToast(`Синхронизация кластера завершена (узлов онлайн: ${1 + (data.status?.onlineNodes?.length || 0)})`);
+                        }
+                      } finally {
+                        setClusterBusy(false);
+                      }
+                    }}
+                  >
+                    Синхронизировать
+                  </button>
+                </div>
+
+                {clusterStatus && clusterStatus.onlineNodes.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {clusterStatus.onlineNodes.map((n) => (
+                      <div
+                        key={n.url}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '8px 12px',
+                          borderRadius: 10,
+                          background: 'rgba(255,255,255,0.03)',
+                          border: '1px solid var(--border)',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <span>🟢 <strong>{n.hostname}</strong> ({n.url})</span>
+                        <span style={{ color: 'var(--text-muted)' }}>
+                          Треков: {n.tracksCount} • {n.latencyMs} мс
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="row" style={{ gap: 8 }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1 }}
+                    placeholder="Добавить узел вручную (например 100.x.x.x)"
+                    value={clusterPeerInput}
+                    onChange={(e) => setClusterPeerInput(e.target.value)}
+                  />
+                  <button
+                    className="btn-secondary"
+                    disabled={!clusterPeerInput.trim() || clusterBusy}
+                    onClick={async () => {
+                      setClusterBusy(true);
+                      try {
+                        const res = await fetch('/api/cluster/peers', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ url: clusterPeerInput.trim() }),
+                        });
+                        if (res.ok) {
+                          const data = await res.json();
+                          setClusterStatus(data.status);
+                          setClusterPeerInput('');
+                          showToast(`Узел ${data.url} добавлен в кластер`);
+                        } else {
+                          showToast('Не удалось добавить узел');
+                        }
+                      } finally {
+                        setClusterBusy(false);
+                      }
+                    }}
+                  >
+                    Добавить узел
+                  </button>
+                </div>
+              </div>
+              </>
+              )}
+
+              <div className="setting-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>
+                    {isMobileDevice ? 'Локальный кэш телефона' : 'Локальный кэш сидов и обложек'}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {isMobileDevice
+                      ? `Треков в кэше: ${telemetry.seededCount} (${formatBytes(engineRef.current?.getLocalStorageEstimateBytes() || 0)}) • Обложек: ${Object.keys(covers).length}`
+                      : `Треков в IndexedDB: ${telemetry.seededCount} (${formatBytes(engineRef.current?.getLocalStorageEstimateBytes() || 0)}) • Обложек в кэше: ${Object.keys(covers).length}`}
+                  </div>
+                </div>
+                <button
+                  className="btn-secondary btn-danger"
+                  onClick={async () => {
+                    await clearCoversDB();
+                    setCovers({});
+                    showToast('Кэш обложек очищен');
+                  }}
+                >
+                  <Trash2 size={14} /> Очистить обложки
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </main>
+
+      {/* RIGHT SIDEBAR (Living Turntable + Visualizer + Up Next Queue + Playlists) */}
+      {!isWaveFullscreen && (
+        <aside className="rightbar">
+          <div className={`vinyl-card ${isPlaying ? 'playing' : ''}`}>
+            <div
+              className="vinyl-stage"
+              onClick={() => (currentTrack ? setPlayerOpen(true) : tracks[0] && playTrack(tracks[0]))}
+              title="Открыть 3D-плеер"
+            >
+              <div className="vinyl-aura" />
+              <div className="vinyl-wrap">
+                <div className={`vinyl-disc ${isPlaying && settings.enable3DAnimations ? 'spinning' : ''}`}>
+                  <div
+                    className="vinyl-label"
+                    style={{
+                      background: currentCoverUrl
+                        ? `url(${currentCoverUrl}) center/cover`
+                        : currentTrack?.coverGradient || 'var(--gradient)',
+                    }}
+                  />
+                  <div className="vinyl-hole" />
+                </div>
+                <div className="vinyl-sheen" />
+              </div>
+              {/* Animated Turntable Tonearm */}
+              <div className={`tonearm ${isPlaying ? 'engaged' : ''}`} aria-hidden="true">
+                <span className="tonearm-base" />
+                <span className="tonearm-rod" />
+                <span className="tonearm-head" />
+              </div>
+            </div>
+
+            <div style={{ width: '100%' }}>
+              <div className="track-title" style={{ fontSize: 14.5 }}>
+                {currentTrack ? currentTrack.title : 'Выбери трек'}
+              </div>
+              <div className="track-meta" style={{ justifyContent: 'center' }}>
+                {currentTrack ? currentTrack.artist : 'Нажми Play или «Мою волну»'}
+              </div>
+            </div>
+
+            <div className="vinyl-vis-box">
+              <AudioVisualizer analyser={analyserState} isPlaying={isPlaying} mode="bars" height={42} />
+            </div>
+
+            {currentTrack && (
+              <div className="vinyl-quick-actions">
+                <button
+                  className={`icon-btn ${favoriteHashes.has(currentTrack.hash) ? 'btn-liked-icon' : ''}`}
+                  style={{ width: 32, height: 32 }}
+                  onClick={() => handleToggleFavorite(currentTrack.hash)}
+                  title="В любимое"
+                >
+                  <Heart size={14} fill={favoriteHashes.has(currentTrack.hash) ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  onClick={() => {
+                    setPcTrackHash(currentTrack.hash);
+                    setPcStart(0);
+                    setTab('postcards');
+                  }}
+                  title="Сделать открытку"
+                >
+                  <Sparkles size={14} />
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  onClick={() => setTab('handoff')}
+                  title="Handoff на телефон"
+                >
+                  <ArrowRightLeft size={14} />
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  onClick={() => setPlayerOpen(true)}
+                  title="Развернуть 3D-плеер"
+                >
+                  <Maximize2 size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Live Up Next Queue */}
+          {upNextSidebarTracks.length > 0 && (
+            <div>
+              <div className="nav-section-label" style={{ paddingLeft: 4 }}>
+                Далее в очереди
+              </div>
+              <div className="quick-list" style={{ marginTop: 6 }}>
+                {upNextSidebarTracks.map((t) => {
+                  const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                  return (
+                    <button key={t.hash} className="quick-item" onClick={() => playTrack(t)}>
+                      <div
+                        className="player-cover"
+                        style={{
+                          width: 34,
+                          height: 34,
+                          background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient,
+                        }}
+                      >
+                        {!cUrl && <Music2 size={14} color="#fff" />}
+                      </div>
+                      <div className="track-info">
+                        <div className="track-title" style={{ fontSize: 12.5 }}>{t.title}</div>
+                        <div className="track-meta" style={{ fontSize: 10.5 }}>
+                          {t.artist} • {formatTime(t.duration)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {authUser && (
+            <div>
+              <div className="nav-section-label" style={{ paddingLeft: 4 }}>Твои плейлисты</div>
+              <div className="quick-list" style={{ marginTop: 6 }}>
+                {playlists.length === 0 ? (
+                  <button className="quick-item" onClick={() => setTab('playlists')}>
+                    <Plus size={16} color="var(--accent)" />
+                    <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>Создать первый плейлист</span>
+                  </button>
+                ) : (
+                  playlists.slice(0, 4).map((pl) => (
+                    <button key={pl.id} className="quick-item" onClick={() => handlePlayPlaylist(pl, false)}>
+                      <div
+                        className="player-cover"
+                        style={{
+                          width: 34,
+                          height: 34,
+                          background:
+                            settings.loadCovers && pl.coverDataUrl
+                              ? `url(${pl.coverDataUrl}) center/cover`
+                              : pl.coverGradient,
+                        }}
+                      />
+                      <div className="track-info">
+                        <div className="track-title" style={{ fontSize: 12.5 }}>{pl.name}</div>
+                        <div className="track-meta" style={{ fontSize: 10.5 }}>{pl.trackHashes.length} трек.</div>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {authUser && (
+            <div>
+              <div className="nav-section-label" style={{ paddingLeft: 4 }}>Активные комнаты</div>
+              <div className="quick-list" style={{ marginTop: 6 }}>
+                {roomsList.length === 0 ? (
+                  <button className="quick-item" onClick={() => setTab('rooms')}>
+                    <Radio size={15} color="var(--accent)" />
+                    <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>Создать эфир с друзьями</span>
+                  </button>
+                ) : (
+                  roomsList.slice(0, 3).map((r) => (
+                    <button
+                      key={r.code}
+                      className="quick-item"
+                      onClick={() => {
+                        engineRef.current?.joinRoom(r.code);
+                        setTab('rooms');
+                      }}
+                    >
+                      <span className="dot" />
+                      <div className="track-info">
+                        <div className="track-title" style={{ fontSize: 12.5 }}>{r.name}</div>
+                        <div className="track-meta" style={{ fontSize: 10.5 }}>
+                          {r.code} • {r.membersCount} чел.
+                        </div>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* FLOATING GLASS PILL MINI-PLAYER DOCK */}
+      <div className="player-dock-outer">
+        <footer className="player-bar">
+          <div className="player-buttons">
+            <button
+              className={`pill-ctrl-btn ${shuffle ? 'ctrl-active' : ''}`}
+              onClick={() => setShuffle(!shuffle)}
+              title="Перемешать"
+            >
+              <Shuffle size={15} />
+            </button>
+            <button className="pill-ctrl-btn" onClick={() => playAdjacent(-1)} title="Предыдущий">
+              <SkipBack size={17} />
+            </button>
+            <button className="pill-ctrl-btn play" onClick={togglePlay} title="Play / Pause">
+              {isPlaying ? <Pause size={18} /> : <Play size={18} />}
+            </button>
+            <button className="pill-ctrl-btn" onClick={() => playAdjacent(1)} title="Следующий">
+              <SkipForward size={17} />
+            </button>
+            <button
+              className={`pill-ctrl-btn ${repeat !== 'off' ? 'ctrl-active' : ''}`}
+              onClick={() => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))}
+              title={`Повтор: ${repeat}`}
+            >
+              {repeat === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
+            </button>
+          </div>
+
+          <div
+            className="player-inner-pill"
+            onClick={() => currentTrack && setPlayerOpen(true)}
+            title="Открыть 3D-плеер"
+          >
+            <div
+              className="player-cover"
+              style={{
+                background: currentCoverUrl ? `url(${currentCoverUrl}) center/cover` : currentTrack?.coverGradient || 'var(--gradient)',
+              }}
+            >
+              {!currentCoverUrl && <Music2 size={16} color="#fff" />}
+            </div>
+            <div className="player-inner-meta">
+              <div className="player-inner-title">{currentTrack?.title || 'SeedWave готов'}</div>
+              <div className="player-inner-sub">
+                {currentTrack
+                  ? `${currentTrack.artist} • ${formatTime(currentTime)} / ${formatTime(duration)}`
+                  : 'Запусти «Мою волну»'}
+              </div>
+            </div>
+            {currentTrack && (
+              <>
+                <button
+                  className={`pill-ctrl-btn ${favoriteHashes.has(currentTrack.hash) ? 'btn-liked-icon' : ''}`}
+                  style={{ width: 28, height: 28 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleFavorite(currentTrack.hash);
+                  }}
+                  title="В любимое"
+                >
+                  <Heart size={14} fill={favoriteHashes.has(currentTrack.hash) ? 'currentColor' : 'none'} />
+                </button>
+                {isWaveActive && (
+                  <button
+                    className="pill-ctrl-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDislikeTrack(currentTrack.hash);
+                    }}
+                    title="Не моё (скрыть из волны)"
+                  >
+                    <ThumbsDown size={13.5} />
+                  </button>
+                )}
+              </>
+            )}
+            <div className={`mini-eq ${isPlaying ? 'playing' : ''}`} aria-hidden="true">
+              <span /><span /><span /><span />
+            </div>
+            <div className="inner-seek-wrap" onClick={(e) => e.stopPropagation()}>
+              <div className="inner-seek-fill" style={{ width: `${progressPct}%` }} />
+              <input
+                type="range"
+                className="inner-seek-input"
+                min={0}
+                max={Math.max(1, duration)}
+                step={0.2}
+                value={Math.min(currentTime, duration || 1)}
+                onChange={(e) => handleSeek(Number(e.target.value))}
+              />
+            </div>
+          </div>
+
+          <div className="player-right">
+            <button
+              className="pill-ctrl-btn"
+              title="Открыть 3D-плеер"
+              onClick={() => currentTrack && setPlayerOpen(true)}
+            >
+              <Maximize2 size={15} />
+            </button>
+            {authUser && (
+              <button className="pill-ctrl-btn" title="Handoff" onClick={() => setTab('handoff')}>
+                <ArrowRightLeft size={16} />
+              </button>
+            )}
+            <button
+              className="pill-ctrl-btn"
+              style={{ width: 28, height: 28 }}
+              onClick={() => {
+                if (volume > 0) {
+                  setPrevVol(volume);
+                  setVolume(0);
+                } else {
+                  setVolume(prevVol || 0.8);
+                }
+              }}
+            >
+              {volume === 0 ? <VolumeX size={15} color="#ff4d1a" /> : <Volume2 size={15} color="#fbbf24" />}
+            </button>
+            <input
+              type="range"
+              className="vivid-volume-slider"
+              style={{ width: 74, ['--vol' as any]: `${volPct}%` }}
+              min={0}
+              max={1}
+              step={0.01}
+              value={volume}
+              onChange={(e) => setVolume(Number(e.target.value))}
+              aria-label="Громкость"
+            />
+          </div>
+
+          <div className="mobile-player-actions">
+            <button className="pill-ctrl-btn play" onClick={togglePlay}>
+              {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+            </button>
+            <button className="pill-ctrl-btn" onClick={() => currentTrack && setPlayerOpen(true)}>
+              <Maximize2 size={16} />
+            </button>
+          </div>
+        </footer>
+      </div>
+
+      {/* MOBILE BOTTOM NAVIGATION (5 tabs for guests, 6 for logged-in users) */}
+      <nav className={`mobile-nav ${authUser ? '' : 'guest-nav'}`}>
+        <button className={`mobile-nav-btn ${tab === 'wave' ? 'active' : ''}`} onClick={() => setTab('wave')}>
+          <Waves size={19} />
+          <span>Волна</span>
+        </button>
+        <button className={`mobile-nav-btn ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
+          <Disc3 size={19} />
+          <span>Рой</span>
+        </button>
+        {authUser && (
+          <>
+            <button className={`mobile-nav-btn ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
+              <Heart size={19} />
+              <span>Любимое</span>
+            </button>
+            <button className={`mobile-nav-btn ${tab === 'playlists' ? 'active' : ''}`} onClick={() => setTab('playlists')}>
+              <ListMusic size={19} />
+              <span>Плейлисты</span>
+            </button>
+          </>
+        )}
+        <button className={`mobile-nav-btn ${tab === 'artists' ? 'active' : ''}`} onClick={() => setTab('artists')}>
+          <UserCircle2 size={19} />
+          <span>Авторы</span>
+        </button>
+        <button className={`mobile-nav-btn ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
+          <HardDrive size={19} />
+          <span>Сиды</span>
+        </button>
+        {!authUser && (
+          <button className={`mobile-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+            <Settings size={19} />
+            <span>Настройки</span>
+          </button>
+        )}
+      </nav>
+
+      {/* UNIFIED 3D COVER-FLOW + WIDGET PLAYER */}
+      {playerOpen && (
+        <PlayerWidgetModal
+          tracks={activeQueue || tracks}
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          volume={volume}
+          shuffle={shuffle}
+          repeat={repeat}
+          isLiked={currentTrack ? favoriteHashes.has(currentTrack.hash) : false}
+          covers={trackCovers}
+          loadCovers={settings.loadCovers}
+          onTogglePlay={togglePlay}
+          onPrev={() => playAdjacent(-1)}
+          onNext={() => playAdjacent(1)}
+          onSeek={handleSeek}
+          onVolumeChange={setVolume}
+          onToggleShuffle={() => setShuffle(!shuffle)}
+          onCycleRepeat={() => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))}
+          onToggleFavorite={handleToggleFavorite}
+          onSelectTrack={(t) => playTrack(t)}
+          onClose={() => setPlayerOpen(false)}
+        />
+      )}
+
+      {/* ACCOUNT LOGIN / REGISTER / PROFILE MODAL */}
+      {authModalOpen && (
+        <AuthModal
+          user={authUser}
+          token={authToken}
+          onAuthSuccess={handleAuthSuccess}
+          onProfileUpdated={handleProfileUpdated}
+          onLogout={handleLogout}
+          onClose={() => setAuthModalOpen(false)}
+        />
+      )}
+
+      {/* MUSICAL POSTCARD MODAL */}
+      {activePostcard && (
+        <PostcardModal
+          postcard={activePostcard}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          onPlaySnippet={handlePlayPostcardSnippet}
+          onTogglePlay={togglePlay}
+          onClose={() => setActivePostcard(null)}
+        />
+      )}
+    </div>
+  );
+}
