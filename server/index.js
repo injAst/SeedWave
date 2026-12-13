@@ -156,12 +156,76 @@ function publicUser(u) {
   };
 }
 
+function detectSessionDeviceFromReq(req, fallbackName) {
+  const ua = String(req.headers['user-agent'] || '');
+  const ip = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  let deviceType = 'desktop';
+  let deviceName = fallbackName || 'Устройство';
+  if (/SeedWaveTVApp|AndroidTV|Android TV|YaOS|SmartTV/i.test(ua)) {
+    deviceType = 'tv';
+    deviceName = fallbackName || 'Яндекс ТВ';
+  } else if (/iPhone/i.test(ua)) {
+    deviceType = 'mobile';
+    deviceName = fallbackName || 'iPhone';
+  } else if (/iPad/i.test(ua)) {
+    deviceType = 'mobile';
+    deviceName = fallbackName || 'iPad';
+  } else if (/Android/i.test(ua)) {
+    deviceType = 'mobile';
+    deviceName = fallbackName || 'Android смартфон';
+  } else if (/Windows/i.test(ua)) {
+    deviceType = 'desktop';
+    deviceName = fallbackName || 'Windows ПК';
+  } else if (/Mac/i.test(ua)) {
+    deviceType = 'desktop';
+    deviceName = fallbackName || 'Mac';
+  }
+  return { deviceName, deviceType, ip };
+}
+
+function createSessionRecord(userId, info) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  sessions[token] = {
+    id: `ses-${crypto.randomBytes(5).toString('hex')}`,
+    userId,
+    deviceName: String(info?.deviceName || 'Устройство').slice(0, 48),
+    deviceType: info?.deviceType || 'desktop',
+    ip: String(info?.ip || '').slice(0, 64),
+    createdAt: now,
+    lastSeenAt: now,
+  };
+  saveJson(FILES.sessions, sessions);
+  return token;
+}
+
+function kickTokenPeers(revokedToken, reason = 'Сеанс завершён с другого устройства') {
+  for (const peer of peers.values()) {
+    if (peer.authToken === revokedToken) {
+      peer.authToken = null;
+      peer.userId = null;
+      peer.accountKey = 'my-space';
+      leaveCurrentRoom(peer);
+      sendJson(peer.ws, { type: 'force_logout', reason });
+      sendJson(peer.ws, { type: 'playlists_update', space: 'my-space', playlists: [] });
+      sendJson(peer.ws, { type: 'favorites_update', space: 'my-space', favorites: [] });
+      sendJson(peer.ws, { type: 'dislikes_update', space: 'my-space', dislikes: [] });
+    }
+  }
+}
+
 function getAuthUserFromToken(token) {
   if (!token) return null;
   const sess = sessions[token];
   if (!sess) return null;
   const user = users.find((u) => u.id === sess.userId);
-  return user || null;
+  if (!user) return null;
+  // Backfill id/lastSeenAt for legacy sessions
+  if (!sess.id) {
+    sess.id = `ses-${crypto.randomBytes(5).toString('hex')}`;
+  }
+  sess.lastSeenAt = Date.now();
+  return user;
 }
 
 function getAuthUserFromReq(req) {
@@ -753,9 +817,7 @@ app.post('/api/auth/register', (req, res) => {
   users.push(user);
   saveJson(FILES.users, users);
 
-  const token = crypto.randomBytes(32).toString('hex');
-  sessions[token] = { userId: user.id, createdAt: Date.now() };
-  saveJson(FILES.sessions, sessions);
+  const token = createSessionRecord(user.id, detectSessionDeviceFromReq(req));
   if (typeof clusterManager !== 'undefined') clusterManager.scheduleSync(300);
 
   res.status(201).json({ token, user: publicUser(user) });
@@ -774,9 +836,7 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(401).json({ error: 'Неверный логин или пароль' });
   }
 
-  const token = crypto.randomBytes(32).toString('hex');
-  sessions[token] = { userId: user.id, createdAt: Date.now() };
-  saveJson(FILES.sessions, sessions);
+  const token = createSessionRecord(user.id, detectSessionDeviceFromReq(req));
 
   res.json({ token, user: publicUser(user) });
 });
@@ -817,12 +877,85 @@ app.post('/api/auth/tv-code/approve', (req, res) => {
   if (!entry || Date.now() - entry.createdAt > 5 * 60 * 1000) {
     return res.status(404).json({ error: 'Код не найден или устарел — проверь цифры на экране ТВ' });
   }
-  const newToken = crypto.randomBytes(32).toString('hex');
-  sessions[newToken] = { userId: auth.user.id, createdAt: Date.now() };
-  saveJson(FILES.sessions, sessions);
+  const newToken = createSessionRecord(auth.user.id, {
+    deviceName: 'Яндекс ТВ / Android TV',
+    deviceType: 'tv',
+    ip: String(req.socket?.remoteAddress || '').replace(/^::ffff:/, ''),
+  });
   entry.approvedToken = newToken;
   entry.approvedUser = publicUser(auth.user);
   res.json({ ok: true });
+});
+
+app.get('/api/auth/sessions', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Не авторизован' });
+
+  const onlineTokens = new Set();
+  for (const p of peers.values()) {
+    if (p.authToken) onlineTokens.add(p.authToken);
+  }
+
+  const list = [];
+  let dirty = false;
+  for (const [tok, sess] of Object.entries(sessions)) {
+    if (!sess || sess.userId !== auth.user.id) continue;
+    if (!sess.id) {
+      sess.id = `ses-${crypto.randomBytes(5).toString('hex')}`;
+      dirty = true;
+    }
+    list.push({
+      id: sess.id,
+      deviceName: sess.deviceName || 'Устройство',
+      deviceType: sess.deviceType || 'desktop',
+      ip: sess.ip || '',
+      createdAt: sess.createdAt || Date.now(),
+      lastSeenAt: sess.lastSeenAt || sess.createdAt || Date.now(),
+      isCurrent: tok === auth.token,
+      isOnline: tok === auth.token || onlineTokens.has(tok),
+    });
+  }
+  if (dirty) saveJson(FILES.sessions, sessions);
+
+  list.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || Number(b.isOnline) - Number(a.isOnline) || b.lastSeenAt - a.lastSeenAt);
+  res.json({ sessions: list });
+});
+
+app.delete('/api/auth/sessions/:sessionId', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Не авторизован' });
+  const targetId = String(req.params.sessionId || '');
+  let revokedToken = null;
+  for (const [tok, sess] of Object.entries(sessions)) {
+    if (sess && sess.userId === auth.user.id && sess.id === targetId) {
+      revokedToken = tok;
+      break;
+    }
+  }
+  if (!revokedToken) return res.status(404).json({ error: 'Сеанс не найден' });
+  delete sessions[revokedToken];
+  saveJson(FILES.sessions, sessions);
+  kickTokenPeers(revokedToken, 'Устройство отключено владельцем аккаунта');
+  broadcastAccountDevices(`user:${auth.user.id}`);
+  res.json({ ok: true });
+});
+
+app.delete('/api/auth/sessions', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Не авторизован' });
+  let count = 0;
+  for (const [tok, sess] of Object.entries(sessions)) {
+    if (sess && sess.userId === auth.user.id && tok !== auth.token) {
+      delete sessions[tok];
+      kickTokenPeers(tok, 'Все остальные сеансы завершены владельцем аккаунта');
+      count++;
+    }
+  }
+  if (count > 0) {
+    saveJson(FILES.sessions, sessions);
+    broadcastAccountDevices(`user:${auth.user.id}`);
+  }
+  res.json({ ok: true, revokedCount: count });
 });
 
 app.get('/api/auth/me', (req, res) => {
@@ -1756,13 +1889,15 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'hello') {
       const peerId = String(msg.peerId || `peer-${Math.random().toString(36).slice(2, 10)}`);
-      const authedUser = getAuthUserFromToken(String(msg.authToken || ''));
+      const rawToken = String(msg.authToken || '');
+      const authedUser = getAuthUserFromToken(rawToken);
       const accountKey = authedUser
         ? `user:${authedUser.id}`
         : String(msg.accountKey || 'my-space').trim().toLowerCase() || 'my-space';
       currentPeer = {
         ws,
         peerId,
+        authToken: authedUser ? rawToken : null,
         userId: authedUser ? authedUser.id : null,
         deviceName: authedUser ? authedUser.displayName : String(msg.deviceName || 'Устройство').slice(0, 48),
         deviceType: msg.deviceType === 'mobile' ? 'mobile' : 'desktop',
@@ -1772,6 +1907,10 @@ wss.on('connection', (ws) => {
         leeching: new Set(),
         playbackState: null,
       };
+      if (authedUser && sessions[rawToken] && msg.deviceName && sessions[rawToken].deviceType !== 'tv') {
+        sessions[rawToken].deviceName = String(msg.deviceName).slice(0, 48);
+        sessions[rawToken].lastSeenAt = Date.now();
+      }
       peers.set(peerId, currentPeer);
       sendJson(ws, { type: 'welcome', peerId, serverTime: Date.now() });
       sendJson(ws, { type: 'artists_update', artists });
@@ -1811,7 +1950,9 @@ wss.on('connection', (ws) => {
       case 'update_profile': {
         const prevAccount = currentPeer.accountKey;
         if (typeof msg.authToken !== 'undefined') {
-          const authedUser = getAuthUserFromToken(String(msg.authToken || ''));
+          const rawToken = String(msg.authToken || '');
+          const authedUser = getAuthUserFromToken(rawToken);
+          currentPeer.authToken = authedUser ? rawToken : null;
           currentPeer.userId = authedUser ? authedUser.id : null;
           if (authedUser) {
             currentPeer.accountKey = `user:${authedUser.id}`;

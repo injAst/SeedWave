@@ -1177,6 +1177,17 @@ export default function App() {
           window.location.reload();
         }, 3500);
       },
+      onForceLogout: (reason) => {
+        localStorage.removeItem('seedwave_auth_token');
+        setAuthToken(null);
+        setAuthUser(null);
+        setFavorites([]);
+        setDislikedHashes([]);
+        setPlaylists([]);
+        setRoom(null);
+        setTab('wave');
+        actionsRef.current?.showToast(`🔒 ${reason}`);
+      },
     });
 
     engineRef.current = engine;

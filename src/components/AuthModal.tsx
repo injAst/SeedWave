@@ -1,5 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { X, LogIn, UserPlus, LogOut, Image as ImageIcon, Check, ShieldCheck, Eye, EyeOff, Tv } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { X, LogIn, UserPlus, LogOut, Image as ImageIcon, Check, ShieldCheck, Eye, EyeOff, Tv, Laptop, Smartphone, Trash2 } from 'lucide-react';
+
+interface ActiveSessionItem {
+  id: string;
+  deviceName: string;
+  deviceType: 'desktop' | 'mobile' | 'tv';
+  ip: string;
+  createdAt: number;
+  lastSeenAt: number;
+  isCurrent: boolean;
+  isOnline: boolean;
+}
 import { AuthUser } from '../types';
 import { compressImageToDataUrl } from '../audio/coverUtils';
 
@@ -73,6 +84,61 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [savedMsg, setSavedMsg] = useState(false);
   const avatarRef = useRef<HTMLInputElement | null>(null);
+  const [sessions, setSessions] = useState<ActiveSessionItem[]>([]);
+  const [sessionsBusy, setSessionsBusy] = useState(false);
+
+  const loadSessions = useCallback(async () => {
+    if (!token || !user) return;
+    try {
+      const res = await fetch('/api/auth/sessions', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+      }
+    } catch {
+      // ignore
+    }
+  }, [token, user]);
+
+  useEffect(() => {
+    if (user && token) {
+      loadSessions();
+    }
+  }, [user, token, loadSessions]);
+
+  const handleRevokeSession = async (sessionId: string) => {
+    if (!token) return;
+    setSessionsBusy(true);
+    try {
+      const res = await fetch(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      }
+    } finally {
+      setSessionsBusy(false);
+    }
+  };
+
+  const handleRevokeAllOthers = async () => {
+    if (!token) return;
+    setSessionsBusy(true);
+    try {
+      const res = await fetch('/api/auth/sessions', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setSessions((prev) => prev.filter((s) => s.isCurrent));
+      }
+    } finally {
+      setSessionsBusy(false);
+    }
+  };
 
   const handleSubmitAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -364,6 +430,75 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <LogOut size={15} /> Выйти из аккаунта
               </button>
             </form>
+
+            {/* Active Sessions / Devices Manager */}
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>
+                  Вошедшие устройства ({sessions.length})
+                </div>
+                {sessions.filter((s) => !s.isCurrent).length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-danger"
+                    style={{ padding: '5px 10px', fontSize: 11.5 }}
+                    disabled={sessionsBusy}
+                    onClick={handleRevokeAllOthers}
+                  >
+                    Отключить все кроме этого
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 165, overflowY: 'auto' }}>
+                {sessions.map((s) => (
+                  <div
+                    key={s.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: s.isCurrent ? 'rgba(255,77,26,0.1)' : 'rgba(255,255,255,0.03)',
+                      border: s.isCurrent ? '1px solid rgba(255,77,26,0.35)' : '1px solid var(--border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                      {s.deviceType === 'tv' ? (
+                        <Tv size={16} />
+                      ) : s.deviceType === 'mobile' ? (
+                        <Smartphone size={16} />
+                      ) : (
+                        <Laptop size={16} />
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {s.deviceName}
+                          {s.isCurrent && <span style={{ color: 'var(--accent)', marginLeft: 6, fontSize: 11 }}>(это устройство)</span>}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          {s.isOnline ? '🟢 В сети' : '⚪ Офлайн'}
+                          {s.ip ? ` • ${s.ip}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    {!s.isCurrent && (
+                      <button
+                        type="button"
+                        className="icon-btn btn-danger"
+                        style={{ width: 30, height: 30, flexShrink: 0 }}
+                        disabled={sessionsBusy}
+                        onClick={() => handleRevokeSession(s.id)}
+                        title="Отключить устройство"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
           </>
         )}
       </div>

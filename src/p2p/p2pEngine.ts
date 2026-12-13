@@ -101,6 +101,7 @@ export interface P2PEngineCallbacks {
   onHandoffRequested: (toPeerId: string, toDeviceName: string) => void;
   onRemoteCmd: (cmd: string, value?: number) => void;
   onAppUpdated?: (info: { version: string; buildHash: string }) => void;
+  onForceLogout?: (reason: string) => void;
 }
 
 interface LocalTrackRecord {
@@ -1392,6 +1393,12 @@ export class P2PEngine {
           version: String(msg.version || '2.0.0'),
           buildHash: String(msg.buildHash || ''),
         });
+        break;
+
+      case 'force_logout':
+        this.authToken = null;
+        this.accountKey = 'my-space';
+        this.callbacks.onForceLogout?.(String(msg.reason || 'Сеанс завершён с другого устройства'));
         break;
 
       case 'swarm_update':
