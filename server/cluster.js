@@ -1,4 +1,5 @@
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { WebSocket } from 'ws';
@@ -12,6 +13,7 @@ import { WebSocket } from 'ws';
 export function createClusterManager(ctx) {
   const {
     PORT,
+    ROOT_DIR,
     DATA_DIR,
     getLocalIPs,
     getStores,
@@ -23,10 +25,128 @@ export function createClusterManager(ctx) {
     onClusterSocketOpen,
     onClusterSocketMessage,
     onClusterSocketClose,
+    onBeforeSelfRestart,
   } = ctx;
 
   const PEERS_FILE = path.join(DATA_DIR, 'cluster_peers.json');
   const nodeId = `node-${Math.random().toString(36).slice(2, 10)}`;
+
+  // Compute local build fingerprint & timestamp (never auto-overwrite a .git developer workspace)
+  const isDevRepo = Boolean(ROOT_DIR && fs.existsSync(path.join(ROOT_DIR, '.git')));
+  let appVersion = '2.0.0';
+  let buildHash = 'unknown';
+  let buildTime = 0;
+
+  function computeBuildInfo() {
+    if (!ROOT_DIR) return;
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf-8'));
+      if (pkg?.version) appVersion = String(pkg.version);
+    } catch {
+      // ignore
+    }
+    const h = crypto.createHash('sha256');
+    let latestMtime = 0;
+    const filesToHash = [
+      path.join(ROOT_DIR, 'server', 'index.js'),
+      path.join(ROOT_DIR, 'server', 'cluster.js'),
+      path.join(ROOT_DIR, 'dist', 'index.html'),
+    ];
+    for (const fp of filesToHash) {
+      try {
+        if (fs.existsSync(fp)) {
+          h.update(fs.readFileSync(fp));
+          const st = fs.statSync(fp);
+          if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    buildHash = h.digest('hex').slice(0, 12);
+    buildTime = Math.floor(latestMtime);
+  }
+  computeBuildInfo();
+
+  const attemptedUpdateHashes = new Set();
+  let isUpdating = false;
+
+  async function tryAutoUpdateFromPeer(peerUrl, ping) {
+    if (isDevRepo || isUpdating || !ROOT_DIR) return;
+    const remoteHash = String(ping?.buildHash || '');
+    const remoteTime = Number(ping?.buildTime) || 0;
+    if (!remoteHash || remoteHash === buildHash) return;
+    // Only update if remote build is strictly newer (> 2 seconds)
+    if (remoteTime <= buildTime + 2000) return;
+    if (attemptedUpdateHashes.has(remoteHash)) return;
+
+    attemptedUpdateHashes.add(remoteHash);
+    isUpdating = true;
+    console.log(`⬆️ [AutoUpdate] Newer SeedWave build detected on ${peerUrl} (${buildHash} -> ${remoteHash}). Downloading...`);
+
+    const tmpZip = path.join(DATA_DIR, 'seedwave-autoupdate.zip');
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 60000);
+      const res = await fetch(`${peerUrl}/api/download/node-bundle`, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 20000) throw new Error('Bundle too small');
+      fs.writeFileSync(tmpZip, buf);
+
+      // Extract over ROOT_DIR (preserves server/data/!)
+      await new Promise((resolve, reject) => {
+        const ps = `Expand-Archive -Path '${tmpZip.replace(/'/g, "''")}' -DestinationPath '${ROOT_DIR.replace(/'/g, "''")}' -Force`;
+        execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], { timeout: 45000 }, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+      try {
+        fs.unlinkSync(tmpZip);
+      } catch {
+        // ignore
+      }
+
+      console.log(`✅ [AutoUpdate] Updated to ${remoteHash}! Restarting local SeedWave node...`);
+      if (onBeforeSelfRestart) {
+        onBeforeSelfRestart({ version: ping.version || appVersion, buildHash: remoteHash });
+      }
+
+      // Spawn delayed restart so port 3001 is cleanly released before the new process binds it
+      setTimeout(() => {
+        try {
+          if (process.platform === 'win32') {
+            const child = spawn(
+              'cmd.exe',
+              ['/c', `timeout /t 2 /nobreak >nul && "${process.execPath}" server\\index.js`],
+              { cwd: ROOT_DIR, detached: true, stdio: 'ignore', windowsHide: true }
+            );
+            child.unref();
+          } else {
+            const child = spawn(
+              'sh',
+              ['-c', `sleep 2 && "${process.execPath}" server/index.js`],
+              { cwd: ROOT_DIR, detached: true, stdio: 'ignore' }
+            );
+            child.unref();
+          }
+        } catch (err) {
+          console.error('[AutoUpdate] Failed to spawn restart:', err);
+        }
+        process.exit(0);
+      }, 600);
+    } catch (err) {
+      console.error('[AutoUpdate] Update failed:', err?.message || err);
+      isUpdating = false;
+      try {
+        if (fs.existsSync(tmpZip)) fs.unlinkSync(tmpZip);
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   // Known peer base URLs (e.g. "http://100.104.180.73:3001")
   let configuredPeers = new Set();
@@ -297,6 +417,9 @@ export function createClusterManager(ctx) {
     // Keep a persistent real-time WebSocket bridge open for instant Listening Rooms sync!
     ensureClusterWebSocket(peerUrl);
 
+    // Check if peer has a newer SeedWave build and auto-update seamlessly in the background!
+    tryAutoUpdateFromPeer(peerUrl, ping).catch(() => {});
+
     // Discover peers-of-peers (gossip!)
     if (Array.isArray(ping.knownPeers)) {
       let addedPeer = false;
@@ -383,6 +506,11 @@ export function createClusterManager(ctx) {
     return {
       nodeId,
       port: PORT,
+      version: appVersion,
+      buildHash,
+      buildTime,
+      autoUpdateEnabled: !isDevRepo,
+      isUpdating,
       localIps: getLocalIPs(),
       localTracksCount: Object.keys(stores.libraryTracks || {}).length,
       onlineNodes: Array.from(onlineNodes.values()),
@@ -400,6 +528,7 @@ export function createClusterManager(ctx) {
 
   return {
     nodeId,
+    getBuildInfo: () => ({ version: appVersion, buildHash, buildTime, autoUpdateEnabled: !isDevRepo }),
     start,
     runSyncCycle,
     scheduleSync,

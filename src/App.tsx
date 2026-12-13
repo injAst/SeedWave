@@ -203,6 +203,9 @@ export default function App() {
   // Multi-node Mesh Cluster state
   const [clusterStatus, setClusterStatus] = useState<{
     nodeId: string;
+    version?: string;
+    buildHash?: string;
+    autoUpdateEnabled?: boolean;
     localTracksCount: number;
     onlineNodes: Array<{ url: string; hostname: string; tracksCount: number; latencyMs: number }>;
     configuredPeers: string[];
@@ -892,6 +895,12 @@ export default function App() {
         if (cmd === 'next') actionsRef.current?.playAdjacent(1);
         if (cmd === 'prev') actionsRef.current?.playAdjacent(-1);
         if (cmd === 'seek' && typeof value === 'number') audio.currentTime = value;
+      },
+      onAppUpdated: (info) => {
+        actionsRef.current?.showToast(`✨ SeedWave обновился (${info.buildHash.slice(0, 6)}) — перезагрузка...`);
+        window.setTimeout(() => {
+          window.location.reload();
+        }, 3500);
       },
     });
 
@@ -3354,7 +3363,10 @@ export default function App() {
                       Кластер узлов (Mesh-серверы): онлайн {1 + (clusterStatus?.onlineNodes.length || 0)}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      Этот ПК автоматически находит другие ПК с SeedWave в Tailscale и синхронизирует с ними треки, обложки, плейлисты и аккаунты
+                      Сборка v{clusterStatus?.version || '2.0.0'} ({clusterStatus?.buildHash?.slice(0, 7) || '—'}) •{' '}
+                      {clusterStatus?.autoUpdateEnabled
+                        ? 'Автообновление включено (сам подтягивает новые версии)'
+                        : 'Главный узел-источник обновлений'}
                     </div>
                   </div>
                   <button

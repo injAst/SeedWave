@@ -97,6 +97,7 @@ export interface P2PEngineCallbacks {
   onHandoffReceive: (fromDeviceName: string, state: DevicePlaybackState) => void;
   onHandoffRequested: (toPeerId: string, toDeviceName: string) => void;
   onRemoteCmd: (cmd: string, value?: number) => void;
+  onAppUpdated?: (info: { version: string; buildHash: string }) => void;
 }
 
 interface LocalTrackRecord {
@@ -1382,6 +1383,13 @@ export class P2PEngine {
         this.serverClockOffset = this.serverClockOffset === 0 ? offset : this.serverClockOffset * 0.6 + offset * 0.4;
         break;
       }
+
+      case 'app_updated':
+        this.callbacks.onAppUpdated?.({
+          version: String(msg.version || '2.0.0'),
+          buildHash: String(msg.buildHash || ''),
+        });
+        break;
 
       case 'swarm_update':
         this.onlinePeers = msg.onlinePeers || 1;

@@ -892,6 +892,7 @@ app.get('/api/download/node-bundle', (_req, res) => {
 
 const clusterManager = createClusterManager({
   PORT,
+  ROOT_DIR,
   DATA_DIR,
   hostname: os.hostname(),
   getLocalIPs,
@@ -1099,13 +1100,38 @@ const clusterManager = createClusterManager({
   onClusterSocketClose: (ws) => {
     handleClusterSocketClose(ws);
   },
+  onBeforeSelfRestart: (info) => {
+    const payload = JSON.stringify({
+      type: 'app_updated',
+      version: info?.version || '2.0.0',
+      buildHash: info?.buildHash || '',
+    });
+    for (const peer of peers.values()) {
+      if (peer.ws.readyState === WebSocket.OPEN) {
+        try {
+          peer.ws.send(payload);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    try {
+      server.close();
+    } catch {
+      // ignore
+    }
+  },
 });
 
 app.get('/api/cluster/ping', (_req, res) => {
+  const b = clusterManager.getBuildInfo();
   res.json({
     ok: true,
     nodeId: clusterManager.nodeId,
     hostname: os.hostname(),
+    version: b.version,
+    buildHash: b.buildHash,
+    buildTime: b.buildTime,
     tracksCount: Object.keys(libraryTracks).length,
     knownPeers: clusterManager.getOnlinePeerUrls(),
   });
