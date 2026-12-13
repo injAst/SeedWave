@@ -411,6 +411,8 @@ function serializeRoomForCluster(room) {
       localMembers.push({ peerId: p.peerId, deviceName: p.deviceName, deviceType: p.deviceType });
     }
   }
+  const now = Date.now();
+  const elapsedMs = room.isPlaying ? Math.max(0, now - (room.updatedAt || now)) : 0;
   return {
     code: room.code,
     name: room.name,
@@ -423,7 +425,8 @@ function serializeRoomForCluster(room) {
     currentTrackHash: room.currentTrackHash,
     isPlaying: room.isPlaying,
     position: room.position,
-    updatedAt: room.updatedAt,
+    elapsedMs,
+    revision: Number(room.revision) || 1,
     syncNonce: room.syncNonce || 0,
     queue: room.queue,
     messages: room.messages.slice(-40),
@@ -474,6 +477,12 @@ function applyClusterRoomUpdate(originNodeId, remoteRoom, excludeWs = null) {
   let room = rooms.get(code);
   const isNew = !room;
 
+  const now = Date.now();
+  // Re-anchor timestamp to THIS server's local clock so two PCs with different Windows clocks NEVER drift or loop!
+  const oneWayLatencyMs = remoteRoom.isPlaying ? 25 : 0;
+  const localAnchoredUpdatedAt = now - (Number(remoteRoom.elapsedMs) || 0) - oneWayLatencyMs;
+  const remoteRev = Number(remoteRoom.revision) || 1;
+
   if (!room) {
     if (!Array.isArray(remoteRoom.localMembers) || remoteRoom.localMembers.length === 0) return;
     room = {
@@ -489,7 +498,8 @@ function applyClusterRoomUpdate(originNodeId, remoteRoom, excludeWs = null) {
       currentTrackHash: remoteRoom.currentTrackHash || null,
       isPlaying: Boolean(remoteRoom.isPlaying),
       position: Number(remoteRoom.position) || 0,
-      updatedAt: Number(remoteRoom.updatedAt) || Date.now(),
+      updatedAt: localAnchoredUpdatedAt,
+      revision: remoteRev,
       syncNonce: Number(remoteRoom.syncNonce) || 0,
       queue: Array.isArray(remoteRoom.queue) ? remoteRoom.queue.slice(0, 50) : [],
       messages: Array.isArray(remoteRoom.messages) ? remoteRoom.messages.slice(-60) : [],
@@ -516,8 +526,8 @@ function applyClusterRoomUpdate(originNodeId, remoteRoom, excludeWs = null) {
   }
 
   if (!isNew) {
-    const remoteUpdated = Number(remoteRoom.updatedAt) || 0;
-    if (remoteUpdated >= (room.updatedAt || 0)) {
+    const localRev = Number(room.revision) || 0;
+    if (remoteRev > localRev || (remoteRoom.syncNonce && remoteRoom.syncNonce !== room.syncNonce)) {
       room.name = String(remoteRoom.name || room.name).slice(0, 60);
       room.hostPeerId = remoteRoom.hostPeerId || room.hostPeerId;
       room.password = String(remoteRoom.password || '');
@@ -527,8 +537,9 @@ function applyClusterRoomUpdate(originNodeId, remoteRoom, excludeWs = null) {
       room.currentTrackHash = remoteRoom.currentTrackHash || null;
       room.isPlaying = Boolean(remoteRoom.isPlaying);
       room.position = Number(remoteRoom.position) || 0;
-      room.updatedAt = remoteUpdated;
-      if ((Number(remoteRoom.syncNonce) || 0) > (room.syncNonce || 0)) {
+      room.updatedAt = localAnchoredUpdatedAt;
+      room.revision = Math.max(localRev, remoteRev);
+      if (remoteRoom.syncNonce && remoteRoom.syncNonce !== room.syncNonce) {
         room.syncNonce = Number(remoteRoom.syncNonce);
       }
       if (Array.isArray(remoteRoom.queue)) room.queue = remoteRoom.queue.slice(0, 50);
@@ -674,7 +685,6 @@ function leaveCurrentRoom(peer) {
   peer.roomCode = null;
   if (!room) return;
   room.members.delete(peer.peerId);
-  room.updatedAt = Date.now();
   if (getRoomTotalMembers(room) === 0) {
     rooms.delete(room.code);
   } else {
@@ -1981,6 +1991,7 @@ wss.on('connection', (ws) => {
           isPlaying: Boolean(msg.isPlaying),
           position: Number(msg.position) || 0,
           updatedAt: Date.now(),
+          revision: 1,
           queue: Array.isArray(msg.queue) ? msg.queue.slice(0, 50) : [],
           messages: [
             {
@@ -2026,7 +2037,6 @@ wss.on('connection', (ws) => {
         leaveCurrentRoom(currentPeer);
         room.members.add(currentPeer.peerId);
         currentPeer.roomCode = code;
-        room.updatedAt = Date.now();
         room.messages.push({
           id: `sys-${Date.now()}-${Math.random()}`,
           from: 'Система',
@@ -2059,7 +2069,7 @@ wss.on('connection', (ws) => {
         if (typeof msg.isPrivate === 'boolean') room.isPrivate = msg.isPrivate;
         if (typeof msg.onlyHostControls === 'boolean') room.onlyHostControls = msg.onlyHostControls;
         if (typeof msg.maxMembers === 'number') room.maxMembers = Math.max(0, Math.min(100, msg.maxMembers));
-        room.updatedAt = Date.now();
+        room.revision = (Number(room.revision) || 1) + 1;
 
         room.messages.push({
           id: `sys-${Date.now()}-${Math.random()}`,
@@ -2092,8 +2102,9 @@ wss.on('connection', (ws) => {
         if (typeof msg.isPlaying === 'boolean') room.isPlaying = msg.isPlaying;
         if (typeof msg.position === 'number') room.position = msg.position;
         room.updatedAt = Date.now();
+        room.revision = (Number(room.revision) || 1) + 1;
         if (msg.force) {
-          room.syncNonce = Date.now();
+          room.syncNonce = (Number(room.syncNonce) || 0) + 1;
         }
         broadcastRoom(room);
         broadcastRoomList();
@@ -2115,8 +2126,8 @@ wss.on('connection', (ws) => {
             code: room.code,
           });
         } else {
-          room.syncNonce = Date.now();
-          room.updatedAt = Date.now();
+          room.syncNonce = (Number(room.syncNonce) || 0) + 1;
+          room.revision = (Number(room.revision) || 1) + 1;
           broadcastRoom(room);
           publishRoomToCluster(room);
         }
@@ -2128,7 +2139,7 @@ wss.on('connection', (ws) => {
         const room = rooms.get(currentPeer.roomCode);
         if (!room || !msg.hash) break;
         if (!room.queue.includes(msg.hash)) room.queue.push(msg.hash);
-        room.updatedAt = Date.now();
+        room.revision = (Number(room.revision) || 1) + 1;
         broadcastRoom(room);
         publishRoomToCluster(room);
         break;
@@ -2169,7 +2180,6 @@ wss.on('connection', (ws) => {
           ts: Date.now(),
         });
         if (room.messages.length > 60) room.messages = room.messages.slice(-60);
-        room.updatedAt = Date.now();
         broadcastRoom(room);
         publishRoomToCluster(room);
         break;

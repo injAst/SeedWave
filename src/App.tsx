@@ -1058,13 +1058,13 @@ export default function App() {
       if (expectedPos > (cur.duration || 9999)) return;
 
       const drift = expectedPos - audio.currentTime;
-      if (Math.abs(drift) > 0.35) {
-        // Hard snap when > 350ms out of sync
+      if (Math.abs(drift) > 0.6) {
+        // Hard snap when > 600ms out of sync
         audio.currentTime = expectedPos;
         audio.playbackRate = 1.0;
-      } else if (Math.abs(drift) > 0.12) {
-        // Imperceptible smooth glide when 120ms–350ms out of sync
-        audio.playbackRate = drift > 0 ? 1.04 : 0.96;
+      } else if (Math.abs(drift) > 0.15) {
+        // Imperceptible smooth glide when 150ms–600ms out of sync
+        audio.playbackRate = drift > 0 ? 1.03 : 0.97;
       } else if (audio.playbackRate !== 1.0) {
         audio.playbackRate = 1.0;
       }
