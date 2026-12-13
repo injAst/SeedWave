@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { X, LogIn, UserPlus, LogOut, Image as ImageIcon, Check, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, LogIn, UserPlus, LogOut, Image as ImageIcon, Check, ShieldCheck, Eye, EyeOff, Tv } from 'lucide-react';
 import { AuthUser } from '../types';
 import { compressImageToDataUrl } from '../audio/coverUtils';
 
@@ -20,12 +20,48 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onLogout,
   onClose,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'tvcode'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [tvCode, setTvCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Request & poll 4-digit TV quick login code when mode === 'tvcode'
+  useEffect(() => {
+    if (mode !== 'tvcode' || user) return;
+    let cancelled = false;
+    let pollTimer: number | null = null;
+
+    fetch('/api/auth/tv-code', { method: 'POST' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.code) return;
+        setTvCode(data.code);
+        pollTimer = window.setInterval(async () => {
+          try {
+            const res = await fetch(`/api/auth/tv-code/${encodeURIComponent(data.code)}`);
+            if (!res.ok) return;
+            const status = await res.json();
+            if (status?.approved && status.user && status.token) {
+              if (pollTimer) clearInterval(pollTimer);
+              onAuthSuccess(status.user, status.token);
+              onClose();
+            }
+          } catch {
+            // ignore transient error
+          }
+        }, 2000);
+      })
+      .catch(() => setError('Не удалось получить код входа'));
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [mode, user, onAuthSuccess, onClose]);
 
   // Profile edit state (when logged in)
   const [editName, setEditName] = useState(user?.displayName || '');
@@ -43,8 +79,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
       const payload =
         mode === 'login'
-          ? { username, password }
-          : { username, password, displayName: displayName || username };
+          ? { username: username.trim(), password: password.trim() }
+          : { username: username.trim(), password: password.trim(), displayName: (displayName || username).trim() };
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -128,6 +164,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <div className="auth-tabs">
               <button
+                type="button"
                 className={`auth-tab ${mode === 'login' ? 'active' : ''}`}
                 onClick={() => {
                   setMode('login');
@@ -137,6 +174,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <LogIn size={15} /> Вход
               </button>
               <button
+                type="button"
                 className={`auth-tab ${mode === 'register' ? 'active' : ''}`}
                 onClick={() => {
                   setMode('register');
@@ -145,12 +183,50 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               >
                 <UserPlus size={15} /> Регистрация
               </button>
+              <button
+                type="button"
+                className={`auth-tab ${mode === 'tvcode' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('tvcode');
+                  setTvCode(null);
+                  setError(null);
+                }}
+              >
+                <Tv size={15} /> По коду
+              </button>
             </div>
 
+            {mode === 'tvcode' ? (
+              <div style={{ textAlign: 'center', padding: '16px 8px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 13.5, color: 'var(--text-muted)' }}>
+                  Открой SeedWave на ПК или телефоне → <b>Настройки</b> → <b>Подключить ТВ по коду</b> и введи эти 4 цифры:
+                </div>
+                <div
+                  style={{
+                    fontSize: 44,
+                    fontWeight: 800,
+                    letterSpacing: '0.28em',
+                    color: 'var(--accent)',
+                    padding: '14px 0',
+                    borderRadius: 16,
+                    background: 'rgba(255,77,26,0.1)',
+                    border: '1px solid rgba(255,77,26,0.35)',
+                  }}
+                >
+                  {tvCode || '••••'}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Как только подтвердишь код — вход выполнится автоматически!
+                </div>
+              </div>
+            ) : (
             <form className="auth-form" onSubmit={handleSubmitAuth}>
               <input
                 className="input"
                 autoFocus
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder="Логин (латиница, от 3 символов)"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -164,14 +240,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   onChange={(e) => setDisplayName(e.target.value)}
                 />
               )}
-              <input
-                className="input"
-                type="password"
-                placeholder="Пароль (от 4 символов)"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  className="input"
+                  style={{ flex: 1 }}
+                  type={showPassword ? 'text' : 'password'}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="Пароль (от 4 символов)"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setShowPassword((v) => !v)}
+                  title={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
 
               {error && <div className="auth-error">{error}</div>}
 
@@ -183,6 +273,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   : 'Создать аккаунт'}
               </button>
             </form>
+            )}
           </>
         ) : (
           <>

@@ -766,7 +766,11 @@ app.post('/api/auth/login', (req, res) => {
   const cleanUser = String(username || '').trim().toLowerCase();
   const cleanPass = String(password || '');
   const user = users.find((u) => u.username === cleanUser);
-  if (!user || !verifyPassword(cleanPass, user.salt, user.passwordHash)) {
+  const passOk =
+    user &&
+    (verifyPassword(cleanPass, user.salt, user.passwordHash) ||
+      (cleanPass.trim() !== cleanPass && verifyPassword(cleanPass.trim(), user.salt, user.passwordHash)));
+  if (!user || !passOk) {
     return res.status(401).json({ error: 'Неверный логин или пароль' });
   }
 
@@ -775,6 +779,50 @@ app.post('/api/auth/login', (req, res) => {
   saveJson(FILES.sessions, sessions);
 
   res.json({ token, user: publicUser(user) });
+});
+
+// 4-digit Quick Login for Yandex TV / Android TV (approve from logged-in PC or Phone!)
+const tvLoginCodes = new Map(); // code -> { createdAt, approvedToken?, approvedUser? }
+
+app.post('/api/auth/tv-code', (_req, res) => {
+  const now = Date.now();
+  for (const [k, v] of tvLoginCodes.entries()) {
+    if (now - v.createdAt > 5 * 60 * 1000) tvLoginCodes.delete(k);
+  }
+  let code = '';
+  for (let i = 0; i < 4; i++) code += Math.floor(Math.random() * 10);
+  tvLoginCodes.set(code, { createdAt: now });
+  res.json({ code, expiresInSec: 300 });
+});
+
+app.get('/api/auth/tv-code/:code', (req, res) => {
+  const code = String(req.params.code || '').replace(/\D/g, '');
+  const entry = tvLoginCodes.get(code);
+  if (!entry || Date.now() - entry.createdAt > 5 * 60 * 1000) {
+    tvLoginCodes.delete(code);
+    return res.status(404).json({ error: 'Код истёк' });
+  }
+  if (entry.approvedToken && entry.approvedUser) {
+    tvLoginCodes.delete(code);
+    return res.json({ approved: true, token: entry.approvedToken, user: entry.approvedUser });
+  }
+  res.json({ approved: false });
+});
+
+app.post('/api/auth/tv-code/approve', (req, res) => {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) return res.status(401).json({ error: 'Сначала войди в аккаунт на этом устройстве' });
+  const code = String(req.body?.code || '').replace(/\D/g, '');
+  const entry = tvLoginCodes.get(code);
+  if (!entry || Date.now() - entry.createdAt > 5 * 60 * 1000) {
+    return res.status(404).json({ error: 'Код не найден или устарел — проверь цифры на экране ТВ' });
+  }
+  const newToken = crypto.randomBytes(32).toString('hex');
+  sessions[newToken] = { userId: auth.user.id, createdAt: Date.now() };
+  saveJson(FILES.sessions, sessions);
+  entry.approvedToken = newToken;
+  entry.approvedUser = publicUser(auth.user);
+  res.json({ ok: true });
 });
 
 app.get('/api/auth/me', (req, res) => {

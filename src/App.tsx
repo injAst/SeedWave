@@ -242,6 +242,8 @@ export default function App() {
     }
   });
   const [mobileServerInput, setMobileServerInput] = useState('');
+  const [tvApproveCode, setTvApproveCode] = useState('');
+  const [tvApproveBusy, setTvApproveBusy] = useState(false);
 
   // TV-only Voice Control (Yandex Music style: "Включи мою волну", "Пауза", "Дальше", "Включи Мияги", "Лайк", etc.)
   const triggerTVVoice = useCallback(() => {
@@ -427,8 +429,11 @@ export default function App() {
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
       if (isInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
 
+      const modals = document.querySelectorAll<HTMLElement>('.modal-backdrop');
+      const scopeRoot: ParentNode = modals.length > 0 ? modals[modals.length - 1] : document;
+
       const focusables = Array.from(
-        document.querySelectorAll<HTMLElement>(
+        scopeRoot.querySelectorAll<HTMLElement>(
           'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"]), .track-card, .swarm-tile'
         )
       ).filter((el) => {
@@ -3294,6 +3299,57 @@ export default function App() {
                   {authUser ? 'Профиль' : 'Войти / Регистрация'}
                 </button>
               </div>
+
+              {authUser && !isTVDevice && (
+                <div className="setting-row">
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>Подключить телевизор по коду</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      На Яндекс ТВ нажми «Войти» → «По коду» и введи 4 цифры с экрана ТВ сюда — войдёт без пароля!
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      className="input"
+                      style={{ width: 110, textAlign: 'center', letterSpacing: '0.2em', fontWeight: 700 }}
+                      maxLength={4}
+                      placeholder="0000"
+                      value={tvApproveCode}
+                      onChange={(e) => setTvApproveCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    />
+                    <button
+                      className="btn-primary"
+                      disabled={tvApproveCode.length !== 4 || tvApproveBusy}
+                      onClick={async () => {
+                        setTvApproveBusy(true);
+                        try {
+                          const res = await fetch('/api/auth/tv-code/approve', {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              Authorization: `Bearer ${authToken}`,
+                            },
+                            body: JSON.stringify({ code: tvApproveCode }),
+                          });
+                          const data = await res.json();
+                          if (res.ok) {
+                            setTvApproveCode('');
+                            showToast('📺 Телевизор успешно авторизован!');
+                          } else {
+                            showToast(data?.error || 'Неверный код');
+                          }
+                        } catch {
+                          showToast('Ошибка подключения');
+                        } finally {
+                          setTvApproveBusy(false);
+                        }
+                      }}
+                    >
+                      Подключить
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="setting-row">
                 <div>
