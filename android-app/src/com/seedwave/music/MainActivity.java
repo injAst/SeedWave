@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private String lastTimeLabel = "0:00 / 0:00";
     private int lastProgressPct = 0;
     private boolean lastPlaying = false;
+    private boolean lastLiked = false;
     private boolean hasTrackLoaded = false;
 
     public static void dispatchMediaCommand(final String cmd) {
@@ -136,6 +137,7 @@ public class MainActivity extends Activity {
             i.putExtra("title", lastTitle);
             i.putExtra("artist", lastArtist);
             i.putExtra("playing", lastPlaying);
+            i.putExtra("liked", lastLiked);
             i.putExtra("progressPct", lastProgressPct);
             i.putExtra("timeLabel", lastTimeLabel);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -295,10 +297,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void updatePlaybackState(final String title, final String artist, final boolean playing, final int progressPct, final String timeLabel) {
+        public void updatePlaybackState(final String title, final String artist, final boolean playing, final int progressPct, final String timeLabel, final boolean liked) {
             lastTitle = (title != null && !title.isEmpty()) ? title : "SeedWave";
             lastArtist = (artist != null && !artist.isEmpty()) ? artist : "Музыка";
             lastPlaying = playing;
+            lastLiked = liked;
             lastProgressPct = progressPct;
             lastTimeLabel = (timeLabel != null && !timeLabel.isEmpty()) ? timeLabel : "0:00 / 0:00";
             hasTrackLoaded = (title != null && !title.isEmpty());

@@ -1399,12 +1399,19 @@ export default function App() {
       if (cmd === 'toggle') actionsRef.current?.togglePlay();
       else if (cmd === 'next') actionsRef.current?.playAdjacent(1);
       else if (cmd === 'prev') actionsRef.current?.playAdjacent(-1);
+      else if (cmd === 'like' && currentTrackRef.current) {
+        engineRef.current?.toggleFavorite(currentTrackRef.current.hash);
+      } else if (cmd === 'dislike' && currentTrackRef.current) {
+        engineRef.current?.addDislike(currentTrackRef.current.hash);
+        actionsRef.current?.playAdjacent(1);
+      }
     };
     return () => {
       delete (window as any).__seedwaveMobileCmd;
     };
   }, []);
 
+  const isCurrentLiked = Boolean(currentTrack && favoriteHashes.has(currentTrack.hash));
   useEffect(() => {
     const androidBridge = (window as any).SeedWaveAndroid;
     if (androidBridge && typeof androidBridge.updatePlaybackState === 'function') {
@@ -1415,10 +1422,11 @@ export default function App() {
         currentTrack?.artist || '',
         Boolean(isPlaying),
         pct,
-        timeLabel
+        timeLabel,
+        isCurrentLiked
       );
     }
-  }, [currentTrack?.title, currentTrack?.artist, isPlaying, Math.floor(currentTime), Math.floor(duration)]);
+  }, [currentTrack?.title, currentTrack?.artist, isPlaying, isCurrentLiked, Math.floor(currentTime), Math.floor(duration)]);
 
   // Media Session API
   useEffect(() => {
