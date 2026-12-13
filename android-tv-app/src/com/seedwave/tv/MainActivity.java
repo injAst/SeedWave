@@ -225,7 +225,7 @@ public class MainActivity extends Activity {
 
     private void deliverVoiceText(final String text) {
         if (text == null || text.trim().isEmpty()) {
-            showToastUi("🎙️ Команда не распознана — попробуй ещё раз");
+            showToastUi("Команда не распознана — попробуй ещё раз");
             return;
         }
         final String escaped = text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
@@ -310,7 +310,7 @@ public class MainActivity extends Activity {
                         return;
                     }
 
-                    showToastUi("🎙️ Говорите в пульт (3.5 сек)...");
+                    showToastUi("Говорите в пульт (3.5 сек)...");
                     recorder.startRecording();
 
                     ByteArrayOutputStream pcmOut = new ByteArrayOutputStream();
@@ -330,7 +330,7 @@ public class MainActivity extends Activity {
                         return;
                     }
 
-                    showToastUi("⏳ Распознаю команду...");
+                    showToastUi("Распознаю команду...");
                     URL url = new URL(getSavedServerUrl() + "/api/voice/recognize");
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");

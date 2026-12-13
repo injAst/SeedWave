@@ -36,6 +36,8 @@ public class MainActivity extends Activity {
 
     private String lastTitle = "SeedWave";
     private String lastArtist = "P2P Музыка";
+    private String lastTimeLabel = "0:00 / 0:00";
+    private int lastProgressPct = 0;
     private boolean lastPlaying = false;
     private boolean hasTrackLoaded = false;
 
@@ -134,6 +136,8 @@ public class MainActivity extends Activity {
             i.putExtra("title", lastTitle);
             i.putExtra("artist", lastArtist);
             i.putExtra("playing", lastPlaying);
+            i.putExtra("progressPct", lastProgressPct);
+            i.putExtra("timeLabel", lastTimeLabel);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(i);
             } else {
@@ -211,7 +215,6 @@ public class MainActivity extends Activity {
             + ".pri{background:linear-gradient(135deg,#ff4d1a,#f59e0b);color:#fff;}"
             + ".sec{background:rgba(255,255,255,0.08);color:#f4f4f5;}"
             + "</style></head><body><div class='card'>"
-            + "<div style='font-size:40px;margin-bottom:10px'>🌊</div>"
             + "<h1>Нет связи с сервером</h1>"
             + "<p>Убедись, что на телефоне включён <b>Tailscale</b> и запущен сервер SeedWave на ПК.</p>"
             + "<input id='u' value='" + safeUrl + "' placeholder='http://100.104.180.73:3001'/>"
@@ -292,10 +295,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void updatePlaybackState(final String title, final String artist, final boolean playing) {
+        public void updatePlaybackState(final String title, final String artist, final boolean playing, final int progressPct, final String timeLabel) {
             lastTitle = (title != null && !title.isEmpty()) ? title : "SeedWave";
-            lastArtist = (artist != null && !artist.isEmpty()) ? artist : "P2P Музыка";
+            lastArtist = (artist != null && !artist.isEmpty()) ? artist : "Музыка";
             lastPlaying = playing;
+            lastProgressPct = progressPct;
+            lastTimeLabel = (timeLabel != null && !timeLabel.isEmpty()) ? timeLabel : "0:00 / 0:00";
             hasTrackLoaded = (title != null && !title.isEmpty());
             if (canOverlay() && hasTrackLoaded) {
                 sendIslandIntent(IslandService.ACTION_UPDATE);

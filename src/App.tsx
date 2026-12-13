@@ -1408,13 +1408,17 @@ export default function App() {
   useEffect(() => {
     const androidBridge = (window as any).SeedWaveAndroid;
     if (androidBridge && typeof androidBridge.updatePlaybackState === 'function') {
+      const pct = duration > 0 ? Math.min(100, Math.max(0, Math.round((currentTime / duration) * 100))) : 0;
+      const timeLabel = `${formatTime(currentTime)} / ${formatTime(duration)}`;
       androidBridge.updatePlaybackState(
         currentTrack?.title || '',
         currentTrack?.artist || '',
-        Boolean(isPlaying)
+        Boolean(isPlaying),
+        pct,
+        timeLabel
       );
     }
-  }, [currentTrack?.title, currentTrack?.artist, isPlaying]);
+  }, [currentTrack?.title, currentTrack?.artist, isPlaying, Math.floor(currentTime), Math.floor(duration)]);
 
   // Media Session API
   useEffect(() => {

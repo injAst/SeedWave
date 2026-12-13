@@ -40,7 +40,7 @@ $unalignedApk = Join-Path $buildDir "unaligned-tv.apk"
 
 Write-Host "[3/6] Compiling TV Java sources..."
 $javaFiles = @(Get-ChildItem -Recurse -Path (Join-Path $appDir "src"), $genDir -Filter "*.java" | ForEach-Object { $_.FullName })
-& "$jdkDir\bin\javac.exe" -source 11 -target 11 -classpath $androidJar -d $objDir $javaFiles
+& "$jdkDir\bin\javac.exe" -encoding UTF-8 -source 11 -target 11 -classpath $androidJar -d $objDir $javaFiles
 
 Write-Host "[4/6] Converting bytecode to DEX..."
 $classFiles = @(Get-ChildItem -Recurse -Path $objDir -Filter "*.class" | ForEach-Object { $_.FullName })

@@ -19,6 +19,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -33,14 +34,28 @@ public class IslandService extends Service {
 
     private WindowManager wm;
     private WindowManager.LayoutParams params;
-    private LinearLayout pillView;
-    private TextView txtTitle;
-    private TextView txtArtist;
-    private TextView btnPlay;
+    private LinearLayout rootCard;
+
+    // Compact row
+    private LinearLayout compactRow;
+    private TextView txtCompactTitle;
+    private TextView txtCompactArtist;
+    private TextView btnCompactPlay;
+
+    // Expanded mini-player section
+    private LinearLayout expandedBox;
+    private TextView txtExpTitle;
+    private TextView txtExpArtist;
+    private TextView txtExpTime;
+    private View progressFill;
+    private TextView btnExpPlay;
 
     private String currentTitle = "SeedWave";
     private String currentArtist = "Нажми, чтобы открыть";
+    private String currentTimeLabel = "0:00 / 0:00";
+    private int currentProgressPct = 0;
     private boolean currentPlaying = false;
+    private boolean isExpanded = false;
     private boolean isAdded = false;
 
     @Override
@@ -55,7 +70,7 @@ public class IslandService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                "SeedWave Фоновый плеер",
+                "SeedWave Мини-плеер",
                 NotificationManager.IMPORTANCE_LOW
             );
             ch.setShowBadge(false);
@@ -85,81 +100,217 @@ public class IslandService extends Service {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 
-    private void ensurePillCreated() {
-        if (pillView != null) return;
+    private GradientDrawable roundedBg(String hexColor, int radiusDp, String strokeHex) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(Color.parseColor(hexColor));
+        d.setCornerRadius(dp(radiusDp));
+        if (strokeHex != null) {
+            d.setStroke(dp(1), Color.parseColor(strokeHex));
+        }
+        return d;
+    }
 
-        pillView = new LinearLayout(this);
-        pillView.setOrientation(LinearLayout.HORIZONTAL);
-        pillView.setGravity(Gravity.CENTER_VERTICAL);
-        pillView.setPadding(dp(12), dp(8), dp(10), dp(8));
+    private TextView makeRoundBtn(String label, int sizeDp, String bgHex, String textHex, float sp, View.OnClickListener click) {
+        TextView btn = new TextView(this);
+        btn.setText(label);
+        btn.setTextColor(Color.parseColor(textHex));
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackground(roundedBg(bgHex, sizeDp / 2, null));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.setMargins(dp(3), 0, dp(3), 0);
+        btn.setLayoutParams(lp);
+        btn.setOnClickListener(click);
+        return btn;
+    }
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#EE121015"));
-        bg.setCornerRadius(dp(26));
-        bg.setStroke(dp(1), Color.parseColor("#FF4D1A"));
-        pillView.setBackground(bg);
-        if (Build.VERSION.SDK_INT >= 21) pillView.setElevation(dp(12));
+    private void ensureViewCreated() {
+        if (rootCard != null) return;
 
-        // Fire dot / app icon indicator
-        TextView dot = new TextView(this);
-        dot.setText("🌊");
-        dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        dot.setPadding(0, 0, dp(8), 0);
-        pillView.addView(dot);
+        rootCard = new LinearLayout(this);
+        rootCard.setOrientation(LinearLayout.VERTICAL);
+        rootCard.setBackground(roundedBg("#F5121016", 24, "#CCFF4D1A"));
+        if (Build.VERSION.SDK_INT >= 21) rootCard.setElevation(dp(14));
 
-        // Track info container (tap opens app!)
+        // ===== COMPACT PILL ROW =====
+        compactRow = new LinearLayout(this);
+        compactRow.setOrientation(LinearLayout.HORIZONTAL);
+        compactRow.setGravity(Gravity.CENTER_VERTICAL);
+        compactRow.setPadding(dp(10), dp(8), dp(8), dp(8));
+
+        // Orange circular music badge (drag handle + tap to expand)
+        TextView badge = new TextView(this);
+        badge.setText("SW");
+        badge.setTextColor(Color.WHITE);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(roundedBg("#FF4D1A", 16, null));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        badgeLp.setMargins(0, 0, dp(9), 0);
+        badge.setLayoutParams(badgeLp);
+        compactRow.addView(badge);
+
+        // Track title + artist (tap to expand into mini-player!)
         LinearLayout infoCol = new LinearLayout(this);
         infoCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(dp(130), LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(dp(122), LinearLayout.LayoutParams.WRAP_CONTENT);
+        infoLp.setMargins(0, 0, dp(6), 0);
         infoCol.setLayoutParams(infoLp);
 
-        txtTitle = new TextView(this);
-        txtTitle.setTextColor(Color.WHITE);
-        txtTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        txtTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        txtTitle.setSingleLine(true);
-        txtTitle.setEllipsize(TextUtils.TruncateAt.END);
-        txtTitle.setText(currentTitle);
+        txtCompactTitle = new TextView(this);
+        txtCompactTitle.setTextColor(Color.WHITE);
+        txtCompactTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        txtCompactTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        txtCompactTitle.setSingleLine(true);
+        txtCompactTitle.setEllipsize(TextUtils.TruncateAt.END);
 
-        txtArtist = new TextView(this);
-        txtArtist.setTextColor(Color.parseColor("#A1A1AA"));
-        txtArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        txtArtist.setSingleLine(true);
-        txtArtist.setEllipsize(TextUtils.TruncateAt.END);
-        txtArtist.setText(currentArtist);
+        txtCompactArtist = new TextView(this);
+        txtCompactArtist.setTextColor(Color.parseColor("#A1A1AA"));
+        txtCompactArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        txtCompactArtist.setSingleLine(true);
+        txtCompactArtist.setEllipsize(TextUtils.TruncateAt.END);
 
-        infoCol.addView(txtTitle);
-        infoCol.addView(txtArtist);
+        infoCol.addView(txtCompactTitle);
+        infoCol.addView(txtCompactArtist);
         infoCol.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openMainApp();
-            }
+            @Override public void onClick(View v) { toggleExpanded(); }
         });
-        pillView.addView(infoCol);
+        compactRow.addView(infoCol);
 
-        // Controls: Prev, Play/Pause, Next, Close
-        pillView.addView(makeCtrlBtn("⏮", new View.OnClickListener() {
+        // Compact controls: Prev, Play/Pause, Next, Close
+        compactRow.addView(makeRoundBtn("<<", 30, "#242129", "#FFFFFF", 10.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("prev"); }
         }));
 
-        btnPlay = makeCtrlBtn(currentPlaying ? "⏸" : "▶", new View.OnClickListener() {
+        btnCompactPlay = makeRoundBtn(">", 32, "#FF4D1A", "#FFFFFF", 12f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("toggle"); }
         });
-        pillView.addView(btnPlay);
+        compactRow.addView(btnCompactPlay);
 
-        pillView.addView(makeCtrlBtn("⏭", new View.OnClickListener() {
+        compactRow.addView(makeRoundBtn(">>", 30, "#242129", "#FFFFFF", 10.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("next"); }
         }));
 
-        TextView btnClose = makeCtrlBtn("✕", new View.OnClickListener() {
+        compactRow.addView(makeRoundBtn("X", 26, "#1C1A20", "#9CA3AF", 10f, new View.OnClickListener() {
             @Override public void onClick(View v) { hideOverlay(); }
-        });
-        btnClose.setTextColor(Color.parseColor("#9CA3AF"));
-        btnClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        pillView.addView(btnClose);
+        }));
 
-        // Drag support so user can reposition the Dynamic Island anywhere on screen
+        rootCard.addView(compactRow);
+
+        // ===== EXPANDED MINI-PLAYER CARD =====
+        expandedBox = new LinearLayout(this);
+        expandedBox.setOrientation(LinearLayout.VERTICAL);
+        expandedBox.setPadding(dp(16), dp(14), dp(16), dp(14));
+        expandedBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(dp(304), LinearLayout.LayoutParams.WRAP_CONTENT);
+        expandedBox.setLayoutParams(expLp);
+
+        // Top row: Brand + Collapse + Close
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView brand = new TextView(this);
+        brand.setText("SeedWave Мини-плеер");
+        brand.setTextColor(Color.parseColor("#FF7A45"));
+        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        brand.setLayoutParams(brandLp);
+        topRow.addView(brand);
+
+        TextView btnCollapse = new TextView(this);
+        btnCollapse.setText("Свернуть");
+        btnCollapse.setTextColor(Color.parseColor("#A1A1AA"));
+        btnCollapse.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        btnCollapse.setPadding(dp(8), dp(4), dp(8), dp(4));
+        btnCollapse.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleExpanded(); }
+        });
+        topRow.addView(btnCollapse);
+
+        topRow.addView(makeRoundBtn("X", 26, "#242129", "#A1A1AA", 10f, new View.OnClickListener() {
+            @Override public void onClick(View v) { hideOverlay(); }
+        }));
+        expandedBox.addView(topRow);
+
+        // Track title & artist
+        txtExpTitle = new TextView(this);
+        txtExpTitle.setTextColor(Color.WHITE);
+        txtExpTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        txtExpTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        txtExpTitle.setSingleLine(true);
+        txtExpTitle.setEllipsize(TextUtils.TruncateAt.END);
+        txtExpTitle.setPadding(0, dp(10), 0, dp(2));
+        expandedBox.addView(txtExpTitle);
+
+        txtExpArtist = new TextView(this);
+        txtExpArtist.setTextColor(Color.parseColor("#A1A1AA"));
+        txtExpArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        txtExpArtist.setSingleLine(true);
+        txtExpArtist.setEllipsize(TextUtils.TruncateAt.END);
+        expandedBox.addView(txtExpArtist);
+
+        // Progress bar
+        FrameLayout progTrack = new FrameLayout(this);
+        progTrack.setBackground(roundedBg("#2A2630", 4, null));
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(5));
+        ptLp.setMargins(0, dp(12), 0, dp(4));
+        progTrack.setLayoutParams(ptLp);
+
+        progressFill = new View(this);
+        progressFill.setBackground(roundedBg("#FF4D1A", 4, null));
+        progTrack.addView(progressFill, new FrameLayout.LayoutParams(dp(1), FrameLayout.LayoutParams.MATCH_PARENT));
+        expandedBox.addView(progTrack);
+
+        txtExpTime = new TextView(this);
+        txtExpTime.setTextColor(Color.parseColor("#8A8A96"));
+        txtExpTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        txtExpTime.setGravity(Gravity.END);
+        expandedBox.addView(txtExpTime);
+
+        // Big playback controls row
+        LinearLayout ctrlRow = new LinearLayout(this);
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlRow.setGravity(Gravity.CENTER);
+        ctrlRow.setPadding(0, dp(8), 0, dp(10));
+
+        ctrlRow.addView(makeRoundBtn("<<", 42, "#242129", "#FFFFFF", 13f, new View.OnClickListener() {
+            @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("prev"); }
+        }));
+
+        btnExpPlay = makeRoundBtn(">", 48, "#FF4D1A", "#FFFFFF", 16f, new View.OnClickListener() {
+            @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("toggle"); }
+        });
+        LinearLayout.LayoutParams playLp = (LinearLayout.LayoutParams) btnExpPlay.getLayoutParams();
+        playLp.setMargins(dp(14), 0, dp(14), 0);
+        btnExpPlay.setLayoutParams(playLp);
+        ctrlRow.addView(btnExpPlay);
+
+        ctrlRow.addView(makeRoundBtn(">>", 42, "#242129", "#FFFFFF", 13f, new View.OnClickListener() {
+            @Override public void onClick(View v) { MainActivity.dispatchMediaCommand("next"); }
+        }));
+        expandedBox.addView(ctrlRow);
+
+        // Open App button
+        TextView btnOpen = new TextView(this);
+        btnOpen.setText("Открыть приложение");
+        btnOpen.setTextColor(Color.WHITE);
+        btnOpen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        btnOpen.setTypeface(Typeface.DEFAULT_BOLD);
+        btnOpen.setGravity(Gravity.CENTER);
+        btnOpen.setPadding(dp(12), dp(9), dp(12), dp(9));
+        btnOpen.setBackground(roundedBg("#26222C", 12, "#3F3A47"));
+        btnOpen.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openMainApp(); }
+        });
+        expandedBox.addView(btnOpen);
+
+        rootCard.addView(expandedBox);
+
+        // Drag handler on badge & topRow
         View.OnTouchListener dragListener = new View.OnTouchListener() {
             private int startX, startY;
             private float touchX, touchY;
@@ -183,18 +334,19 @@ public class IslandService extends Service {
                             moved = true;
                             params.x = startX + dx;
                             params.y = startY + dy;
-                            if (isAdded) wm.updateViewLayout(pillView, params);
+                            if (isAdded) wm.updateViewLayout(rootCard, params);
                             return true;
                         }
                         return false;
                     case MotionEvent.ACTION_UP:
-                        if (!moved) openMainApp();
+                        if (!moved) toggleExpanded();
                         return moved;
                 }
                 return false;
             }
         };
-        dot.setOnTouchListener(dragListener);
+        badge.setOnTouchListener(dragListener);
+        brand.setOnTouchListener(dragListener);
 
         int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -212,15 +364,17 @@ public class IslandService extends Service {
         params.y = dp(38);
     }
 
-    private TextView makeCtrlBtn(String label, View.OnClickListener click) {
-        TextView btn = new TextView(this);
-        btn.setText(label);
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        btn.setGravity(Gravity.CENTER);
-        btn.setPadding(dp(8), dp(4), dp(8), dp(4));
-        btn.setOnClickListener(click);
-        return btn;
+    private void toggleExpanded() {
+        isExpanded = !isExpanded;
+        if (compactRow != null) compactRow.setVisibility(isExpanded ? View.GONE : View.VISIBLE);
+        if (expandedBox != null) expandedBox.setVisibility(isExpanded ? View.VISIBLE : View.GONE);
+        updateUiText();
+        if (isAdded && wm != null && rootCard != null) {
+            try {
+                wm.updateViewLayout(rootCard, params);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void openMainApp() {
@@ -234,11 +388,11 @@ public class IslandService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             return;
         }
-        ensurePillCreated();
+        ensureViewCreated();
         updateUiText();
-        if (!isAdded && wm != null && pillView != null) {
+        if (!isAdded && wm != null && rootCard != null) {
             try {
-                wm.addView(pillView, params);
+                wm.addView(rootCard, params);
                 isAdded = true;
             } catch (Exception ignored) {
             }
@@ -246,9 +400,12 @@ public class IslandService extends Service {
     }
 
     private void hideOverlay() {
-        if (isAdded && wm != null && pillView != null) {
+        isExpanded = false;
+        if (compactRow != null) compactRow.setVisibility(View.VISIBLE);
+        if (expandedBox != null) expandedBox.setVisibility(View.GONE);
+        if (isAdded && wm != null && rootCard != null) {
             try {
-                wm.removeView(pillView);
+                wm.removeView(rootCard);
             } catch (Exception ignored) {
             }
             isAdded = false;
@@ -256,9 +413,23 @@ public class IslandService extends Service {
     }
 
     private void updateUiText() {
-        if (txtTitle != null) txtTitle.setText(currentTitle);
-        if (txtArtist != null) txtArtist.setText(currentArtist);
-        if (btnPlay != null) btnPlay.setText(currentPlaying ? "⏸" : "▶");
+        String playIcon = currentPlaying ? "II" : ">";
+        if (txtCompactTitle != null) txtCompactTitle.setText(currentTitle);
+        if (txtCompactArtist != null) txtCompactArtist.setText(currentArtist);
+        if (btnCompactPlay != null) btnCompactPlay.setText(playIcon);
+
+        if (txtExpTitle != null) txtExpTitle.setText(currentTitle);
+        if (txtExpArtist != null) txtExpArtist.setText(currentArtist);
+        if (txtExpTime != null) txtExpTime.setText(currentTimeLabel);
+        if (btnExpPlay != null) btnExpPlay.setText(playIcon);
+        if (progressFill != null) {
+            int maxW = dp(272);
+            int w = Math.max(dp(2), (maxW * Math.max(0, Math.min(100, currentProgressPct))) / 100);
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) progressFill.getLayoutParams();
+            lp.width = w;
+            progressFill.setLayoutParams(lp);
+        }
+
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildNotification());
     }
@@ -270,6 +441,8 @@ public class IslandService extends Service {
             if (intent.hasExtra("title")) currentTitle = intent.getStringExtra("title");
             if (intent.hasExtra("artist")) currentArtist = intent.getStringExtra("artist");
             if (intent.hasExtra("playing")) currentPlaying = intent.getBooleanExtra("playing", false);
+            if (intent.hasExtra("progressPct")) currentProgressPct = intent.getIntExtra("progressPct", 0);
+            if (intent.hasExtra("timeLabel")) currentTimeLabel = intent.getStringExtra("timeLabel");
 
             if (ACTION_SHOW.equals(act)) {
                 showOverlay();
