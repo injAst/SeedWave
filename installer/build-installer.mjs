@@ -6,12 +6,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcPath = path.join(__dirname, 'setup-gui.ps1');
 const outPath = path.join(__dirname, 'SeedWave-Setup.bat');
 
-const ps1 = fs.readFileSync(srcPath, 'utf8');
-const utf8BomBuf = Buffer.concat([
-  Buffer.from([0xef, 0xbb, 0xbf]),
-  Buffer.from(ps1.replace(/\r?\n/g, '\r\n'), 'utf8'),
+const ps1 = fs.readFileSync(srcPath, 'utf8').replace(/^\uFEFF/, '').replace(/\r?\n/g, '\r\n');
+// Use UTF-16LE with BOM (FF FE) — natively recognized by Windows PowerShell 5.1 on ALL Windows locales (including Russian cp1251)!
+const utf16BomBuf = Buffer.concat([
+  Buffer.from([0xff, 0xfe]),
+  Buffer.from(ps1, 'utf16le'),
 ]);
-const b64 = utf8BomBuf.toString('base64');
+const b64 = utf16BomBuf.toString('base64');
 const lines = b64.match(/.{1,120}/g) || [];
 
 const bat = [
