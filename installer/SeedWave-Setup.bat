@@ -1,14 +1,22 @@
 @echo off
 setlocal
+title SeedWave Installer
+echo Opening SeedWave GUI Installer...
 set "BAT_FILE=%~f0"
 set "TMP_PS=%TEMP%\SeedWave-Setup-GUI.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$raw = [IO.File]::ReadAllLines($env:BAT_FILE); $i = [Array]::IndexOf($raw, '::PAYLOAD_START'); $b64 = ($raw[($i+1)..($raw.Length-1)] -join '').Trim(); [IO.File]::WriteAllBytes($env:TMP_PS, [Convert]::FromBase64String($b64))"
-if not exist "%TMP_PS%" (
-  echo Failed to extract SeedWave installer.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$raw = [IO.File]::ReadAllLines($env:BAT_FILE); $i = [Array]::IndexOf($raw, '::PAYLOAD_START'); $b64 = ($raw[($i+1)..($raw.Length-1)] -join '').Trim(); [IO.File]::WriteAllBytes($env:TMP_PS, [Convert]::FromBase64String($b64))"
+if errorlevel 1 (
+  echo [ERROR] Failed to extract installer.
   pause
   exit /b 1
 )
-start "" powershell -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "%TMP_PS%"
+powershell -STA -NoProfile -ExecutionPolicy Bypass -File "%TMP_PS%"
+if errorlevel 1 (
+  echo.
+  echo [ERROR] Installer exited with an error.
+  pause
+)
+del /q "%TMP_PS%" 2>nul
 exit /b 0
 ::PAYLOAD_START
 77u/77u/IyBTZWVkV2F2ZSBXaW5kb3dzIEdVSSBJbnN0YWxsZXIgJiBVcGRhdGVyDQpBZGQtVHlwZSAtQXNzZW1ibHlOYW1lIFN5c3RlbS5XaW5kb3dzLkZv
