@@ -35,8 +35,9 @@ public class MainActivity extends Activity {
     private long lastBackPress = 0;
 
     private String lastTitle = "SeedWave";
-    private String lastArtist = "P2P Музыка";
+    private String lastArtist = "Музыка";
     private String lastTimeLabel = "0:00 / 0:00";
+    private String lastCoverB64 = "";
     private int lastProgressPct = 0;
     private boolean lastPlaying = false;
     private boolean lastLiked = false;
@@ -140,6 +141,7 @@ public class MainActivity extends Activity {
             i.putExtra("liked", lastLiked);
             i.putExtra("progressPct", lastProgressPct);
             i.putExtra("timeLabel", lastTimeLabel);
+            i.putExtra("coverB64", lastCoverB64);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(i);
             } else {
@@ -297,13 +299,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void updatePlaybackState(final String title, final String artist, final boolean playing, final int progressPct, final String timeLabel, final boolean liked) {
+        public void updatePlaybackState(final String title, final String artist, final boolean playing, final int progressPct, final String timeLabel, final boolean liked, final String coverB64) {
             lastTitle = (title != null && !title.isEmpty()) ? title : "SeedWave";
             lastArtist = (artist != null && !artist.isEmpty()) ? artist : "Музыка";
             lastPlaying = playing;
             lastLiked = liked;
             lastProgressPct = progressPct;
             lastTimeLabel = (timeLabel != null && !timeLabel.isEmpty()) ? timeLabel : "0:00 / 0:00";
+            if (coverB64 != null) lastCoverB64 = coverB64;
             hasTrackLoaded = (title != null && !title.isEmpty());
             if (canOverlay() && hasTrackLoaded) {
                 sendIslandIntent(IslandService.ACTION_UPDATE);
