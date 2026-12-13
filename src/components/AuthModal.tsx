@@ -29,7 +29,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Request & poll 4-digit TV quick login code when mode === 'tvcode'
+  const authCallbacksRef = useRef({ onAuthSuccess, onClose });
+  authCallbacksRef.current = { onAuthSuccess, onClose };
+
+  // Request & poll 4-digit TV quick login code ONCE when mode === 'tvcode' (never regenerate on parent re-renders!)
   useEffect(() => {
     if (mode !== 'tvcode' || user) return;
     let cancelled = false;
@@ -47,8 +50,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             const status = await res.json();
             if (status?.approved && status.user && status.token) {
               if (pollTimer) clearInterval(pollTimer);
-              onAuthSuccess(status.user, status.token);
-              onClose();
+              authCallbacksRef.current.onAuthSuccess(status.user, status.token);
+              authCallbacksRef.current.onClose();
             }
           } catch {
             // ignore transient error
@@ -61,7 +64,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       cancelled = true;
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [mode, user, onAuthSuccess, onClose]);
+  }, [mode, user]);
 
   // Profile edit state (when logged in)
   const [editName, setEditName] = useState(user?.displayName || '');
