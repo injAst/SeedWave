@@ -1,183 +1,124 @@
 @echo off
-chcp 65001 >nul
-setlocal EnableDelayedExpansion
-title SeedWave — Установка узла P2P-кластера
-
-set "SERVER_URL=http://100.104.180.73:3001"
-set "INVITE_URL=https://login.tailscale.com/admin/invite/iUh1m5nhMkcutFovuWo421"
-set "INSTALL_DIR=%LOCALAPPDATA%\SeedWave"
-set "NODE_DIR=%INSTALL_DIR%\node"
-set "MUSIC_DIR=%USERPROFILE%\Music\SeedWave-P2P"
-set "TS_EXE=%ProgramFiles%\Tailscale\tailscale.exe"
-
-echo ========================================================
-echo      SeedWave P2P Music — Установка узла кластера
-echo ========================================================
-echo.
-echo Каждый ПК с этим установщиком становится полноценным
-echo узлом SeedWave: треки, аккаунты и плейлисты сами
-echo синхронизируются, и музыка работает даже если
-echo основной ПК выключен!
-echo.
-echo Стартовый узел: %SERVER_URL%
-echo Папка установки: %INSTALL_DIR%
-echo.
-
-if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
-if not exist "%NODE_DIR%" mkdir "%NODE_DIR%"
-if not exist "%MUSIC_DIR%" mkdir "%MUSIC_DIR%"
-
-echo [1/6] Проверка и установка Tailscale...
-where tailscale >nul 2>&1
-if %errorlevel%==0 (
-  echo       Tailscale уже установлен.
-) else if exist "%TS_EXE%" (
-  echo       Tailscale уже установлен.
-) else (
-  echo       Устанавливаю Tailscale...
-  where winget >nul 2>&1
-  if %errorlevel%==0 (
-    winget install -e --id Tailscale.Tailscale --accept-package-agreements --accept-source-agreements
-  ) else (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -Uri 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi' -OutFile '%TEMP%\tailscale-setup.msi'"
-    if exist "%TEMP%\tailscale-setup.msi" (
-      msiexec /i "%TEMP%\tailscale-setup.msi" /passive
-      del /q "%TEMP%\tailscale-setup.msi" 2>nul
-    )
-  )
+setlocal
+title SeedWave Installer
+echo Starting SeedWave installer...
+set "BAT_FILE=%~f0"
+set "TMP_PS=%TEMP%\SeedWave-Setup.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$raw = [IO.File]::ReadAllLines($env:BAT_FILE); $i = [Array]::IndexOf($raw, '::PAYLOAD_START'); $b64 = ($raw[($i+1)..($raw.Length-1)] -join '').Trim(); [IO.File]::WriteAllBytes($env:TMP_PS, [Convert]::FromBase64String($b64))"
+if not exist "%TMP_PS%" (
+  echo Failed to extract installer script.
+  pause
+  exit /b 1
 )
-
-echo.
-echo [2/6] Проверка и установка Node.js (для локального узла-сервера)...
-where node >nul 2>&1
-if %errorlevel%==0 (
-  echo       Node.js уже установлен.
-) else if exist "%ProgramFiles%\nodejs\node.exe" (
-  set "PATH=%ProgramFiles%\nodejs;%PATH%"
-  echo       Node.js уже установлен.
-) else (
-  echo       Устанавливаю Node.js LTS...
-  where winget >nul 2>&1
-  if %errorlevel%==0 (
-    winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
-    set "PATH=%ProgramFiles%\nodejs;%PATH%"
-  ) else (
-    echo       [!] Не найден winget. Установи Node.js вручную с https://nodejs.org
-  )
-)
-
-echo.
-echo [3/6] Подключение к сети SeedWave (Tailscale)...
-if exist "%TS_EXE%" (
-  "%TS_EXE%" status >nul 2>&1
-  if errorlevel 1 (
-    echo       Открываю вход в Tailscale...
-    start "" "%ProgramFiles%\Tailscale\tailscale-ipn.exe"
-    timeout /t 3 >nul
-    "%TS_EXE%" up
-  )
-)
-
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "try { $r = Invoke-WebRequest -Uri '%SERVER_URL%/api/network' -UseBasicParsing -TimeoutSec 3; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
-
-if errorlevel 1 (
-  echo       Открываю приглашение Tailscale в браузере — нажми «Accept»!
-  start "" "%INVITE_URL%"
-  echo       Жду подтверждения подключения...
-  for /L %%i in (1,1,30) do (
-    timeout /t 2 /nobreak >nul
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-      "try { $r = Invoke-WebRequest -Uri '%SERVER_URL%/api/network' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
-    if !errorlevel!==0 (
-      echo       Подключение к стартовому узлу установлено!
-      goto :download_bundle
-    )
-  )
-)
-
-:download_bundle
-echo.
-echo [4/6] Скачивание и настройка локального узла SeedWave...
-set "BUNDLE_OK=0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "try { Invoke-WebRequest -Uri '%SERVER_URL%/api/download/node-bundle' -OutFile '%TEMP%\seedwave-node.zip' -TimeoutSec 60; Expand-Archive -Path '%TEMP%\seedwave-node.zip' -DestinationPath '%NODE_DIR%' -Force; Remove-Item '%TEMP%\seedwave-node.zip' -Force; exit 0 } catch { exit 1 }"
-if %errorlevel%==0 (
-  set "BUNDLE_OK=1"
-  if not exist "%NODE_DIR%\server\data" mkdir "%NODE_DIR%\server\data"
-  echo ["%SERVER_URL%"]> "%NODE_DIR%\server\data\cluster_peers.json"
-  echo       Устанавливаю зависимости сервера (express, ws)...
-  pushd "%NODE_DIR%"
-  call npm.cmd install --omit=dev --no-audit --no-fund
-  popd
-) else (
-  echo       [!] Не удалось скачать архив узла — настрою прямое подключение к %SERVER_URL%.
-)
-
-echo.
-echo [5/6] Создание запускателя SeedWave...
-if "%BUNDLE_OK%"=="1" (
-  (
-    echo @echo off
-    echo chcp 65001 ^>nul
-    echo set "PATH=%%ProgramFiles%%\nodejs;%%PATH%%"
-    echo set "NODE_DIR=%NODE_DIR%"
-    echo powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $r = Invoke-WebRequest -Uri 'http://localhost:3001/api/network' -UseBasicParsing -TimeoutSec 1; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
-    echo if errorlevel 1 ^(
-    echo   start "SeedWave Node" /min cmd /c "cd /d %%NODE_DIR%% && node server\index.js"
-    echo   timeout /t 2 /nobreak ^>nul
-    echo ^)
-    echo set "URL=http://localhost:3001"
-    echo set "EDGE=%%ProgramFiles(x86)%%\Microsoft\Edge\Application\msedge.exe"
-    echo set "EDGE64=%%ProgramFiles%%\Microsoft\Edge\Application\msedge.exe"
-    echo set "CHROME=%%ProgramFiles%%\Google\Chrome\Application\chrome.exe"
-    echo set "CHROME86=%%ProgramFiles(x86)%%\Google\Chrome\Application\chrome.exe"
-    echo if exist "%%CHROME%%" ^( start "" "%%CHROME%%" --app=%%URL%% ^& exit /b ^)
-    echo if exist "%%CHROME86%%" ^( start "" "%%CHROME86%%" --app=%%URL%% ^& exit /b ^)
-    echo if exist "%%EDGE%%" ^( start "" "%%EDGE%%" --app=%%URL%% ^& exit /b ^)
-    echo if exist "%%EDGE64%%" ^( start "" "%%EDGE64%%" --app=%%URL%% ^& exit /b ^)
-    echo start "" "%%URL%%"
-  ) > "%INSTALL_DIR%\Launch-SeedWave.cmd"
-) else (
-  (
-    echo @echo off
-    echo chcp 65001 ^>nul
-    echo set "URL=%SERVER_URL%"
-    echo set "EDGE=%%ProgramFiles(x86)%%\Microsoft\Edge\Application\msedge.exe"
-    echo set "EDGE64=%%ProgramFiles%%\Microsoft\Edge\Application\msedge.exe"
-    echo set "CHROME=%%ProgramFiles%%\Google\Chrome\Application\chrome.exe"
-    echo set "CHROME86=%%ProgramFiles(x86)%%\Google\Chrome\Application\chrome.exe"
-    echo if exist "%%CHROME%%" ^( start "" "%%CHROME%%" --app=%%URL%% ^& exit /b ^)
-    echo if exist "%%CHROME86%%" ^( start "" "%%CHROME86%%" --app=%%URL%% ^& exit /b ^)
-    echo if exist "%%EDGE%%" ^( start "" "%%EDGE%%" --app=%%URL%% ^& exit /b ^)
-    echo if exist "%%EDGE64%%" ^( start "" "%%EDGE64%%" --app=%%URL%% ^& exit /b ^)
-    echo start "" "%%URL%%"
-  ) > "%INSTALL_DIR%\Launch-SeedWave.cmd"
-)
-
-echo.
-echo [6/6] Создание ярлыков на Рабочем столе и в меню «Пуск»...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ws = New-Object -ComObject WScript.Shell; " ^
-  "$desktop = [Environment]::GetFolderPath('Desktop'); " ^
-  "$startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'; " ^
-  "foreach ($dir in @($desktop, $startMenu)) { " ^
-  "  $s = $ws.CreateShortcut((Join-Path $dir 'SeedWave.lnk')); " ^
-  "  $s.TargetPath = '%INSTALL_DIR%\Launch-SeedWave.cmd'; " ^
-  "  $s.WorkingDirectory = '%INSTALL_DIR%'; " ^
-  "  $s.Description = 'SeedWave P2P Music Node'; " ^
-  "  $s.WindowStyle = 7; " ^
-  "  $s.Save(); " ^
-  "}"
-
-echo.
-echo ========================================================
-echo   Готово! Локальный узел SeedWave установлен.
-echo   Ярлык «SeedWave» создан на Рабочем столе.
-echo   Твой ПК теперь сам держит сервер и синхронизирует
-echo   треки с остальными узлами кластера!
-echo ========================================================
-echo.
-call "%INSTALL_DIR%\Launch-SeedWave.cmd"
-timeout /t 4 >nul
-endlocal
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TMP_PS%"
+del /q "%TMP_PS%" 2>nul
+pause
+exit /b 0
+::PAYLOAD_START
+77u/77u/JEVycm9yQWN0aW9uUHJlZmVyZW5jZSA9ICJDb250aW51ZSINCltDb25zb2xlXTo6T3V0cHV0RW5jb2RpbmcgPSBbU3lzdGVtLlRleHQuRW5jb2Rp
+bmddOjpVVEY4DQokSG9zdC5VSS5SYXdVSS5XaW5kb3dUaXRsZSA9ICJTZWVkV2F2ZSDigJQg0KPRgdGC0LDQvdC+0LLRidC40Log0YPQt9C70LAgUDJQLdC6
+0LvQsNGB0YLQtdGA0LAiDQoNCiRTZXJ2ZXJVcmwgPSAiaHR0cDovLzEwMC4xMDQuMTgwLjczOjMwMDEiDQokSW52aXRlVXJsID0gImh0dHBzOi8vbG9naW4u
+dGFpbHNjYWxlLmNvbS9hZG1pbi9pbnZpdGUvaVVoMW01bmhNa2N1dEZvdnVXbzQyMSINCiRJbnN0YWxsRGlyID0gSm9pbi1QYXRoICRlbnY6TE9DQUxBUFBE
+QVRBICJTZWVkV2F2ZSINCiROb2RlRGlyID0gSm9pbi1QYXRoICRJbnN0YWxsRGlyICJub2RlIg0KJE11c2ljRGlyID0gSm9pbi1QYXRoICRlbnY6VVNFUlBS
+T0ZJTEUgIk11c2ljXFNlZWRXYXZlLVAyUCINCiRUc0V4ZSA9IEpvaW4tUGF0aCAkZW52OlByb2dyYW1GaWxlcyAiVGFpbHNjYWxlXHRhaWxzY2FsZS5leGUi
+DQokVHNJcG4gPSBKb2luLVBhdGggJGVudjpQcm9ncmFtRmlsZXMgIlRhaWxzY2FsZVx0YWlsc2NhbGUtaXBuLmV4ZSINCg0KV3JpdGUtSG9zdCAiPT09PT09
+PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0iIC1Gb3JlZ3JvdW5kQ29sb3IgRGFya1llbGxvdw0KV3JpdGUtSG9z
+dCAiICAgICBTZWVkV2F2ZSBQMlAgTXVzaWMg4oCUINCj0YHRgtCw0L3QvtCy0YnQuNC6INGD0LfQu9CwINC60LvQsNGB0YLQtdGA0LAiIC1Gb3JlZ3JvdW5k
+Q29sb3IgV2hpdGUNCldyaXRlLUhvc3QgIj09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09IiAtRm9yZWdy
+b3VuZENvbG9yIERhcmtZZWxsb3cNCldyaXRlLUhvc3QgIiINCldyaXRlLUhvc3QgItCh0YLQsNGA0YLQvtCy0YvQuSDRg9C30LXQuzogICRTZXJ2ZXJVcmwi
+DQpXcml0ZS1Ib3N0ICLQn9Cw0L/QutCwINGD0YHRgtCw0L3QvtCy0LrQuDogJEluc3RhbGxEaXIiDQpXcml0ZS1Ib3N0ICIiDQoNCk5ldy1JdGVtIC1JdGVt
+VHlwZSBEaXJlY3RvcnkgLUZvcmNlIC1QYXRoICRJbnN0YWxsRGlyLCAkTm9kZURpciwgJE11c2ljRGlyIHwgT3V0LU51bGwNCg0KZnVuY3Rpb24gUmVmcmVz
+aC1QYXRoIHsNCiAgICAkbWFjaGluZSA9IFtTeXN0ZW0uRW52aXJvbm1lbnRdOjpHZXRFbnZpcm9ubWVudFZhcmlhYmxlKCJQYXRoIiwgIk1hY2hpbmUiKQ0K
+ICAgICR1c2VyID0gW1N5c3RlbS5FbnZpcm9ubWVudF06OkdldEVudmlyb25tZW50VmFyaWFibGUoIlBhdGgiLCAiVXNlciIpDQogICAgJGVudjpQYXRoID0g
+IiRtYWNoaW5lOyR1c2VyIg0KfQ0KDQpmdW5jdGlvbiBUZXN0LVNlcnZlck9ubGluZShbc3RyaW5nXSR1cmwsIFtpbnRdJHRpbWVvdXRTZWMgPSAzKSB7DQog
+ICAgdHJ5IHsNCiAgICAgICAgJHIgPSBJbnZva2UtV2ViUmVxdWVzdCAtVXJpICIkdXJsL2FwaS9uZXR3b3JrIiAtVXNlQmFzaWNQYXJzaW5nIC1UaW1lb3V0
+U2VjICR0aW1lb3V0U2VjDQogICAgICAgIHJldHVybiAoJHIuU3RhdHVzQ29kZSAtZXEgMjAwKQ0KICAgIH0gY2F0Y2ggew0KICAgICAgICByZXR1cm4gJGZh
+bHNlDQogICAgfQ0KfQ0KDQojIDEuIFRhaWxzY2FsZQ0KV3JpdGUtSG9zdCAiWzEvNl0g0J/RgNC+0LLQtdGA0LrQsCDQuCDRg9GB0YLQsNC90L7QstC60LAg
+VGFpbHNjYWxlLi4uIiAtRm9yZWdyb3VuZENvbG9yIEN5YW4NCiRoYXNUcyA9IChHZXQtQ29tbWFuZCB0YWlsc2NhbGUgLUVycm9yQWN0aW9uIFNpbGVudGx5
+Q29udGludWUpIC1vciAoVGVzdC1QYXRoICRUc0V4ZSkNCmlmICgkaGFzVHMpIHsNCiAgICBXcml0ZS1Ib3N0ICIgICAgICBUYWlsc2NhbGUg0YPQttC1INGD
+0YHRgtCw0L3QvtCy0LvQtdC9LiIgLUZvcmVncm91bmRDb2xvciBHcmVlbg0KfSBlbHNlIHsNCiAgICBXcml0ZS1Ib3N0ICIgICAgICDQo9GB0YLQsNC90LDQ
+stC70LjQstCw0Y4gVGFpbHNjYWxlLi4uIg0KICAgIGlmIChHZXQtQ29tbWFuZCB3aW5nZXQgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUpIHsNCiAg
+ICAgICAgJiB3aW5nZXQgaW5zdGFsbCAtZSAtLWlkIFRhaWxzY2FsZS5UYWlsc2NhbGUgLS1hY2NlcHQtcGFja2FnZS1hZ3JlZW1lbnRzIC0tYWNjZXB0LXNv
+dXJjZS1hZ3JlZW1lbnRzDQogICAgfSBlbHNlIHsNCiAgICAgICAgJG1zaSA9IEpvaW4tUGF0aCAkZW52OlRFTVAgInRhaWxzY2FsZS1zZXR1cC5tc2kiDQog
+ICAgICAgIEludm9rZS1XZWJSZXF1ZXN0IC1VcmkgImh0dHBzOi8vcGtncy50YWlsc2NhbGUuY29tL3N0YWJsZS90YWlsc2NhbGUtc2V0dXAtbGF0ZXN0LWFt
+ZDY0Lm1zaSIgLU91dEZpbGUgJG1zaQ0KICAgICAgICBTdGFydC1Qcm9jZXNzIG1zaWV4ZWMuZXhlIC1Bcmd1bWVudExpc3QgIi9pIGAiJG1zaWAiIC9wYXNz
+aXZlIiAtV2FpdA0KICAgICAgICBSZW1vdmUtSXRlbSAkbXNpIC1Gb3JjZSAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZQ0KICAgIH0NCiAgICBSZWZy
+ZXNoLVBhdGgNCn0NCg0KIyAyLiBOb2RlLmpzDQpXcml0ZS1Ib3N0ICIiDQpXcml0ZS1Ib3N0ICJbMi82XSDQn9GA0L7QstC10YDQutCwINC4INGD0YHRgtCw
+0L3QvtCy0LrQsCBOb2RlLmpzICjQtNC70Y8g0LvQvtC60LDQu9GM0L3QvtCz0L4g0YHQtdGA0LLQtdGA0LApLi4uIiAtRm9yZWdyb3VuZENvbG9yIEN5YW4N
+CiRub2RlRXhlID0gSm9pbi1QYXRoICRlbnY6UHJvZ3JhbUZpbGVzICJub2RlanNcbm9kZS5leGUiDQokaGFzTm9kZSA9IChHZXQtQ29tbWFuZCBub2RlIC1F
+cnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlKSAtb3IgKFRlc3QtUGF0aCAkbm9kZUV4ZSkNCmlmICgkaGFzTm9kZSkgew0KICAgIFdyaXRlLUhvc3QgIiAg
+ICAgIE5vZGUuanMg0YPQttC1INGD0YHRgtCw0L3QvtCy0LvQtdC9LiIgLUZvcmVncm91bmRDb2xvciBHcmVlbg0KfSBlbHNlIHsNCiAgICBXcml0ZS1Ib3N0
+ICIgICAgICDQo9GB0YLQsNC90LDQstC70LjQstCw0Y4gTm9kZS5qcyBMVFMuLi4iDQogICAgaWYgKEdldC1Db21tYW5kIHdpbmdldCAtRXJyb3JBY3Rpb24g
+U2lsZW50bHlDb250aW51ZSkgew0KICAgICAgICAmIHdpbmdldCBpbnN0YWxsIC1lIC0taWQgT3BlbkpTLk5vZGVKUy5MVFMgLS1hY2NlcHQtcGFja2FnZS1h
+Z3JlZW1lbnRzIC0tYWNjZXB0LXNvdXJjZS1hZ3JlZW1lbnRzDQogICAgICAgIFJlZnJlc2gtUGF0aA0KICAgIH0gZWxzZSB7DQogICAgICAgIFdyaXRlLUhv
+c3QgIiAgICAgIFshXSDQndC1INC90LDQudC00LXQvSB3aW5nZXQuINCh0LrQsNGH0LDQuSBOb2RlLmpzINGBIGh0dHBzOi8vbm9kZWpzLm9yZyIgLUZvcmVn
+cm91bmRDb2xvciBZZWxsb3cNCiAgICB9DQp9DQoNCmlmIChUZXN0LVBhdGggKEpvaW4tUGF0aCAkZW52OlByb2dyYW1GaWxlcyAibm9kZWpzIikpIHsNCiAg
+ICAkZW52OlBhdGggPSAiJChKb2luLVBhdGggJGVudjpQcm9ncmFtRmlsZXMgJ25vZGVqcycpOyRlbnY6UGF0aCINCn0NCg0KIyAzLiBDb25uZWN0IFRhaWxz
+Y2FsZQ0KV3JpdGUtSG9zdCAiIg0KV3JpdGUtSG9zdCAiWzMvNl0g0J/QvtC00LrQu9GO0YfQtdC90LjQtSDQuiDRgdC10YLQuCBTZWVkV2F2ZSAoVGFpbHNj
+YWxlKS4uLiIgLUZvcmVncm91bmRDb2xvciBDeWFuDQppZiAoVGVzdC1QYXRoICRUc0V4ZSkgew0KICAgICYgJFRzRXhlIHN0YXR1cyAqPiAkbnVsbA0KICAg
+IGlmICgkTEFTVEVYSVRDT0RFIC1uZSAwKSB7DQogICAgICAgIFdyaXRlLUhvc3QgIiAgICAgINCX0LDQv9GD0YHQutCw0Y4gVGFpbHNjYWxlIOKAlCDQstC+
+0LnQtNC4INCyINCw0LrQutCw0YPQvdGCIChHb29nbGUvR2l0SHViL0FwcGxlKS4uLiIgLUZvcmVncm91bmRDb2xvciBZZWxsb3cNCiAgICAgICAgaWYgKFRl
+c3QtUGF0aCAkVHNJcG4pIHsgU3RhcnQtUHJvY2VzcyAkVHNJcG4gfQ0KICAgICAgICBTdGFydC1TbGVlcCAtU2Vjb25kcyAzDQogICAgICAgICYgJFRzRXhl
+IHVwDQogICAgfQ0KfQ0KDQppZiAoLW5vdCAoVGVzdC1TZXJ2ZXJPbmxpbmUgJFNlcnZlclVybCAzKSkgew0KICAgIFdyaXRlLUhvc3QgIiAgICAgINCe0YLQ
+utGA0YvQstCw0Y4g0L/RgNC40LPQu9Cw0YjQtdC90LjQtSBUYWlsc2NhbGUg0LIg0LHRgNCw0YPQt9C10YDQtSDigJQg0L3QsNC20LzQuCBBY2NlcHQgKNCf
+0YDQuNC90Y/RgtGMKSEiIC1Gb3JlZ3JvdW5kQ29sb3IgWWVsbG93DQogICAgU3RhcnQtUHJvY2VzcyAkSW52aXRlVXJsDQogICAgV3JpdGUtSG9zdCAiICAg
+ICAg0JbQtNGDINC/0L7QtNC60LvRjtGH0LXQvdC40Y8g0Log0YHQtdGA0LLQtdGA0YMgU2VlZFdhdmUgKNC00L4gNjAg0YHQtdC6KS4uLiINCiAgICBmb3Ig
+KCRpID0gMTsgJGkgLWxlIDMwOyAkaSsrKSB7DQogICAgICAgIFN0YXJ0LVNsZWVwIC1TZWNvbmRzIDINCiAgICAgICAgaWYgKFRlc3QtU2VydmVyT25saW5l
+ICRTZXJ2ZXJVcmwgMikgew0KICAgICAgICAgICAgV3JpdGUtSG9zdCAiICAgICAg0J/QvtC00LrQu9GO0YfQtdC90LjQtSDQuiDRgdGC0LDRgNGC0L7QstC+
+0LzRgyDRg9C30LvRgyDRg9GB0YLQsNC90L7QstC70LXQvdC+ISIgLUZvcmVncm91bmRDb2xvciBHcmVlbg0KICAgICAgICAgICAgYnJlYWsNCiAgICAgICAg
+fQ0KICAgIH0NCn0gZWxzZSB7DQogICAgV3JpdGUtSG9zdCAiICAgICAg0KHQtdGA0LLQtdGAIFNlZWRXYXZlINGD0LbQtSDQtNC+0YHRgtGD0L/QtdC9ISIg
+LUZvcmVncm91bmRDb2xvciBHcmVlbg0KfQ0KDQojIDQuIERvd25sb2FkICYgc2V0dXAgbG9jYWwgU2VlZFdhdmUgTm9kZQ0KV3JpdGUtSG9zdCAiIg0KV3Jp
+dGUtSG9zdCAiWzQvNl0g0KHQutCw0YfQuNCy0LDQvdC40LUg0Lgg0L3QsNGB0YLRgNC+0LnQutCwINC70L7QutCw0LvRjNC90L7Qs9C+INGD0LfQu9CwIFNl
+ZWRXYXZlLi4uIiAtRm9yZWdyb3VuZENvbG9yIEN5YW4NCiRidW5kbGVPayA9ICRmYWxzZQ0KJHppcEZpbGUgPSBKb2luLVBhdGggJGVudjpURU1QICJzZWVk
+d2F2ZS1ub2RlLnppcCINCnRyeSB7DQogICAgSW52b2tlLVdlYlJlcXVlc3QgLVVyaSAiJFNlcnZlclVybC9hcGkvZG93bmxvYWQvbm9kZS1idW5kbGUiIC1P
+dXRGaWxlICR6aXBGaWxlIC1UaW1lb3V0U2VjIDYwDQogICAgRXhwYW5kLUFyY2hpdmUgLVBhdGggJHppcEZpbGUgLURlc3RpbmF0aW9uUGF0aCAkTm9kZURp
+ciAtRm9yY2UNCiAgICBSZW1vdmUtSXRlbSAkemlwRmlsZSAtRm9yY2UgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUNCiAgICAkZGF0YURpciA9IEpv
+aW4tUGF0aCAkTm9kZURpciAic2VydmVyXGRhdGEiDQogICAgTmV3LUl0ZW0gLUl0ZW1UeXBlIERpcmVjdG9yeSAtRm9yY2UgLVBhdGggJGRhdGFEaXIgfCBP
+dXQtTnVsbA0KICAgIFNldC1Db250ZW50IC1QYXRoIChKb2luLVBhdGggJGRhdGFEaXIgImNsdXN0ZXJfcGVlcnMuanNvbiIpIC1WYWx1ZSAiW2AiJFNlcnZl
+clVybGAiXSIgLUVuY29kaW5nIFVURjgNCg0KICAgIGlmIChHZXQtQ29tbWFuZCBucG0uY21kIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlKSB7DQog
+ICAgICAgIFdyaXRlLUhvc3QgIiAgICAgINCj0YHRgtCw0L3QsNCy0LvQuNCy0LDRjiDQt9Cw0LLQuNGB0LjQvNC+0YHRgtC4INGB0LXRgNCy0LXRgNCwIChl
+eHByZXNzLCB3cykuLi4iDQogICAgICAgIFB1c2gtTG9jYXRpb24gJE5vZGVEaXINCiAgICAgICAgJiBucG0uY21kIGluc3RhbGwgLS1vbWl0PWRldiAtLW5v
+LWF1ZGl0IC0tbm8tZnVuZA0KICAgICAgICBQb3AtTG9jYXRpb24NCiAgICAgICAgaWYgKCRMQVNURVhJVENPREUgLWVxIDApIHsgJGJ1bmRsZU9rID0gJHRy
+dWUgfQ0KICAgIH0gZWxzZSB7DQogICAgICAgIFdyaXRlLUhvc3QgIiAgICAgIFshXSBucG0g0L3QtSDQvdCw0LnQtNC10L0g0LIgUEFUSCwg0L3QsNGB0YLR
+gNC+0Y4g0L/RgNGP0LzQvtC1INC/0L7QtNC60LvRjtGH0LXQvdC40LUuIiAtRm9yZWdyb3VuZENvbG9yIFllbGxvdw0KICAgIH0NCn0gY2F0Y2ggew0KICAg
+IFdyaXRlLUhvc3QgIiAgICAgIFshXSDQndC1INGD0LTQsNC70L7RgdGMINGB0LrQsNGH0LDRgtGMINCw0YDRhdC40LIg0YPQt9C70LAgKCQoJF8uRXhjZXB0
+aW9uLk1lc3NhZ2UpKS4g0J3QsNGB0YLRgNC+0Y4g0L/RgNGP0LzQvtC1INC/0L7QtNC60LvRjtGH0LXQvdC40LUg0LogJFNlcnZlclVybC4iIC1Gb3JlZ3Jv
+dW5kQ29sb3IgWWVsbG93DQp9DQoNCiMgNS4gQ3JlYXRlIHB1cmUtQVNDSUkgQ1JMRiBMYXVuY2hlcg0KV3JpdGUtSG9zdCAiIg0KV3JpdGUtSG9zdCAiWzUv
+Nl0g0KHQvtC30LTQsNC90LjQtSDQt9Cw0L/Rg9GB0LrQsNGC0LXQu9GPIFNlZWRXYXZlLi4uIiAtRm9yZWdyb3VuZENvbG9yIEN5YW4NCiRsYXVuY2hlclBh
+dGggPSBKb2luLVBhdGggJEluc3RhbGxEaXIgIkxhdW5jaC1TZWVkV2F2ZS5jbWQiDQppZiAoJGJ1bmRsZU9rKSB7DQogICAgJGxhdW5jaGVyQ29udGVudCA9
+IEAiDQpAZWNobyBvZmYNCnNldCAiUEFUSD0lUHJvZ3JhbUZpbGVzJVxub2RlanM7JVBBVEglIg0Kc2V0ICJOT0RFX0RJUj0kTm9kZURpciINCnBvd2Vyc2hl
+bGwgLU5vUHJvZmlsZSAtRXhlY3V0aW9uUG9saWN5IEJ5cGFzcyAtQ29tbWFuZCAidHJ5IHsgYCRyID0gSW52b2tlLVdlYlJlcXVlc3QgLVVyaSAnaHR0cDov
+L2xvY2FsaG9zdDozMDAxL2FwaS9uZXR3b3JrJyAtVXNlQmFzaWNQYXJzaW5nIC1UaW1lb3V0U2VjIDE7IGlmIChgJHIuU3RhdHVzQ29kZSAtZXEgMjAwKSB7
+IGV4aXQgMCB9IGVsc2UgeyBleGl0IDEgfSB9IGNhdGNoIHsgZXhpdCAxIH0iDQppZiBlcnJvcmxldmVsIDEgKA0KICBzdGFydCAiU2VlZFdhdmUgTm9kZSIg
+L21pbiBjbWQgL2MgImNkIC9kIGAiJU5PREVfRElSJWAiICYmIG5vZGUgc2VydmVyXGluZGV4LmpzIg0KICB0aW1lb3V0IC90IDIgL25vYnJlYWsgPm51bA0K
+KQ0Kc2V0ICJVUkw9aHR0cDovL2xvY2FsaG9zdDozMDAxIg0Kc2V0ICJDSFJPTUU9JVByb2dyYW1GaWxlcyVcR29vZ2xlXENocm9tZVxBcHBsaWNhdGlvblxj
+aHJvbWUuZXhlIg0Kc2V0ICJDSFJPTUU4Nj0lUHJvZ3JhbUZpbGVzKHg4NiklXEdvb2dsZVxDaHJvbWVcQXBwbGljYXRpb25cY2hyb21lLmV4ZSINCnNldCAi
+RURHRT0lUHJvZ3JhbUZpbGVzKHg4NiklXE1pY3Jvc29mdFxFZGdlXEFwcGxpY2F0aW9uXG1zZWRnZS5leGUiDQpzZXQgIkVER0U2ND0lUHJvZ3JhbUZpbGVz
+JVxNaWNyb3NvZnRcRWRnZVxBcHBsaWNhdGlvblxtc2VkZ2UuZXhlIg0KaWYgZXhpc3QgIiVDSFJPTUUlIiAoIHN0YXJ0ICIiICIlQ0hST01FJSIgLS1hcHA9
+JVVSTCUgJiBleGl0IC9iICkNCmlmIGV4aXN0ICIlQ0hST01FODYlIiAoIHN0YXJ0ICIiICIlQ0hST01FODYlIiAtLWFwcD0lVVJMJSAmIGV4aXQgL2IgKQ0K
+aWYgZXhpc3QgIiVFREdFJSIgKCBzdGFydCAiIiAiJUVER0UlIiAtLWFwcD0lVVJMJSAmIGV4aXQgL2IgKQ0KaWYgZXhpc3QgIiVFREdFNjQlIiAoIHN0YXJ0
+ICIiICIlRURHRTY0JSIgLS1hcHA9JVVSTCUgJiBleGl0IC9iICkNCnN0YXJ0ICIiICIlVVJMJSINCiJADQp9IGVsc2Ugew0KICAgICRsYXVuY2hlckNvbnRl
+bnQgPSBAIg0KQGVjaG8gb2ZmDQpzZXQgIlVSTD0kU2VydmVyVXJsIg0Kc2V0ICJDSFJPTUU9JVByb2dyYW1GaWxlcyVcR29vZ2xlXENocm9tZVxBcHBsaWNh
+dGlvblxjaHJvbWUuZXhlIg0Kc2V0ICJDSFJPTUU4Nj0lUHJvZ3JhbUZpbGVzKHg4NiklXEdvb2dsZVxDaHJvbWVcQXBwbGljYXRpb25cY2hyb21lLmV4ZSIN
+CnNldCAiRURHRT0lUHJvZ3JhbUZpbGVzKHg4NiklXE1pY3Jvc29mdFxFZGdlXEFwcGxpY2F0aW9uXG1zZWRnZS5leGUiDQpzZXQgIkVER0U2ND0lUHJvZ3Jh
+bUZpbGVzJVxNaWNyb3NvZnRcRWRnZVxBcHBsaWNhdGlvblxtc2VkZ2UuZXhlIg0KaWYgZXhpc3QgIiVDSFJPTUUlIiAoIHN0YXJ0ICIiICIlQ0hST01FJSIg
+LS1hcHA9JVVSTCUgJiBleGl0IC9iICkNCmlmIGV4aXN0ICIlQ0hST01FODYlIiAoIHN0YXJ0ICIiICIlQ0hST01FODYlIiAtLWFwcD0lVVJMJSAmIGV4aXQg
+L2IgKQ0KaWYgZXhpc3QgIiVFREdFJSIgKCBzdGFydCAiIiAiJUVER0UlIiAtLWFwcD0lVVJMJSAmIGV4aXQgL2IgKQ0KaWYgZXhpc3QgIiVFREdFNjQlIiAo
+IHN0YXJ0ICIiICIlRURHRTY0JSIgLS1hcHA9JVVSTCUgJiBleGl0IC9iICkNCnN0YXJ0ICIiICIlVVJMJSINCiJADQp9DQpbU3lzdGVtLklPLkZpbGVdOjpX
+cml0ZUFsbFRleHQoJGxhdW5jaGVyUGF0aCwgKCRsYXVuY2hlckNvbnRlbnQgLXJlcGxhY2UgImByP2BuIiwgImByYG4iKSwgW1N5c3RlbS5UZXh0LkVuY29k
+aW5nXTo6QVNDSUkpDQoNCiMgNi4gU2hvcnRjdXRzDQpXcml0ZS1Ib3N0ICIiDQpXcml0ZS1Ib3N0ICJbNi82XSDQodC+0LfQtNCw0L3QuNC1INGP0YDQu9GL
+0LrQvtCyINC90LAg0KDQsNCx0L7Rh9C10Lwg0YHRgtC+0LvQtSDQuCDQsiDQvNC10L3RjiDCq9Cf0YPRgdC6wrsuLi4iIC1Gb3JlZ3JvdW5kQ29sb3IgQ3lh
+bg0KJHdzID0gTmV3LU9iamVjdCAtQ29tT2JqZWN0IFdTY3JpcHQuU2hlbGwNCiRkZXNrdG9wID0gW0Vudmlyb25tZW50XTo6R2V0Rm9sZGVyUGF0aCgiRGVz
+a3RvcCIpDQokc3RhcnRNZW51ID0gSm9pbi1QYXRoICRlbnY6QVBQREFUQSAiTWljcm9zb2Z0XFdpbmRvd3NcU3RhcnQgTWVudVxQcm9ncmFtcyINCmZvcmVh
+Y2ggKCRkaXIgaW4gQCgkZGVza3RvcCwgJHN0YXJ0TWVudSkpIHsNCiAgICAkc2MgPSAkd3MuQ3JlYXRlU2hvcnRjdXQoKEpvaW4tUGF0aCAkZGlyICJTZWVk
+V2F2ZS5sbmsiKSkNCiAgICAkc2MuVGFyZ2V0UGF0aCA9ICRsYXVuY2hlclBhdGgNCiAgICAkc2MuV29ya2luZ0RpcmVjdG9yeSA9ICRJbnN0YWxsRGlyDQog
+ICAgJHNjLkRlc2NyaXB0aW9uID0gIlNlZWRXYXZlIFAyUCBNdXNpYyINCiAgICAkc2MuV2luZG93U3R5bGUgPSA3DQogICAgJHNjLlNhdmUoKQ0KfQ0KDQpX
+cml0ZS1Ib3N0ICIiDQpXcml0ZS1Ib3N0ICI9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSIgLUZvcmVn
+cm91bmRDb2xvciBHcmVlbg0KaWYgKCRidW5kbGVPaykgew0KICAgIFdyaXRlLUhvc3QgIiAg0JPQvtGC0L7QstC+ISDQm9C+0LrQsNC70YzQvdGL0Lkg0YPQ
+t9C10LsgU2VlZFdhdmUg0YPRgdGC0LDQvdC+0LLQu9C10L0uIiAtRm9yZWdyb3VuZENvbG9yIEdyZWVuDQogICAgV3JpdGUtSG9zdCAiICDQotCy0L7QuSDQ
+n9CaINGC0LXQv9C10YDRjCDQtNC10YDQttC40YIg0YHQtdGA0LLQtdGAINC4INGB0LjQvdGF0YDQvtC90LjQt9C40YDRg9C10YIg0YLRgNC10LrQuCEiIC1G
+b3JlZ3JvdW5kQ29sb3IgR3JlZW4NCn0gZWxzZSB7DQogICAgV3JpdGUtSG9zdCAiICDQk9C+0YLQvtCy0L4hINCa0LvQuNC10L3RgiBTZWVkV2F2ZSDRg9GB
+0YLQsNC90L7QstC70LXQvS4iIC1Gb3JlZ3JvdW5kQ29sb3IgR3JlZW4NCn0NCldyaXRlLUhvc3QgIiAg0K/RgNC70YvQuiBTZWVkV2F2ZSDRgdC+0LfQtNCw
+0L0g0L3QsCDQoNCw0LHQvtGH0LXQvCDRgdGC0L7Qu9C1LiIgLUZvcmVncm91bmRDb2xvciBHcmVlbg0KV3JpdGUtSG9zdCAiPT09PT09PT09PT09PT09PT09
+PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0iIC1Gb3JlZ3JvdW5kQ29sb3IgR3JlZW4NCldyaXRlLUhvc3QgIiINCg0KU3RhcnQtUHJv
+Y2VzcyAtRmlsZVBhdGggJGxhdW5jaGVyUGF0aCAtV2luZG93U3R5bGUgTWluaW1pemVkDQpTdGFydC1TbGVlcCAtU2Vjb25kcyAzDQo=

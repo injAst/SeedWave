@@ -562,24 +562,14 @@ app.get('/api/network', (_req, res) => {
   });
 });
 
-app.get('/api/download/windows-installer', (req, res) => {
-  const ips = getLocalIPs();
-  const tailscaleIp = ips.find((ip) => ip.startsWith('100.'));
-  const lanIp = ips.find((ip) => ip.startsWith('192.168.') || ip.startsWith('10.'));
-  const targetHost = tailscaleIp ? `http://${tailscaleIp}:${PORT}` : lanIp ? `http://${lanIp}:${PORT}` : `http://${req.headers.host || `localhost:${PORT}`}`;
-
+app.get('/api/download/windows-installer', (_req, res) => {
   const installerPath = path.join(ROOT_DIR, 'installer', 'SeedWave-Setup.bat');
-  let script = '';
-  try {
-    script = fs.readFileSync(installerPath, 'utf-8');
-    script = script.replace(/set "SERVER_URL=.*?"/, `set "SERVER_URL=${targetHost}"`);
-  } catch {
+  if (!fs.existsSync(installerPath)) {
     return res.status(404).json({ error: 'Файл установщика не найден' });
   }
-
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Content-Disposition', 'attachment; filename="SeedWave-Setup.bat"');
-  res.send(Buffer.from(script.replace(/\r?\n/g, '\r\n'), 'utf-8'));
+  fs.createReadStream(installerPath).pipe(res);
 });
 
 app.get('/api/download/android-apk', (_req, res) => {
