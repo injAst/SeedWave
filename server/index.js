@@ -1108,6 +1108,72 @@ app.post('/api/cluster/authkey', (req, res) => {
   res.json({ ok: true, hasKey: Boolean(authKey) });
 });
 
+// ==================== PUBLIC USER PROFILES API ====================
+
+function getOnlineUserStatusMap() {
+  const map = new Map(); // userId -> { isOnline: true, nowPlaying?: string }
+  for (const p of peers.values()) {
+    if (p?.accountKey && String(p.accountKey).startsWith('user:')) {
+      const uid = String(p.accountKey).slice(5);
+      const existing = map.get(uid) || { isOnline: true, nowPlaying: null };
+      if (p.playbackState?.isPlaying && p.playbackState?.trackTitle) {
+        existing.nowPlaying = p.playbackState.trackArtist
+          ? `${p.playbackState.trackArtist} — ${p.playbackState.trackTitle}`
+          : p.playbackState.trackTitle;
+      }
+      map.set(uid, existing);
+    }
+  }
+  return map;
+}
+
+app.get('/api/users', (_req, res) => {
+  const onlineMap = getOnlineUserStatusMap();
+  const list = users
+    .filter((u) => !u.isBanned)
+    .map((u) => {
+      const space = `user:${u.id}`;
+      const favs = favoritesBySpace[space] || [];
+      const userPls = playlists.filter((p) => p.space === space);
+      const online = onlineMap.get(u.id);
+      return {
+        ...publicUser(u),
+        favoritesCount: favs.length,
+        playlistsCount: userPls.length,
+        isOnline: Boolean(online?.isOnline),
+        nowPlaying: online?.nowPlaying || null,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+      return b.favoritesCount - a.favoritesCount;
+    });
+  res.json({ users: list });
+});
+
+app.get('/api/users/:id/profile', (req, res) => {
+  const raw = String(req.params.id || '').trim();
+  const target = users.find(
+    (u) => !u.isBanned && (u.id === raw || u.username.toLowerCase() === raw.toLowerCase())
+  );
+  if (!target) {
+    return res.status(404).json({ error: 'Пользователь не найден' });
+  }
+  const space = `user:${target.id}`;
+  const favs = favoritesBySpace[space] || [];
+  const userPls = playlists.filter((p) => p.space === space);
+  const online = getOnlineUserStatusMap().get(target.id);
+  res.json({
+    user: {
+      ...publicUser(target),
+      isOnline: Boolean(online?.isOnline),
+      nowPlaying: online?.nowPlaying || null,
+    },
+    favorites: favs,
+    playlists: userPls,
+  });
+});
+
 // ==================== ADMIN PANEL API (injAst) ====================
 
 app.get('/api/admin/overview', (req, res) => {

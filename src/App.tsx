@@ -85,6 +85,7 @@ type TabId =
   | 'favorites'
   | 'playlists'
   | 'artists'
+  | 'people'
   | 'rooms'
   | 'handoff'
   | 'postcards'
@@ -260,6 +261,79 @@ export default function App() {
       loadAdminOverview();
     }
   }, [tab, authUser?.isAdmin, loadAdminOverview]);
+
+  // Public User Profiles ("Люди") state
+  const [peopleList, setPeopleList] = useState<
+    Array<{
+      id: string;
+      username: string;
+      displayName: string;
+      bio: string;
+      avatarDataUrl?: string;
+      isAdmin?: boolean;
+      createdAt: number;
+      favoritesCount: number;
+      playlistsCount: number;
+      isOnline: boolean;
+      nowPlaying: string | null;
+    }>
+  >([]);
+  const [peopleSearch, setPeopleSearch] = useState('');
+  const [peopleLoading, setPeopleLoading] = useState(false);
+  const [selectedUserProfile, setSelectedUserProfile] = useState<{
+    user: {
+      id: string;
+      username: string;
+      displayName: string;
+      bio: string;
+      avatarDataUrl?: string;
+      isAdmin?: boolean;
+      createdAt: number;
+      isOnline: boolean;
+      nowPlaying: string | null;
+    };
+    favorites: FavoriteItem[];
+    playlists: Playlist[];
+  } | null>(null);
+
+  const loadPeopleDirectory = useCallback(async () => {
+    setPeopleLoading(true);
+    try {
+      const res = await fetch('/api/users');
+      if (res.ok) {
+        const data = await res.json();
+        setPeopleList(Array.isArray(data.users) ? data.users : []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setPeopleLoading(false);
+    }
+  }, []);
+
+  const openUserProfile = useCallback(async (userIdOrUsername: string) => {
+    setTab('people');
+    setPeopleLoading(true);
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(userIdOrUsername)}/profile`);
+      if (res.ok) {
+        const data = await res.json();
+        setSelectedUserProfile(data);
+      } else {
+        actionsRef.current?.showToast('Не удалось загрузить профиль пользователя');
+      }
+    } catch {
+      actionsRef.current?.showToast('Ошибка загрузки профиля');
+    } finally {
+      setPeopleLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'people') {
+      loadPeopleDirectory();
+    }
+  }, [tab, loadPeopleDirectory]);
 
   const isTVDevice =
     typeof navigator !== 'undefined' &&
@@ -2385,6 +2459,16 @@ export default function App() {
         <nav className="nav-list">
           {authUser && (
             <>
+              <button
+                className={`nav-item ${tab === 'people' ? 'active' : ''}`}
+                onClick={() => {
+                  setSelectedUserProfile(null);
+                  setTab('people');
+                }}
+              >
+                <UserCircle2 size={17} />
+                <span>Люди</span>
+              </button>
               <button className={`nav-item ${tab === 'rooms' ? 'active' : ''}`} onClick={() => setTab('rooms')}>
                 <Users size={17} />
                 <span>Комнаты</span>
@@ -2524,6 +2608,16 @@ export default function App() {
             </button>
             {authUser && (
               <>
+                <button
+                  className="icon-btn"
+                  onClick={() => {
+                    setSelectedUserProfile(null);
+                    setTab('people');
+                  }}
+                  title="Люди и профили"
+                >
+                  <UserCircle2 size={15} />
+                </button>
                 <button className="icon-btn" onClick={() => setTab('rooms')} title="Комнаты">
                   <Users size={15} />
                 </button>
@@ -4271,6 +4365,444 @@ export default function App() {
                 </button>
               </div>
             </div>
+          </>
+        )}
+
+        {/* TAB: PEOPLE & PUBLIC USER PROFILES */}
+        {tab === 'people' && authUser && (
+          <>
+            {!selectedUserProfile ? (
+              <>
+                <div className="section-header">
+                  <div>
+                    <span className="editorial-tag">СООБЩЕСТВО SEEDWAVE</span>
+                    <h2 style={{ marginTop: 4 }}>Люди и профили</h2>
+                  </div>
+                  <button className="btn-secondary" onClick={loadPeopleDirectory} disabled={peopleLoading}>
+                    Обновить
+                  </button>
+                </div>
+
+                <div className="panel-card" style={{ marginBottom: 16 }}>
+                  <input
+                    className="input"
+                    placeholder="Поиск по имени или @логину..."
+                    value={peopleSearch}
+                    onChange={(e) => setPeopleSearch(e.target.value)}
+                  />
+                </div>
+
+                {peopleList.length === 0 ? (
+                  <div className="panel-card" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 28 }}>
+                    {peopleLoading ? 'Загрузка пользователей...' : 'Пока нет зарегистрированных пользователей'}
+                  </div>
+                ) : (
+                  <div className="grid-2">
+                    {peopleList
+                      .filter((u) => {
+                        const q = peopleSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          u.displayName.toLowerCase().includes(q) ||
+                          u.username.toLowerCase().includes(q) ||
+                          (u.bio || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .map((u) => (
+                        <div
+                          key={u.id}
+                          className="panel-card"
+                          onClick={() => openUserProfile(u.id)}
+                          style={{
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 14,
+                            transition: 'transform 0.16s ease, border-color 0.16s ease',
+                          }}
+                        >
+                          <div
+                            style={{
+                              position: 'relative',
+                              width: 54,
+                              height: 54,
+                              borderRadius: '50%',
+                              background: u.avatarDataUrl
+                                ? `url(${u.avatarDataUrl}) center/cover`
+                                : 'linear-gradient(135deg, #ff4d1a, #f59e0b)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontWeight: 800,
+                              fontSize: 20,
+                              color: '#fff',
+                              flexShrink: 0,
+                              border: u.isOnline
+                                ? '2px solid rgba(34, 197, 94, 0.85)'
+                                : '1px solid rgba(255,255,255,0.12)',
+                            }}
+                          >
+                            {!u.avatarDataUrl && (u.displayName || u.username).slice(0, 1).toUpperCase()}
+                            {u.isOnline && (
+                              <span
+                                title="Онлайн"
+                                style={{
+                                  position: 'absolute',
+                                  right: 0,
+                                  bottom: 0,
+                                  width: 12,
+                                  height: 12,
+                                  borderRadius: '50%',
+                                  background: '#22c55e',
+                                  border: '2px solid #121216',
+                                }}
+                              />
+                            )}
+                          </div>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                fontWeight: 700,
+                                fontSize: 15,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {u.displayName}
+                              </span>
+                              {u.isAdmin && (
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    padding: '2px 6px',
+                                    borderRadius: 999,
+                                    background: 'rgba(251, 191, 36, 0.18)',
+                                    color: '#fbbf24',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  👑 Админ
+                                </span>
+                              )}
+                              {u.id === authUser.id && (
+                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>(это ты)</span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>@{u.username}</div>
+                            {u.nowPlaying ? (
+                              <div
+                                style={{
+                                  fontSize: 11.5,
+                                  color: '#4ade80',
+                                  marginTop: 4,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                🎧 Слушает: {u.nowPlaying}
+                              </div>
+                            ) : u.bio ? (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: 'var(--text-muted)',
+                                  marginTop: 4,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {u.bio}
+                              </div>
+                            ) : null}
+                            <div style={{ fontSize: 11.5, color: 'var(--accent)', marginTop: 6, fontWeight: 600 }}>
+                              ♥ {u.favoritesCount} любимых • {u.playlistsCount} плейлист.
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              (() => {
+                const profileUser = selectedUserProfile.user;
+                const profileFavTracks = selectedUserProfile.favorites
+                  .map((f) => tracks.find((t) => t.hash === f.hash))
+                  .filter((t): t is SwarmTrack => Boolean(t));
+
+                return (
+                  <>
+                    <div style={{ marginBottom: 14 }}>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => setSelectedUserProfile(null)}
+                        style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      >
+                        ← Все люди
+                      </button>
+                    </div>
+
+                    <div
+                      className="panel-card"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 18,
+                        flexWrap: 'wrap',
+                        marginBottom: 18,
+                        background:
+                          'linear-gradient(135deg, rgba(255, 77, 26, 0.14), rgba(20, 20, 28, 0.72))',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0 }}>
+                        <div
+                          style={{
+                            position: 'relative',
+                            width: 72,
+                            height: 72,
+                            borderRadius: '50%',
+                            background: profileUser.avatarDataUrl
+                              ? `url(${profileUser.avatarDataUrl}) center/cover`
+                              : 'linear-gradient(135deg, #ff4d1a, #f59e0b)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: 28,
+                            color: '#fff',
+                            flexShrink: 0,
+                            border: profileUser.isOnline
+                              ? '3px solid rgba(34, 197, 94, 0.85)'
+                              : '2px solid rgba(255,255,255,0.16)',
+                          }}
+                        >
+                          {!profileUser.avatarDataUrl &&
+                            (profileUser.displayName || profileUser.username).slice(0, 1).toUpperCase()}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <h2 style={{ margin: 0 }}>{profileUser.displayName}</h2>
+                            {profileUser.isAdmin && (
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  padding: '3px 8px',
+                                  borderRadius: 999,
+                                  background: 'rgba(251, 191, 36, 0.2)',
+                                  color: '#fbbf24',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                👑 Админ
+                              </span>
+                            )}
+                            {profileUser.isOnline && (
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  padding: '3px 8px',
+                                  borderRadius: 999,
+                                  background: 'rgba(34, 197, 94, 0.18)',
+                                  color: '#4ade80',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                ● Онлайн
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
+                            @{profileUser.username} • ♥ {profileFavTracks.length} любимых •{' '}
+                            {selectedUserProfile.playlists.length} плейлист.
+                          </div>
+                          {profileUser.nowPlaying && (
+                            <div style={{ fontSize: 12.5, color: '#4ade80', marginTop: 4 }}>
+                              🎧 Сейчас слушает: {profileUser.nowPlaying}
+                            </div>
+                          )}
+                          {profileUser.bio && (
+                            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.82)', marginTop: 6 }}>
+                              {profileUser.bio}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {profileFavTracks.length > 0 && (
+                        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            className="btn-primary"
+                            onClick={() => {
+                              setActiveQueue(profileFavTracks);
+                              setShuffle(false);
+                              playTrack(profileFavTracks[0]);
+                            }}
+                          >
+                            <Play size={14} /> Слушать любимые
+                          </button>
+                          <button
+                            className="btn-secondary"
+                            onClick={() => {
+                              setActiveQueue(profileFavTracks);
+                              setShuffle(true);
+                              const pick =
+                                profileFavTracks[Math.floor(Math.random() * profileFavTracks.length)];
+                              playTrack(pick);
+                            }}
+                          >
+                            <Shuffle size={14} /> Вперемешку
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="panel-card" style={{ marginBottom: 16 }}>
+                      <h3 style={{ margin: '0 0 12px', fontSize: 15 }}>
+                        ♥ Любимые треки ({profileFavTracks.length})
+                      </h3>
+                      {profileFavTracks.length === 0 ? (
+                        <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                          У этого пользователя пока нет любимых треков
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {profileFavTracks.map((t) => {
+                            const isCur = currentTrack?.hash === t.hash;
+                            const isMyFav = favorites.some((f) => f.hash === t.hash);
+                            const coverUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                            return (
+                              <div
+                                key={t.hash}
+                                onClick={() => {
+                                  setActiveQueue(profileFavTracks);
+                                  playTrack(t);
+                                }}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 12,
+                                  padding: '8px 10px',
+                                  borderRadius: 12,
+                                  cursor: 'pointer',
+                                  background: isCur
+                                    ? 'rgba(255, 77, 26, 0.16)'
+                                    : 'rgba(255, 255, 255, 0.03)',
+                                  border: isCur
+                                    ? '1px solid rgba(255, 77, 26, 0.45)'
+                                    : '1px solid rgba(255, 255, 255, 0.05)',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: 42,
+                                    height: 42,
+                                    borderRadius: 9,
+                                    background: coverUrl
+                                      ? `url(${coverUrl}) center/cover`
+                                      : t.coverGradient,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {isCur && isPlaying ? (
+                                    <Pause size={16} color="#fff" />
+                                  ) : (
+                                    !coverUrl && <Music2 size={16} color="#fff" />
+                                  )}
+                                </div>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div
+                                    style={{
+                                      fontWeight: 700,
+                                      fontSize: 13.5,
+                                      color: isCur ? 'var(--accent)' : '#fff',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {t.title}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: 12,
+                                      color: 'var(--text-muted)',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {t.artist} • {formatTime(t.duration)}
+                                  </div>
+                                </div>
+                                <button
+                                  className="icon-btn"
+                                  title={isMyFav ? 'Убрать из моих любимых' : 'Добавить в мои любимые'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleFavorite(t.hash);
+                                  }}
+                                  style={{ color: isMyFav ? '#ff4d6d' : 'var(--text-muted)' }}
+                                >
+                                  <Heart size={16} fill={isMyFav ? '#ff4d6d' : 'none'} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedUserProfile.playlists.length > 0 && (
+                      <div className="panel-card">
+                        <h3 style={{ margin: '0 0 12px', fontSize: 15 }}>
+                          Плейлисты ({selectedUserProfile.playlists.length})
+                        </h3>
+                        <div className="grid-2">
+                          {selectedUserProfile.playlists.map((pl) => (
+                            <div
+                              key={pl.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                padding: '10px 12px',
+                                borderRadius: 12,
+                                background: 'rgba(255,255,255,0.03)',
+                                border: '1px solid rgba(255,255,255,0.06)',
+                              }}
+                            >
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: 13.5 }}>{pl.name}</div>
+                                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                  Треков: {pl.trackHashes.length}
+                                </div>
+                              </div>
+                              <button
+                                className="btn-secondary"
+                                style={{ padding: '6px 10px', fontSize: 12 }}
+                                onClick={() => handlePlayPlaylist(pl, false)}
+                              >
+                                <Play size={13} /> Слушать
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()
+            )}
           </>
         )}
 
