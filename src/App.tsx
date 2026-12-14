@@ -227,7 +227,8 @@ export default function App() {
   const [tsAuthKeyInput, setTsAuthKeyInput] = useState('');
   const [tsAuthKeyInfo, setTsAuthKeyInfo] = useState<{ hasKey: boolean; masked: string }>({ hasKey: false, masked: '' });
 
-  // Admin Panel state (only for admin user: injAst)
+  // Admin Panel state (only for admin users)
+  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'users' | 'content' | 'access' | 'logs'>('overview');
   const [adminOverview, setAdminOverview] = useState<{
     stats: {
       usersCount: number;
@@ -236,12 +237,46 @@ export default function App() {
       onlinePeers: number;
       activeRoomsCount: number;
       onlineClusterNodes: number;
+      artistsCount?: number;
+      coversCount?: number;
+      orphanCoversCount?: number;
     };
-    users: Array<AuthUser & { sessionsCount: number }>;
+    users: Array<
+      AuthUser & {
+        sessionsCount: number;
+        uploadsCount?: number;
+        isSuperAdmin?: boolean;
+        canUpload?: boolean;
+        chatMuted?: boolean;
+      }
+    >;
     rooms: Array<{ code: string; name: string; membersCount: number; hasPassword: boolean; isPrivate: boolean; isPlaying: boolean }>;
+    artists?: Array<{ id: string; name: string; vibe: string; tracksCount: number }>;
+    duplicates?: Array<{
+      key: string;
+      items: Array<{ hash: string; title: string; artist: string; size: number; duration: number; uploadedByName?: string | null }>;
+    }>;
+    config?: {
+      registrationMode: 'open' | 'invite' | 'closed';
+      invites: Array<{ code: string; note: string; maxUses: number; usedCount: number; createdAt: number; createdBy: string }>;
+    };
+    logs?: Array<{ id: string; ts: number; level: string; message: string }>;
+    trackUploaders?: Record<string, { uploadedBy: string; uploadedByName: string }>;
   } | null>(null);
   const [adminBroadcastInput, setAdminBroadcastInput] = useState('');
   const [adminTrackSearch, setAdminTrackSearch] = useState('');
+  const [adminEditTrack, setAdminEditTrack] = useState<{
+    hash: string;
+    title: string;
+    artist: string;
+    vibe: Exclude<VibeId, 'all'>;
+    coverDataUrl?: string;
+  } | null>(null);
+  const [adminMergeSourceId, setAdminMergeSourceId] = useState('');
+  const [adminMergeTargetId, setAdminMergeTargetId] = useState('');
+  const [adminInviteNote, setAdminInviteNote] = useState('');
+  const [adminInviteMaxUses, setAdminInviteMaxUses] = useState(1);
+  const adminBackupInputRef = useRef<HTMLInputElement | null>(null);
   const [adminBusy, setAdminBusy] = useState(false);
 
   const loadAdminOverview = useCallback(async () => {
@@ -4806,9 +4841,46 @@ export default function App() {
           </>
         )}
 
-        {/* TAB: ADMIN PANEL (injAst only) */}
+        {/* TAB: ADMIN PANEL (admins only) */}
         {tab === 'admin' && authUser?.isAdmin && (
           <>
+            <input
+              ref={adminBackupInputRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                if (!window.confirm(`Восстановить базу данных из файла «${f.name}»?`)) return;
+                setAdminBusy(true);
+                try {
+                  const text = await f.text();
+                  const parsed = JSON.parse(text);
+                  const res = await fetch('/api/admin/restore', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${authToken}`,
+                    },
+                    body: JSON.stringify(parsed),
+                  });
+                  const data = await res.json();
+                  if (res.ok) {
+                    showToast('✅ База данных восстановлена из бэкапа!');
+                    loadAdminOverview();
+                  } else {
+                    showToast(data?.error || 'Ошибка восстановления бэкапа');
+                  }
+                } catch {
+                  showToast('Некорректный JSON-файл бэкапа');
+                } finally {
+                  setAdminBusy(false);
+                }
+              }}
+            />
+
             <div className="section-header">
               <div>
                 <span className="editorial-tag">👑 ADMIN CONTROL</span>
@@ -4819,269 +4891,582 @@ export default function App() {
               </button>
             </div>
 
-            {adminOverview && (
-              <div className="grid-2" style={{ marginBottom: 16 }}>
-                <div className="panel-card">
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Пользователи / Пиры онлайн</span>
-                  <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--accent)' }}>
-                    {adminOverview.stats.usersCount} акк. • {adminOverview.stats.onlinePeers} онлайн
-                  </div>
-                </div>
-                <div className="panel-card">
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Библиотека сервера / Кластер</span>
-                  <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--mint)' }}>
-                    {adminOverview.stats.tracksCount} трек. ({formatBytes(adminOverview.stats.totalLibraryBytes)}) • {adminOverview.stats.onlineClusterNodes} узл.
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Global Announcement */}
-            <div className="panel-card" style={{ marginBottom: 16 }}>
-              <h3 style={{ marginBottom: 10 }}>📢 Объявление всем устройствам</h3>
-              <div className="row" style={{ gap: 8 }}>
-                <input
-                  className="input"
-                  style={{ flex: 1 }}
-                  placeholder="Напиши сообщение — оно сразу всплывёт на всех ПК, телефонах и ТВ..."
-                  value={adminBroadcastInput}
-                  onChange={(e) => setAdminBroadcastInput(e.target.value)}
-                />
+            {/* Sub-navigation tabs inside Admin Panel */}
+            <div className="row" style={{ gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+              {(
+                [
+                  { id: 'overview', label: '📊 Обзор и сервер' },
+                  { id: 'users', label: `👥 Пользователи (${adminOverview?.users.length || 0})` },
+                  { id: 'content', label: `🎵 Треки и авторы (${tracks.length})` },
+                  { id: 'access', label: '🔑 Регистрация и инвайты' },
+                  { id: 'logs', label: `📜 Логи (${adminOverview?.logs?.length || 0})` },
+                ] as const
+              ).map((st) => (
                 <button
-                  className="btn-primary"
-                  disabled={!adminBroadcastInput.trim() || adminBusy}
-                  onClick={async () => {
-                    setAdminBusy(true);
-                    try {
-                      const res = await fetch('/api/admin/broadcast', {
-                        method: 'POST',
-                        headers: {
-                          'Content-Type': 'application/json',
-                          Authorization: `Bearer ${authToken}`,
-                        },
-                        body: JSON.stringify({ message: adminBroadcastInput.trim() }),
-                      });
-                      const data = await res.json();
-                      if (res.ok) {
-                        setAdminBroadcastInput('');
-                        showToast(`Отправлено устройствам: ${data.delivered}`);
-                      }
-                    } finally {
-                      setAdminBusy(false);
-                    }
-                  }}
+                  key={st.id}
+                  className={adminSubTab === st.id ? 'btn-primary' : 'btn-secondary'}
+                  style={{ padding: '7px 13px', fontSize: 12.5 }}
+                  onClick={() => setAdminSubTab(st.id)}
                 >
-                  Отправить всем
+                  {st.label}
                 </button>
-              </div>
+              ))}
             </div>
 
-            {/* Users management */}
-            <div className="panel-card" style={{ marginBottom: 16 }}>
-              <h3 style={{ marginBottom: 10 }}>👥 Пользователи ({adminOverview?.users.length || 0})</h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {(adminOverview?.users || []).map((u) => (
-                  <div
-                    key={u.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 10,
-                      flexWrap: 'wrap',
-                      padding: '10px 12px',
-                      borderRadius: 12,
-                      background: u.isAdmin ? 'rgba(251,191,36,0.08)' : u.isBanned ? 'rgba(239,68,68,0.1)' : 'rgba(255,255,255,0.03)',
-                      border: '1px solid var(--border)',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                        {u.isAdmin ? '👑 ' : u.isBanned ? '🚫 ' : ''}
-                        {u.displayName} <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>@{u.username}</span>
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                        Активных сеансов: {u.sessionsCount} {u.isBanned ? '• Заблокирован' : ''}
+            {/* SUB-TAB 1: OVERVIEW, BROADCAST, ROOMS, CLUSTER, CLEANUP, BACKUP */}
+            {adminSubTab === 'overview' && (
+              <>
+                {adminOverview && (
+                  <div className="grid-2" style={{ marginBottom: 16 }}>
+                    <div className="panel-card">
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Пользователи / Пиры онлайн</span>
+                      <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--accent)' }}>
+                        {adminOverview.stats.usersCount} акк. • {adminOverview.stats.onlinePeers} онлайн
                       </div>
                     </div>
-                    {!u.isAdmin && (
-                      <div className="row" style={{ gap: 6 }}>
-                        <button
-                          className="btn-secondary"
-                          style={{ padding: '5px 10px', fontSize: 11.5 }}
-                          disabled={adminBusy}
-                          onClick={async () => {
-                            setAdminBusy(true);
-                            try {
-                              await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/kick`, {
-                                method: 'POST',
-                                headers: { Authorization: `Bearer ${authToken}` },
-                              });
-                              showToast(`Сеансы @${u.username} завершены`);
-                              loadAdminOverview();
-                            } finally {
-                              setAdminBusy(false);
-                            }
-                          }}
-                        >
-                          Выкинуть
-                        </button>
-                        <button
-                          className="btn-secondary"
-                          style={{ padding: '5px 10px', fontSize: 11.5 }}
-                          disabled={adminBusy}
-                          onClick={async () => {
-                            setAdminBusy(true);
-                            try {
-                              await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, {
-                                method: 'POST',
-                                headers: { Authorization: `Bearer ${authToken}` },
-                              });
-                              showToast(u.isBanned ? `@${u.username} разблокирован` : `@${u.username} заблокирован`);
-                              loadAdminOverview();
-                            } finally {
-                              setAdminBusy(false);
-                            }
-                          }}
-                        >
-                          {u.isBanned ? 'Разбан' : 'Бан'}
-                        </button>
-                        <button
-                          className="btn-secondary btn-danger"
-                          style={{ padding: '5px 10px', fontSize: 11.5 }}
-                          disabled={adminBusy}
-                          onClick={async () => {
-                            if (!window.confirm(`Удалить аккаунт @${u.username}?`)) return;
-                            setAdminBusy(true);
-                            try {
-                              await fetch(`/api/admin/users/${encodeURIComponent(u.id)}`, {
-                                method: 'DELETE',
-                                headers: { Authorization: `Bearer ${authToken}` },
-                              });
-                              showToast(`Аккаунт @${u.username} удалён`);
-                              loadAdminOverview();
-                            } finally {
-                              setAdminBusy(false);
-                            }
-                          }}
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                    <div className="panel-card">
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Библиотека / Кластер / Обложки</span>
+                      <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--mint)' }}>
+                        {adminOverview.stats.tracksCount} трек. ({formatBytes(adminOverview.stats.totalLibraryBytes)}) •{' '}
+                        {adminOverview.stats.onlineClusterNodes} узл.
                       </div>
-                    )}
+                    </div>
                   </div>
-                ))}
-              </div>
-            </div>
+                )}
 
-            {/* Active Rooms moderation */}
-            {adminOverview && adminOverview.rooms.length > 0 && (
-              <div className="panel-card" style={{ marginBottom: 16 }}>
-                <h3 style={{ marginBottom: 10 }}>🎧 Активные комнаты ({adminOverview.rooms.length})</h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {adminOverview.rooms.map((r) => (
+                {/* Global Announcement */}
+                <div className="panel-card" style={{ marginBottom: 16 }}>
+                  <h3 style={{ marginBottom: 10 }}>📢 Объявление всем устройствам</h3>
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1 }}
+                      placeholder="Напиши сообщение — оно сразу всплывёт на всех ПК, телефонах и ТВ..."
+                      value={adminBroadcastInput}
+                      onChange={(e) => setAdminBroadcastInput(e.target.value)}
+                    />
+                    <button
+                      className="btn-primary"
+                      disabled={!adminBroadcastInput.trim() || adminBusy}
+                      onClick={async () => {
+                        setAdminBusy(true);
+                        try {
+                          const res = await fetch('/api/admin/broadcast', {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              Authorization: `Bearer ${authToken}`,
+                            },
+                            body: JSON.stringify({ message: adminBroadcastInput.trim() }),
+                          });
+                          const data = await res.json();
+                          if (res.ok) {
+                            setAdminBroadcastInput('');
+                            showToast(`Отправлено устройствам: ${data.delivered}`);
+                          }
+                        } finally {
+                          setAdminBusy(false);
+                        }
+                      }}
+                    >
+                      Отправить всем
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cluster Force Update + Garbage Cleanup + Backup/Restore */}
+                <div className="panel-card" style={{ marginBottom: 16 }}>
+                  <h3 style={{ marginBottom: 12 }}>🛠️ Обслуживание сервера и кластера</h3>
+                  <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn-primary"
+                      disabled={adminBusy}
+                      onClick={async () => {
+                        setAdminBusy(true);
+                        try {
+                          const res = await fetch('/api/admin/cluster/force-update', {
+                            method: 'POST',
+                            headers: { Authorization: `Bearer ${authToken}` },
+                          });
+                          const d = await res.json();
+                          if (res.ok) {
+                            showToast(`⬆️ Команда обновления отправлена узлам кластера (${d.notifiedNodes})`);
+                            loadAdminOverview();
+                          }
+                        } finally {
+                          setAdminBusy(false);
+                        }
+                      }}
+                    >
+                      ⬆️ Обновить все ПК кластера
+                    </button>
+
+                    <button
+                      className="btn-secondary"
+                      disabled={adminBusy}
+                      onClick={async () => {
+                        setAdminBusy(true);
+                        try {
+                          const res = await fetch('/api/admin/cleanup', {
+                            method: 'POST',
+                            headers: { Authorization: `Bearer ${authToken}` },
+                          });
+                          const d = await res.json();
+                          if (res.ok) {
+                            showToast(
+                              `🧹 Очищено: обложек ${d.removedOrphanCovers}, файлов ${d.removedOrphanFiles}, битых ${d.removedBrokenTracks}`
+                            );
+                            loadAdminOverview();
+                          }
+                        } finally {
+                          setAdminBusy(false);
+                        }
+                      }}
+                    >
+                      🧹 Очистить мусор ({adminOverview?.stats.orphanCoversCount || 0} лишн. обложек)
+                    </button>
+
+                    <button
+                      className="btn-secondary"
+                      disabled={adminBusy}
+                      onClick={async () => {
+                        try {
+                          const res = await fetch('/api/admin/backup', {
+                            headers: { Authorization: `Bearer ${authToken}` },
+                          });
+                          if (!res.ok) return showToast('Ошибка скачивания бэкапа');
+                          const blob = await res.blob();
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `seedwave-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          showToast('💾 Бэкап базы данных скачан');
+                        } catch {
+                          showToast('Не удалось скачать бэкап');
+                        }
+                      }}
+                    >
+                      💾 Скачать бэкап базы
+                    </button>
+
+                    <button
+                      className="btn-secondary"
+                      disabled={adminBusy}
+                      onClick={() => adminBackupInputRef.current?.click()}
+                    >
+                      📥 Восстановить из бэкапа
+                    </button>
+                  </div>
+                </div>
+
+                {/* Active Rooms moderation */}
+                <div className="panel-card">
+                  <h3 style={{ marginBottom: 10 }}>🎧 Активные комнаты ({adminOverview?.rooms.length || 0})</h3>
+                  {!adminOverview || adminOverview.rooms.length === 0 ? (
+                    <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Сейчас нет активных комнат</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {adminOverview.rooms.map((r) => (
+                        <div
+                          key={r.code}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '10px 12px',
+                            borderRadius: 12,
+                            background: 'rgba(255,255,255,0.03)',
+                            border: '1px solid var(--border)',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                              {r.name} ({r.code}) {r.isPrivate ? '🔒 Приватная' : ''}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                              Участников: {r.membersCount} • {r.isPlaying ? 'Играет' : 'На паузе'}
+                            </div>
+                          </div>
+                          <button
+                            className="btn-secondary btn-danger"
+                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            disabled={adminBusy}
+                            onClick={async () => {
+                              setAdminBusy(true);
+                              try {
+                                await fetch(`/api/admin/rooms/${encodeURIComponent(r.code)}`, {
+                                  method: 'DELETE',
+                                  headers: { Authorization: `Bearer ${authToken}` },
+                                });
+                                showToast(`Комната ${r.code} закрыта`);
+                                loadAdminOverview();
+                              } finally {
+                                setAdminBusy(false);
+                              }
+                            }}
+                          >
+                            Закрыть комнату
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* SUB-TAB 2: USERS MANAGEMENT (roles, reset password, upload ban, chat mute, bulk delete uploads, kick, ban, delete) */}
+            {adminSubTab === 'users' && (
+              <div className="panel-card">
+                <h3 style={{ marginBottom: 12 }}>👥 Управление пользователями ({adminOverview?.users.length || 0})</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {(adminOverview?.users || []).map((u) => (
                     <div
-                      key={r.code}
+                      key={u.id}
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
-                        padding: '10px 12px',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                        padding: '12px 14px',
                         borderRadius: 12,
-                        background: 'rgba(255,255,255,0.03)',
+                        background: u.isAdmin
+                          ? 'rgba(251,191,36,0.08)'
+                          : u.isBanned
+                          ? 'rgba(239,68,68,0.1)'
+                          : 'rgba(255,255,255,0.03)',
                         border: '1px solid var(--border)',
                       }}
                     >
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                          {r.name} ({r.code}) {r.isPrivate ? '🔒 Приватная' : ''}
+                        <div style={{ fontWeight: 700, fontSize: 14 }}>
+                          {u.isAdmin ? '👑 ' : u.isBanned ? '🚫 ' : ''}
+                          {u.displayName}{' '}
+                          <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>@{u.username}</span>
                         </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                          Участников: {r.membersCount} • {r.isPlaying ? 'Играет' : 'На паузе'}
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                          Сеансов: {u.sessionsCount} • Загружено треков: <b>{u.uploadsCount || 0}</b>
+                          {u.canUpload === false ? ' • ⛔ Загрузка запрещена' : ''}
+                          {u.chatMuted ? ' • 🔇 Мут чата' : ''}
+                          {u.isBanned ? ' • 🚫 Заблокирован' : ''}
                         </div>
                       </div>
-                      <button
-                        className="btn-secondary btn-danger"
-                        style={{ padding: '6px 12px', fontSize: 12 }}
-                        disabled={adminBusy}
-                        onClick={async () => {
-                          setAdminBusy(true);
-                          try {
-                            await fetch(`/api/admin/rooms/${encodeURIComponent(r.code)}`, {
-                              method: 'DELETE',
-                              headers: { Authorization: `Bearer ${authToken}` },
-                            });
-                            showToast(`Комната ${r.code} закрыта`);
-                            loadAdminOverview();
-                          } finally {
-                            setAdminBusy(false);
-                          }
-                        }}
-                      >
-                        Закрыть комнату
-                      </button>
+
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '5px 9px', fontSize: 11.5 }}
+                          onClick={() => openUserProfile(u.id)}
+                        >
+                          Профиль
+                        </button>
+
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '5px 9px', fontSize: 11.5 }}
+                          disabled={adminBusy}
+                          onClick={async () => {
+                            const np = window.prompt(`Задать новый временный пароль для @${u.username} (мин. 4 символа):`);
+                            if (!np || np.trim().length < 4) return;
+                            setAdminBusy(true);
+                            try {
+                              const res = await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/reset-password`, {
+                                method: 'POST',
+                                headers: {
+                                  'Content-Type': 'application/json',
+                                  Authorization: `Bearer ${authToken}`,
+                                },
+                                body: JSON.stringify({ password: np.trim() }),
+                              });
+                              if (res.ok) {
+                                showToast(`🔑 Пароль @${u.username} сброшен`);
+                                loadAdminOverview();
+                              }
+                            } finally {
+                              setAdminBusy(false);
+                            }
+                          }}
+                        >
+                          🔑 Пароль
+                        </button>
+
+                        {!u.isSuperAdmin && (
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '5px 9px', fontSize: 11.5 }}
+                            disabled={adminBusy}
+                            onClick={async () => {
+                              setAdminBusy(true);
+                              try {
+                                const res = await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/role`, {
+                                  method: 'POST',
+                                  headers: { Authorization: `Bearer ${authToken}` },
+                                });
+                                if (res.ok) {
+                                  showToast(u.isAdmin ? `Права админа сняты у @${u.username}` : `👑 @${u.username} назначен админом`);
+                                  loadAdminOverview();
+                                }
+                              } finally {
+                                setAdminBusy(false);
+                              }
+                            }}
+                          >
+                            {u.isAdmin ? 'Снять админа' : '👑 Сделать админом'}
+                          </button>
+                        )}
+
+                        {!u.isAdmin && (
+                          <>
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: '5px 9px', fontSize: 11.5 }}
+                              disabled={adminBusy}
+                              onClick={async () => {
+                                setAdminBusy(true);
+                                try {
+                                  await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/permissions`, {
+                                    method: 'POST',
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                      Authorization: `Bearer ${authToken}`,
+                                    },
+                                    body: JSON.stringify({ canUpload: u.canUpload === false }),
+                                  });
+                                  showToast(
+                                    u.canUpload === false
+                                      ? `Загрузка треков разрешена для @${u.username}`
+                                      : `Загрузка треков запрещена для @${u.username}`
+                                  );
+                                  loadAdminOverview();
+                                } finally {
+                                  setAdminBusy(false);
+                                }
+                              }}
+                            >
+                              {u.canUpload === false ? 'Разрешить залив' : 'Запретить залив'}
+                            </button>
+
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: '5px 9px', fontSize: 11.5 }}
+                              disabled={adminBusy}
+                              onClick={async () => {
+                                setAdminBusy(true);
+                                try {
+                                  await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/permissions`, {
+                                    method: 'POST',
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                      Authorization: `Bearer ${authToken}`,
+                                    },
+                                    body: JSON.stringify({ chatMuted: !u.chatMuted }),
+                                  });
+                                  showToast(u.chatMuted ? `Мут чата снят с @${u.username}` : `🔇 @${u.username} замучен в чате`);
+                                  loadAdminOverview();
+                                } finally {
+                                  setAdminBusy(false);
+                                }
+                              }}
+                            >
+                              {u.chatMuted ? 'Размут чата' : '🔇 Мут чата'}
+                            </button>
+
+                            {(u.uploadsCount || 0) > 0 && (
+                              <button
+                                className="btn-secondary btn-danger"
+                                style={{ padding: '5px 9px', fontSize: 11.5 }}
+                                disabled={adminBusy}
+                                onClick={async () => {
+                                  if (
+                                    !window.confirm(
+                                      `Удалить ВСЕ треки (${u.uploadsCount}), загруженные @${u.username}, со всех серверов?`
+                                    )
+                                  )
+                                    return;
+                                  setAdminBusy(true);
+                                  try {
+                                    const res = await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/tracks`, {
+                                      method: 'DELETE',
+                                      headers: { Authorization: `Bearer ${authToken}` },
+                                    });
+                                    const d = await res.json();
+                                    if (res.ok) {
+                                      showToast(`🗑️ Удалено треков: ${d.deletedCount}`);
+                                      loadAdminOverview();
+                                    }
+                                  } finally {
+                                    setAdminBusy(false);
+                                  }
+                                }}
+                              >
+                                Удалить треки ({u.uploadsCount})
+                              </button>
+                            )}
+
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: '5px 9px', fontSize: 11.5 }}
+                              disabled={adminBusy}
+                              onClick={async () => {
+                                setAdminBusy(true);
+                                try {
+                                  await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/kick`, {
+                                    method: 'POST',
+                                    headers: { Authorization: `Bearer ${authToken}` },
+                                  });
+                                  showToast(`Сеансы @${u.username} завершены`);
+                                  loadAdminOverview();
+                                } finally {
+                                  setAdminBusy(false);
+                                }
+                              }}
+                            >
+                              Кик
+                            </button>
+
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: '5px 9px', fontSize: 11.5 }}
+                              disabled={adminBusy}
+                              onClick={async () => {
+                                setAdminBusy(true);
+                                try {
+                                  await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, {
+                                    method: 'POST',
+                                    headers: { Authorization: `Bearer ${authToken}` },
+                                  });
+                                  showToast(u.isBanned ? `@${u.username} разблокирован` : `@${u.username} заблокирован`);
+                                  loadAdminOverview();
+                                } finally {
+                                  setAdminBusy(false);
+                                }
+                              }}
+                            >
+                              {u.isBanned ? 'Разбан' : 'Бан'}
+                            </button>
+
+                            <button
+                              className="btn-secondary btn-danger"
+                              style={{ padding: '5px 9px', fontSize: 11.5 }}
+                              disabled={adminBusy}
+                              onClick={async () => {
+                                if (!window.confirm(`Удалить аккаунт @${u.username}?`)) return;
+                                setAdminBusy(true);
+                                try {
+                                  await fetch(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+                                    method: 'DELETE',
+                                    headers: { Authorization: `Bearer ${authToken}` },
+                                  });
+                                  showToast(`Аккаунт @${u.username} удалён`);
+                                  loadAdminOverview();
+                                } finally {
+                                  setAdminBusy(false);
+                                }
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            {/* Server Library Tracks deletion */}
-            <div className="panel-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-                <h3>🎵 Треки на сервере ({tracks.length})</h3>
-                <input
-                  className="input"
-                  style={{ maxWidth: 260 }}
-                  placeholder="Поиск трека для удаления..."
-                  value={adminTrackSearch}
-                  onChange={(e) => setAdminTrackSearch(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 320, overflowY: 'auto' }}>
-                {tracks
-                  .filter(
-                    (t) =>
-                      !adminTrackSearch.trim() ||
-                      `${t.title} ${t.artist}`.toLowerCase().includes(adminTrackSearch.trim().toLowerCase())
-                  )
-                  .map((t) => (
-                    <div
-                      key={t.hash}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '8px 10px',
-                        borderRadius: 10,
-                        background: 'rgba(255,255,255,0.03)',
-                        border: '1px solid var(--border)',
-                        gap: 10,
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {t.title}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                          {t.artist} • {formatBytes(t.size)}
-                        </div>
-                      </div>
+            {/* SUB-TAB 3: TRACKS EDIT/DELETE + DUPLICATES + ARTISTS MERGE */}
+            {adminSubTab === 'content' && (
+              <>
+                {/* Inline Track Metadata & Cover Editor */}
+                {adminEditTrack && (
+                  <div
+                    className="panel-card"
+                    style={{
+                      marginBottom: 16,
+                      border: '1px solid rgba(255, 77, 26, 0.5)',
+                      background: 'rgba(255, 77, 26, 0.08)',
+                    }}
+                  >
+                    <h3 style={{ marginBottom: 10 }}>✏️ Редактирование трека</h3>
+                    <div className="grid-2" style={{ gap: 10, marginBottom: 10 }}>
+                      <input
+                        className="input"
+                        placeholder="Название трека"
+                        value={adminEditTrack.title}
+                        onChange={(e) => setAdminEditTrack({ ...adminEditTrack, title: e.target.value })}
+                      />
+                      <input
+                        className="input"
+                        placeholder="Исполнитель"
+                        value={adminEditTrack.artist}
+                        onChange={(e) => setAdminEditTrack({ ...adminEditTrack, artist: e.target.value })}
+                      />
+                    </div>
+                    <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                      <select
+                        className="input"
+                        style={{ maxWidth: 180 }}
+                        value={adminEditTrack.vibe}
+                        onChange={(e) =>
+                          setAdminEditTrack({ ...adminEditTrack, vibe: e.target.value as Exclude<VibeId, 'all'> })
+                        }
+                      >
+                        {VIBES.filter((v) => v.id !== 'all').map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.emoji} {v.label}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="btn-secondary" style={{ cursor: 'pointer', fontSize: 12 }}>
+                        🎨 Заменить обложку
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            try {
+                              const dataUrl = await compressImageToDataUrl(f, 512, 0.8);
+                              setAdminEditTrack((prev) => (prev ? { ...prev, coverDataUrl: dataUrl } : prev));
+                              showToast('Обложка готова — нажми «Сохранить»');
+                            } catch {
+                              showToast('Не удалось обработать обложку');
+                            }
+                          }}
+                        />
+                      </label>
+                      {adminEditTrack.coverDataUrl && (
+                        <span style={{ fontSize: 12, color: '#4ade80' }}>✓ Новая обложка выбрана</span>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: 8 }}>
                       <button
-                        className="btn-secondary btn-danger"
-                        style={{ padding: '5px 10px', fontSize: 11.5, flexShrink: 0 }}
+                        className="btn-primary"
                         disabled={adminBusy}
                         onClick={async () => {
-                          if (!window.confirm(`Удалить «${t.artist} — ${t.title}» со всех серверов кластера?`)) return;
                           setAdminBusy(true);
                           try {
-                            const res = await fetch(`/api/library/${encodeURIComponent(t.hash)}`, {
-                              method: 'DELETE',
-                              headers: { Authorization: `Bearer ${authToken}` },
+                            const res = await fetch(`/api/admin/tracks/${encodeURIComponent(adminEditTrack.hash)}`, {
+                              method: 'PATCH',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${authToken}`,
+                              },
+                              body: JSON.stringify({
+                                title: adminEditTrack.title,
+                                artist: adminEditTrack.artist,
+                                vibe: adminEditTrack.vibe,
+                                coverDataUrl: adminEditTrack.coverDataUrl,
+                              }),
                             });
                             if (res.ok) {
-                              engineRef.current?.removeSeed(t.hash);
-                              showToast(`🗑️ Трек «${t.title}» удалён со всех серверов`);
+                              showToast('✅ Трек обновлён на всех серверах');
+                              setAdminEditTrack(null);
                               loadAdminOverview();
                             }
                           } finally {
@@ -5089,12 +5474,453 @@ export default function App() {
                           }
                         }}
                       >
-                        <Trash2 size={12} /> Удалить
+                        Сохранить изменения
+                      </button>
+                      <button className="btn-secondary" onClick={() => setAdminEditTrack(null)}>
+                        Отмена
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {/* Duplicates finder */}
+                {adminOverview?.duplicates && adminOverview.duplicates.length > 0 && (
+                  <div className="panel-card" style={{ marginBottom: 16 }}>
+                    <h3 style={{ marginBottom: 10 }}>⚠️ Найденные дубликаты ({adminOverview.duplicates.length} групп)</h3>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {adminOverview.duplicates.map((grp) => (
+                        <div
+                          key={grp.key}
+                          style={{
+                            padding: 10,
+                            borderRadius: 10,
+                            background: 'rgba(245,158,11,0.08)',
+                            border: '1px solid rgba(245,158,11,0.35)',
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
+                            {grp.items[0].artist} — {grp.items[0].title} ({grp.items.length} копии)
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {grp.items.map((it) => (
+                              <div
+                                key={it.hash}
+                                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}
+                              >
+                                <span>
+                                  #{it.hash.slice(0, 7)} • {formatBytes(it.size)} • {formatTime(it.duration)}
+                                  {it.uploadedByName ? ` • ${it.uploadedByName}` : ''}
+                                </span>
+                                <button
+                                  className="btn-secondary btn-danger"
+                                  style={{ padding: '3px 8px', fontSize: 11 }}
+                                  disabled={adminBusy}
+                                  onClick={async () => {
+                                    setAdminBusy(true);
+                                    try {
+                                      const res = await fetch(`/api/library/${encodeURIComponent(it.hash)}`, {
+                                        method: 'DELETE',
+                                        headers: { Authorization: `Bearer ${authToken}` },
+                                      });
+                                      if (res.ok) {
+                                        engineRef.current?.removeSeed(it.hash);
+                                        showToast('Дубликат удалён со всех серверов');
+                                        loadAdminOverview();
+                                      }
+                                    } finally {
+                                      setAdminBusy(false);
+                                    }
+                                  }}
+                                >
+                                  Удалить копию
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Artists merge & delete */}
+                {adminOverview?.artists && adminOverview.artists.length > 0 && (
+                  <div className="panel-card" style={{ marginBottom: 16 }}>
+                    <h3 style={{ marginBottom: 10 }}>🎤 Авторы и объединение дубликатов ({adminOverview.artists.length})</h3>
+                    {adminOverview.artists.length >= 2 && (
+                      <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                        <select
+                          className="input"
+                          style={{ flex: 1, minWidth: 160 }}
+                          value={adminMergeSourceId}
+                          onChange={(e) => setAdminMergeSourceId(e.target.value)}
+                        >
+                          <option value="">Кого объединить (удалится)...</option>
+                          {adminOverview.artists.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} ({a.tracksCount} тр.)
+                            </option>
+                          ))}
+                        </select>
+                        <span style={{ color: 'var(--text-muted)' }}>→</span>
+                        <select
+                          className="input"
+                          style={{ flex: 1, minWidth: 160 }}
+                          value={adminMergeTargetId}
+                          onChange={(e) => setAdminMergeTargetId(e.target.value)}
+                        >
+                          <option value="">В какого автора (останется)...</option>
+                          {adminOverview.artists.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} ({a.tracksCount} тр.)
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="btn-primary"
+                          disabled={!adminMergeSourceId || !adminMergeTargetId || adminMergeSourceId === adminMergeTargetId || adminBusy}
+                          onClick={async () => {
+                            setAdminBusy(true);
+                            try {
+                              const res = await fetch('/api/admin/artists/merge', {
+                                method: 'POST',
+                                headers: {
+                                  'Content-Type': 'application/json',
+                                  Authorization: `Bearer ${authToken}`,
+                                },
+                                body: JSON.stringify({ sourceId: adminMergeSourceId, targetId: adminMergeTargetId }),
+                              });
+                              const d = await res.json();
+                              if (res.ok) {
+                                showToast(`✅ Авторы объединены (перенесено треков: ${d.updatedTracks})`);
+                                setAdminMergeSourceId('');
+                                setAdminMergeTargetId('');
+                                loadAdminOverview();
+                              }
+                            } finally {
+                              setAdminBusy(false);
+                            }
+                          }}
+                        >
+                          Объединить
+                        </button>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {adminOverview.artists.map((a) => (
+                        <div
+                          key={a.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '5px 10px',
+                            borderRadius: 999,
+                            background: 'rgba(255,255,255,0.04)',
+                            border: '1px solid var(--border)',
+                            fontSize: 12,
+                          }}
+                        >
+                          <span>
+                            {a.name} ({a.tracksCount})
+                          </span>
+                          <button
+                            type="button"
+                            style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: 0 }}
+                            title="Удалить автора"
+                            onClick={async () => {
+                              if (!window.confirm(`Удалить автора «${a.name}»?`)) return;
+                              setAdminBusy(true);
+                              try {
+                                await fetch(`/api/admin/artists/${encodeURIComponent(a.id)}`, {
+                                  method: 'DELETE',
+                                  headers: { Authorization: `Bearer ${authToken}` },
+                                });
+                                showToast(`Автор «${a.name}» удалён`);
+                                loadAdminOverview();
+                              } finally {
+                                setAdminBusy(false);
+                              }
+                            }}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Server Library Tracks edit & deletion */}
+                <div className="panel-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
+                    <h3>🎵 Треки на сервере ({tracks.length})</h3>
+                    <input
+                      className="input"
+                      style={{ maxWidth: 260 }}
+                      placeholder="Поиск трека..."
+                      value={adminTrackSearch}
+                      onChange={(e) => setAdminTrackSearch(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 380, overflowY: 'auto' }}>
+                    {tracks
+                      .filter(
+                        (t) =>
+                          !adminTrackSearch.trim() ||
+                          `${t.title} ${t.artist}`.toLowerCase().includes(adminTrackSearch.trim().toLowerCase())
+                      )
+                      .map((t) => {
+                        const uploader = adminOverview?.trackUploaders?.[t.hash];
+                        return (
+                          <div
+                            key={t.hash}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              padding: '8px 10px',
+                              borderRadius: 10,
+                              background: 'rgba(255,255,255,0.03)',
+                              border: '1px solid var(--border)',
+                              gap: 10,
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {t.title}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                                {t.artist} • {formatBytes(t.size)}
+                                {uploader ? ` • Загрузил: ${uploader.uploadedByName}` : ''}
+                              </div>
+                            </div>
+                            <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                              <button
+                                className="btn-secondary"
+                                style={{ padding: '5px 9px', fontSize: 11.5 }}
+                                onClick={() =>
+                                  setAdminEditTrack({
+                                    hash: t.hash,
+                                    title: t.title,
+                                    artist: t.artist,
+                                    vibe: t.vibe || 'chill',
+                                  })
+                                }
+                              >
+                                ✏️ Изм.
+                              </button>
+                              <button
+                                className="btn-secondary btn-danger"
+                                style={{ padding: '5px 10px', fontSize: 11.5 }}
+                                disabled={adminBusy}
+                                onClick={async () => {
+                                  if (!window.confirm(`Удалить «${t.artist} — ${t.title}» со всех серверов кластера?`)) return;
+                                  setAdminBusy(true);
+                                  try {
+                                    const res = await fetch(`/api/library/${encodeURIComponent(t.hash)}`, {
+                                      method: 'DELETE',
+                                      headers: { Authorization: `Bearer ${authToken}` },
+                                    });
+                                    if (res.ok) {
+                                      engineRef.current?.removeSeed(t.hash);
+                                      showToast(`🗑️ Трек «${t.title}» удалён со всех серверов`);
+                                      loadAdminOverview();
+                                    }
+                                  } finally {
+                                    setAdminBusy(false);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={12} /> Удалить
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* SUB-TAB 4: REGISTRATION CONTROL & INVITE CODES */}
+            {adminSubTab === 'access' && (
+              <>
+                <div className="panel-card" style={{ marginBottom: 16 }}>
+                  <h3 style={{ marginBottom: 10 }}>🚪 Режим регистрации новых пользователей</h3>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    {(
+                      [
+                        { id: 'open', label: '🟢 Открытая для всех' },
+                        { id: 'invite', label: '🔑 Только по инвайт-коду' },
+                        { id: 'closed', label: '🔒 Закрыта полностью' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        className={adminOverview?.config?.registrationMode === m.id ? 'btn-primary' : 'btn-secondary'}
+                        disabled={adminBusy}
+                        onClick={async () => {
+                          setAdminBusy(true);
+                          try {
+                            const res = await fetch('/api/admin/config', {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${authToken}`,
+                              },
+                              body: JSON.stringify({ registrationMode: m.id }),
+                            });
+                            if (res.ok) {
+                              showToast(`Режим регистрации: ${m.label}`);
+                              loadAdminOverview();
+                            }
+                          } finally {
+                            setAdminBusy(false);
+                          }
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="panel-card">
+                  <h3 style={{ marginBottom: 10 }}>🎟️ Инвайт-коды приглашения</h3>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1, minWidth: 160 }}
+                      placeholder="Заметка (например: для Саши)"
+                      value={adminInviteNote}
+                      onChange={(e) => setAdminInviteNote(e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      type="number"
+                      min={0}
+                      max={1000}
+                      style={{ width: 120 }}
+                      title="Макс. использований (0 = безлимит)"
+                      value={adminInviteMaxUses}
+                      onChange={(e) => setAdminInviteMaxUses(Number(e.target.value) || 0)}
+                    />
+                    <button
+                      className="btn-primary"
+                      disabled={adminBusy}
+                      onClick={async () => {
+                        setAdminBusy(true);
+                        try {
+                          const res = await fetch('/api/admin/invites', {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              Authorization: `Bearer ${authToken}`,
+                            },
+                            body: JSON.stringify({ note: adminInviteNote, maxUses: adminInviteMaxUses }),
+                          });
+                          const d = await res.json();
+                          if (res.ok) {
+                            setAdminInviteNote('');
+                            showToast(`🎟️ Создан код: ${d.invite.code}`);
+                            loadAdminOverview();
+                          }
+                        } finally {
+                          setAdminBusy(false);
+                        }
+                      }}
+                    >
+                      + Создать код
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {(adminOverview?.config?.invites || []).length === 0 ? (
+                      <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Инвайт-кодов пока нет</div>
+                    ) : (
+                      (adminOverview?.config?.invites || []).map((inv) => (
+                        <div
+                          key={inv.code}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '8px 12px',
+                            borderRadius: 10,
+                            background: 'rgba(255,255,255,0.03)',
+                            border: '1px solid var(--border)',
+                            gap: 10,
+                          }}
+                        >
+                          <div>
+                            <code style={{ fontWeight: 800, color: 'var(--accent)', fontSize: 13.5 }}>{inv.code}</code>
+                            <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 8 }}>
+                              {inv.note ? `${inv.note} • ` : ''}Использован: {inv.usedCount}/{inv.maxUses || '∞'}
+                            </span>
+                          </div>
+                          <div className="row" style={{ gap: 6 }}>
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: '4px 9px', fontSize: 11.5 }}
+                              onClick={() => {
+                                navigator.clipboard?.writeText(inv.code);
+                                showToast(`Скопирован код ${inv.code}`);
+                              }}
+                            >
+                              Копировать
+                            </button>
+                            <button
+                              className="btn-secondary btn-danger"
+                              style={{ padding: '4px 9px', fontSize: 11.5 }}
+                              onClick={async () => {
+                                await fetch(`/api/admin/invites/${encodeURIComponent(inv.code)}`, {
+                                  method: 'DELETE',
+                                  headers: { Authorization: `Bearer ${authToken}` },
+                                });
+                                loadAdminOverview();
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* SUB-TAB 5: LIVE SERVER & CLUSTER LOGS */}
+            {adminSubTab === 'logs' && (
+              <div className="panel-card">
+                <h3 style={{ marginBottom: 10 }}>📜 Журнал событий сервера</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 460, overflowY: 'auto', fontFamily: 'monospace', fontSize: 12 }}>
+                  {(adminOverview?.logs || []).map((l) => (
+                    <div
+                      key={l.id}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        background:
+                          l.level === 'warn'
+                            ? 'rgba(245,158,11,0.1)'
+                            : l.level === 'error'
+                            ? 'rgba(239,68,68,0.12)'
+                            : 'rgba(255,255,255,0.03)',
+                        border: '1px solid var(--border)',
+                        color: l.level === 'warn' ? '#fbbf24' : l.level === 'error' ? '#f87171' : 'rgba(255,255,255,0.88)',
+                      }}
+                    >
+                      <span style={{ color: 'var(--text-muted)', marginRight: 8 }}>
+                        [{new Date(l.ts).toLocaleTimeString('ru-RU')}]
+                      </span>
+                      {l.message}
+                    </div>
                   ))}
+                </div>
               </div>
-            </div>
+            )}
           </>
         )}
       </main>

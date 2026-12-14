@@ -35,7 +35,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [registrationMode, setRegistrationMode] = useState<'open' | 'invite' | 'closed'>('open');
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    if (user) return;
+    fetch('/api/auth/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.registrationMode) setRegistrationMode(d.registrationMode);
+      })
+      .catch(() => {});
+  }, [user]);
   const [tvCode, setTvCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -149,7 +161,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const payload =
         mode === 'login'
           ? { username: username.trim(), password: password.trim() }
-          : { username: username.trim(), password: password.trim(), displayName: (displayName || username).trim() };
+          : {
+              username: username.trim(),
+              password: password.trim(),
+              displayName: (displayName || username).trim(),
+              inviteCode: inviteCode.trim() || undefined,
+            };
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -301,6 +318,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 onChange={(e) => setUsername(e.target.value)}
                 required
               />
+              {mode === 'register' && registrationMode === 'closed' && (
+                <div className="auth-error">
+                  Регистрация новых аккаунтов сейчас закрыта администратором
+                </div>
+              )}
+              {mode === 'register' && registrationMode === 'invite' && (
+                <input
+                  className="input"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="Инвайт-код от администратора (например SW-A1B2C3)"
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  required
+                />
+              )}
               {mode === 'register' && (
                 <input
                   className="input"
@@ -334,7 +368,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               {error && <div className="auth-error">{error}</div>}
 
-              <button type="submit" className="btn-primary full-width" disabled={loading}>
+              <button
+                type="submit"
+                className="btn-primary full-width"
+                disabled={loading || (mode === 'register' && registrationMode === 'closed')}
+              >
                 {loading
                   ? 'Подождите...'
                   : mode === 'login'
@@ -415,7 +453,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               {error && <div className="auth-error">{error}</div>}
 
-              <button type="submit" className="btn-primary full-width" disabled={loading}>
+              <button
+                type="submit"
+                className="btn-primary full-width"
+                disabled={loading || (mode === 'register' && registrationMode === 'closed')}
+              >
                 {savedMsg ? <Check size={15} /> : null}
                 {savedMsg ? 'Профиль сохранён!' : loading ? 'Сохранение...' : 'Сохранить профиль'}
               </button>

@@ -30,6 +30,7 @@ const FILES = {
   library: path.join(LIBRARY_DIR, 'tracks.json'),
   deletedTracks: path.join(DATA_DIR, 'deleted_tracks.json'),
   tailscaleKey: path.join(DATA_DIR, 'tailscale_key.json'),
+  adminConfig: path.join(DATA_DIR, 'admin_config.json'),
 };
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -84,6 +85,21 @@ let users = loadJson(FILES.users, []);
 let sessions = loadJson(FILES.sessions, {}); // token -> { userId, createdAt }
 let libraryTracks = loadJson(FILES.library, {}); // hash -> TrackMeta (persisted audio on disk)
 let deletedTracks = loadJson(FILES.deletedTracks, {}); // hash -> deletedAt timestamp (tombstones synced across cluster)
+let adminConfig = loadJson(FILES.adminConfig, { registrationMode: 'open', invites: [] });
+if (!adminConfig || typeof adminConfig !== 'object') adminConfig = { registrationMode: 'open', invites: [] };
+if (!Array.isArray(adminConfig.invites)) adminConfig.invites = [];
+
+const adminLogs = [];
+function pushAdminLog(level, message) {
+  adminLogs.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    ts: Date.now(),
+    level: level || 'info',
+    message: String(message || '').slice(0, 300),
+  });
+  if (adminLogs.length > 120) adminLogs.length = 120;
+}
+pushAdminLog('info', 'Сервер SeedWave v2.0 запущен');
 
 function purgeTrackLocally(rawHash, deletedAt = Date.now()) {
   const hash = safeTrackHash(rawHash);
@@ -196,8 +212,12 @@ function verifyPassword(password, salt, storedHex) {
 
 const ADMIN_USERNAMES = new Set(['injast']);
 
+function isSuperAdminUser(u) {
+  return Boolean(u && ADMIN_USERNAMES.has(String(u.username || '').toLowerCase()));
+}
+
 function isAdminUser(u) {
-  return Boolean(u && (u.role === 'admin' || ADMIN_USERNAMES.has(String(u.username || '').toLowerCase())));
+  return Boolean(u && (u.role === 'admin' || isSuperAdminUser(u)));
 }
 
 function publicUser(u) {
@@ -208,7 +228,10 @@ function publicUser(u) {
     bio: u.bio || '',
     avatarDataUrl: u.avatarDataUrl || undefined,
     isAdmin: isAdminUser(u),
+    isSuperAdmin: isSuperAdminUser(u),
     isBanned: Boolean(u.isBanned),
+    canUpload: u.canUpload !== false,
+    chatMuted: Boolean(u.chatMuted),
     createdAt: u.createdAt,
   };
 }
@@ -747,8 +770,16 @@ function handleClusterSocketMessage(ws, msg) {
     const purged = purgeTrackLocally(msg.hash, msg.deletedAt || Date.now());
     if (purged) {
       console.log(`🗑️ [Cluster] Purged deleted track ${msg.hash} (propagated from cluster)`);
+      pushAdminLog('warn', `Кластер удалил трек ${msg.hash.slice(0, 8)}`);
       broadcastSwarm();
       broadcastClusterPayload(msg, ws);
+    }
+    return;
+  }
+  if (msg.type === 'cluster_force_update') {
+    pushAdminLog('info', 'Получена команда принудительного обновления кластера');
+    if (typeof clusterManager !== 'undefined') {
+      clusterManager.runSyncCycle().catch(() => {});
     }
     return;
   }
@@ -862,8 +893,28 @@ function normalizeRoomCode(raw) {
 
 // ==================== AUTH API ====================
 
+app.get('/api/auth/config', (_req, res) => {
+  res.json({
+    registrationMode: adminConfig.registrationMode || 'open',
+  });
+});
+
 app.post('/api/auth/register', (req, res) => {
-  const { username, password, displayName } = req.body || {};
+  const { username, password, displayName, inviteCode } = req.body || {};
+  const regMode = adminConfig.registrationMode || 'open';
+  if (regMode === 'closed') {
+    return res.status(403).json({ error: 'Регистрация новых аккаунтов временно закрыта администратором' });
+  }
+  let matchedInvite = null;
+  if (regMode === 'invite') {
+    const cleanCode = String(inviteCode || '').trim().toUpperCase();
+    matchedInvite = (adminConfig.invites || []).find(
+      (inv) => inv && inv.code === cleanCode && (inv.maxUses <= 0 || inv.usedCount < inv.maxUses)
+    );
+    if (!matchedInvite) {
+      return res.status(403).json({ error: 'Для регистрации нужен действующий инвайт-код от администратора' });
+    }
+  }
   const cleanUser = String(username || '')
     .trim()
     .toLowerCase()
@@ -895,6 +946,11 @@ app.post('/api/auth/register', (req, res) => {
   };
   users.push(user);
   saveJson(FILES.users, users);
+  if (matchedInvite) {
+    matchedInvite.usedCount = (matchedInvite.usedCount || 0) + 1;
+    saveJson(FILES.adminConfig, adminConfig);
+  }
+  pushAdminLog('info', `Новый пользователь @${user.username} (${user.displayName})`);
 
   const token = createSessionRecord(user.id, detectSessionDeviceFromReq(req));
   if (typeof clusterManager !== 'undefined') clusterManager.scheduleSync(300);
@@ -1183,9 +1239,56 @@ app.get('/api/admin/overview', (req, res) => {
     if (sess?.userId) sessionCounts[sess.userId] = (sessionCounts[sess.userId] || 0) + 1;
   }
   let totalLibraryBytes = 0;
-  for (const t of Object.values(libraryTracks)) {
+  const uploadsByUser = {};
+  const trackUploaders = {};
+  const dupByTitle = new Map();
+  for (const [hash, t] of Object.entries(libraryTracks)) {
     totalLibraryBytes += Number(t?.size) || 0;
+    if (t?.uploadedBy) {
+      uploadsByUser[t.uploadedBy] = (uploadsByUser[t.uploadedBy] || 0) + 1;
+      trackUploaders[hash] = {
+        uploadedBy: t.uploadedBy,
+        uploadedByName: t.uploadedByName || t.uploadedBy,
+      };
+    }
+    const normKey = `${String(t?.artist || '').trim().toLowerCase()}|${String(t?.title || '').trim().toLowerCase()}`;
+    if (normKey !== '|') {
+      const arr = dupByTitle.get(normKey) || [];
+      arr.push({
+        hash,
+        title: t.title,
+        artist: t.artist,
+        size: Number(t.size) || 0,
+        duration: Number(t.duration) || 0,
+        uploadedByName: t.uploadedByName || null,
+      });
+      dupByTitle.set(normKey, arr);
+    }
   }
+
+  const duplicates = [];
+  for (const [key, items] of dupByTitle.entries()) {
+    if (items.length > 1) {
+      duplicates.push({ key, items });
+    }
+  }
+
+  const referencedCoverHashes = new Set(Object.values(trackCoverRefs));
+  let orphanCoversCount = 0;
+  for (const ch of Object.keys(coverBlobs)) {
+    if (!referencedCoverHashes.has(ch)) orphanCoversCount++;
+  }
+
+  const artistTrackCounts = {};
+  for (const t of Object.values(libraryTracks)) {
+    if (t?.artistId) {
+      artistTrackCounts[t.artistId] = (artistTrackCounts[t.artistId] || 0) + 1;
+    } else if (t?.artist) {
+      const found = artists.find((a) => a.name.trim().toLowerCase() === String(t.artist).trim().toLowerCase());
+      if (found) artistTrackCounts[found.id] = (artistTrackCounts[found.id] || 0) + 1;
+    }
+  }
+
   const activeRooms = [];
   for (const r of rooms.values()) {
     activeRooms.push({
@@ -1205,13 +1308,417 @@ app.get('/api/admin/overview', (req, res) => {
       onlinePeers: peers.size,
       activeRoomsCount: activeRooms.length,
       onlineClusterNodes: 1 + clusterManager.getOnlinePeerUrls().length,
+      artistsCount: artists.length,
+      coversCount: Object.keys(coverBlobs).length,
+      orphanCoversCount,
     },
     users: users.map((u) => ({
       ...publicUser(u),
       sessionsCount: sessionCounts[u.id] || 0,
+      uploadsCount: uploadsByUser[u.id] || 0,
     })),
     rooms: activeRooms,
+    artists: artists.map((a) => ({
+      id: a.id,
+      name: a.name,
+      vibe: a.vibe,
+      tracksCount: artistTrackCounts[a.id] || 0,
+    })),
+    duplicates,
+    config: {
+      registrationMode: adminConfig.registrationMode || 'open',
+      invites: adminConfig.invites || [],
+    },
+    logs: adminLogs.slice(0, 80),
+    trackUploaders,
   });
+});
+
+app.post('/api/admin/users/:userId/reset-password', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const target = users.find((u) => u.id === req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Пользователь не найден' });
+  const newPass = String(req.body?.password || '').trim();
+  if (newPass.length < 4) {
+    return res.status(400).json({ error: 'Новый пароль должен быть не короче 4 символов' });
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  target.salt = salt;
+  target.passwordHash = hashPassword(newPass, salt);
+  saveJson(FILES.users, users);
+
+  for (const [tok, sess] of Object.entries(sessions)) {
+    if (sess && sess.userId === target.id && tok !== admin.token) {
+      delete sessions[tok];
+      kickTokenPeers(tok, 'Администратор сбросил пароль вашего аккаунта — войдите с новым паролем');
+    }
+  }
+  saveJson(FILES.sessions, sessions);
+  pushAdminLog('warn', `Админ ${admin.user.username} сбросил пароль для @${target.username}`);
+  clusterManager.scheduleSync(400);
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/users/:userId/role', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const target = users.find((u) => u.id === req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Пользователь не найден' });
+  if (isSuperAdminUser(target)) {
+    return res.status(400).json({ error: 'Нельзя снять права с главного администратора' });
+  }
+  const nextAdmin = !isAdminUser(target);
+  target.role = nextAdmin ? 'admin' : 'user';
+  saveJson(FILES.users, users);
+  pushAdminLog('warn', `Админ ${admin.user.username} ${nextAdmin ? 'выдал права админа' : 'снял права админа у'} @${target.username}`);
+  clusterManager.scheduleSync(400);
+  res.json({ ok: true, user: publicUser(target) });
+});
+
+app.post('/api/admin/users/:userId/permissions', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const target = users.find((u) => u.id === req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Пользователь не найден' });
+  if (isAdminUser(target)) {
+    return res.status(400).json({ error: 'Нельзя ограничивать права администратора' });
+  }
+  if (typeof req.body?.canUpload === 'boolean') target.canUpload = req.body.canUpload;
+  if (typeof req.body?.chatMuted === 'boolean') target.chatMuted = req.body.chatMuted;
+  saveJson(FILES.users, users);
+  pushAdminLog(
+    'warn',
+    `Права @${target.username}: загрузка=${target.canUpload !== false ? 'да' : 'нет'}, мут чата=${target.chatMuted ? 'да' : 'нет'}`
+  );
+  clusterManager.scheduleSync(400);
+  res.json({ ok: true, user: publicUser(target) });
+});
+
+app.delete('/api/admin/users/:userId/tracks', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const targetId = String(req.params.userId || '');
+  const toPurge = Object.entries(libraryTracks)
+    .filter(([, meta]) => meta?.uploadedBy === targetId)
+    .map(([h]) => h);
+  const deletedAt = Date.now();
+  for (const hash of toPurge) {
+    purgeTrackLocally(hash, deletedAt);
+    broadcastClusterPayload({
+      type: 'cluster_track_deleted',
+      hash,
+      deletedAt,
+      originNodeId: clusterManager.nodeId,
+    });
+  }
+  if (toPurge.length > 0) {
+    broadcastSwarm();
+    clusterManager.scheduleSync(200);
+    pushAdminLog('warn', `Админ ${admin.user.username} удалил все треки (${toPurge.length}) пользователя ${targetId}`);
+  }
+  res.json({ ok: true, deletedCount: toPurge.length });
+});
+
+app.patch('/api/admin/tracks/:hash', express.json({ limit: '6mb' }), (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const hash = safeTrackHash(req.params.hash);
+  const meta = libraryTracks[hash];
+  if (!hash || !meta) return res.status(404).json({ error: 'Трек не найден' });
+
+  const { title, artist, vibe, artistId, coverDataUrl } = req.body || {};
+  if (typeof title === 'string' && title.trim()) meta.title = cleanLabel(title.trim()).slice(0, 120);
+  if (typeof artist === 'string' && artist.trim()) meta.artist = cleanLabel(artist.trim()).slice(0, 120);
+  if (typeof vibe === 'string' && ['night', 'focus', 'chill', 'energy', 'rain'].includes(vibe)) {
+    meta.vibe = vibe;
+  }
+  if (typeof artistId === 'string') {
+    meta.artistId = artistId.trim() || undefined;
+  }
+  if (typeof coverDataUrl === 'string' && coverDataUrl.startsWith('data:image/')) {
+    const cHash = computeCoverHash(coverDataUrl);
+    coverBlobs[cHash] = coverDataUrl;
+    trackCoverRefs[hash] = cHash;
+    meta.hasCover = true;
+    meta.coverHash = cHash;
+    saveCoversStore();
+  }
+
+  libraryTracks[hash] = meta;
+  saveJson(FILES.library, libraryTracks);
+
+  trackBindings[hash] = {
+    artistId: meta.artistId || undefined,
+    artist: meta.artist,
+    title: meta.title,
+  };
+  saveJson(FILES.trackBindings, trackBindings);
+
+  const entry = swarmTracks.get(hash);
+  if (entry) {
+    entry.meta = { ...entry.meta, ...meta };
+  }
+  broadcastSwarm();
+  pushAdminLog('info', `Админ отредактировал трек «${meta.artist} — ${meta.title}»`);
+  clusterManager.scheduleSync(300);
+  res.json({ ok: true, track: meta });
+});
+
+app.post('/api/admin/artists/merge', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const sourceId = String(req.body?.sourceId || '');
+  const targetId = String(req.body?.targetId || '');
+  if (!sourceId || !targetId || sourceId === targetId) {
+    return res.status(400).json({ error: 'Выберите двух разных авторов для объединения' });
+  }
+  const source = artists.find((a) => a.id === sourceId);
+  const target = artists.find((a) => a.id === targetId);
+  if (!source || !target) {
+    return res.status(404).json({ error: 'Автор не найден' });
+  }
+
+  let updatedTracks = 0;
+  for (const [hash, meta] of Object.entries(libraryTracks)) {
+    const matchesById = meta.artistId === source.id;
+    const matchesByName = String(meta.artist || '').trim().toLowerCase() === source.name.trim().toLowerCase();
+    if (matchesById || matchesByName) {
+      meta.artistId = target.id;
+      meta.artist = target.name;
+      trackBindings[hash] = { artistId: target.id, artist: target.name, title: meta.title };
+      const sw = swarmTracks.get(hash);
+      if (sw) {
+        sw.meta.artistId = target.id;
+        sw.meta.artist = target.name;
+      }
+      updatedTracks++;
+    }
+  }
+  artists = artists.filter((a) => a.id !== source.id);
+  saveJson(FILES.artists, artists);
+  saveJson(FILES.library, libraryTracks);
+  saveJson(FILES.trackBindings, trackBindings);
+  broadcastArtists();
+  broadcastSwarm();
+  pushAdminLog('info', `Объединены авторы: «${source.name}» → «${target.name}» (${updatedTracks} трек.)`);
+  clusterManager.scheduleSync(300);
+  res.json({ ok: true, updatedTracks });
+});
+
+app.delete('/api/admin/artists/:id', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const target = artists.find((a) => a.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'Автор не найден' });
+  artists = artists.filter((a) => a.id !== target.id);
+  saveJson(FILES.artists, artists);
+  broadcastArtists();
+  pushAdminLog('warn', `Админ удалил автора «${target.name}»`);
+  clusterManager.scheduleSync(300);
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/config', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const mode = String(req.body?.registrationMode || '').trim();
+  if (!['open', 'invite', 'closed'].includes(mode)) {
+    return res.status(400).json({ error: 'Некорректный режим регистрации' });
+  }
+  adminConfig.registrationMode = mode;
+  saveJson(FILES.adminConfig, adminConfig);
+  pushAdminLog('info', `Режим регистрации изменён на «${mode}»`);
+  res.json({ ok: true, config: adminConfig });
+});
+
+app.post('/api/admin/invites', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const maxUses = Math.max(0, Math.min(1000, Number(req.body?.maxUses ?? 1) || 0));
+  const note = String(req.body?.note || '').trim().slice(0, 60);
+  const code = `SW-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const invite = {
+    code,
+    note,
+    maxUses,
+    usedCount: 0,
+    createdAt: Date.now(),
+    createdBy: admin.user.username,
+  };
+  adminConfig.invites.unshift(invite);
+  if (adminConfig.invites.length > 50) adminConfig.invites.length = 50;
+  saveJson(FILES.adminConfig, adminConfig);
+  pushAdminLog('info', `Создан инвайт-код ${code} (лимит: ${maxUses || '∞'})`);
+  res.json({ ok: true, invite, invites: adminConfig.invites });
+});
+
+app.delete('/api/admin/invites/:code', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const code = String(req.params.code || '').trim().toUpperCase();
+  adminConfig.invites = (adminConfig.invites || []).filter((i) => i.code !== code);
+  saveJson(FILES.adminConfig, adminConfig);
+  res.json({ ok: true, invites: adminConfig.invites });
+});
+
+app.post('/api/admin/cluster/force-update', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  broadcastClusterPayload({
+    type: 'cluster_force_update',
+    originNodeId: clusterManager.nodeId,
+    ts: Date.now(),
+  });
+  clusterManager.runSyncCycle().catch(() => {});
+  pushAdminLog('info', `Админ ${admin.user.username} запустил принудительное обновление узлов кластера`);
+  res.json({ ok: true, notifiedNodes: clusterSockets.size });
+});
+
+app.post('/api/admin/cleanup', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+
+  let removedOrphanCovers = 0;
+  let removedOrphanFiles = 0;
+  let removedBrokenTracks = 0;
+
+  // 1. Clean library entries whose audio file is missing on disk
+  for (const hash of Object.keys(libraryTracks)) {
+    const fp = getLibraryFilePath(hash);
+    if (!fp || !fs.existsSync(fp)) {
+      delete libraryTracks[hash];
+      swarmTracks.delete(hash);
+      removedBrokenTracks++;
+    }
+  }
+  if (removedBrokenTracks > 0) saveJson(FILES.library, libraryTracks);
+
+  // 2. Clean orphan .bin files on disk not listed in libraryTracks
+  try {
+    const filesOnDisk = fs.readdirSync(LIBRARY_FILES_DIR);
+    for (const fn of filesOnDisk) {
+      if (!fn.endsWith('.bin')) continue;
+      const hash = fn.slice(0, -4);
+      if (!libraryTracks[hash]) {
+        try {
+          fs.unlinkSync(path.join(LIBRARY_FILES_DIR, fn));
+          removedOrphanFiles++;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. Clean orphan covers not referenced by any existing track
+  for (const tHash of Object.keys(trackCoverRefs)) {
+    if (!libraryTracks[tHash] && !swarmTracks.has(tHash)) {
+      delete trackCoverRefs[tHash];
+    }
+  }
+  const activeCoverHashes = new Set(Object.values(trackCoverRefs));
+  for (const cHash of Object.keys(coverBlobs)) {
+    if (!activeCoverHashes.has(cHash)) {
+      delete coverBlobs[cHash];
+      removedOrphanCovers++;
+    }
+  }
+  if (removedOrphanCovers > 0) saveCoversStore();
+
+  if (removedBrokenTracks > 0) broadcastSwarm();
+  pushAdminLog(
+    'info',
+    `Очистка мусора: обложек=${removedOrphanCovers}, сирот-файлов=${removedOrphanFiles}, битых треков=${removedBrokenTracks}`
+  );
+  res.json({ ok: true, removedOrphanCovers, removedOrphanFiles, removedBrokenTracks });
+});
+
+app.get('/api/admin/backup', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const snapshot = {
+    seedwaveBackupVersion: 1,
+    exportedAt: Date.now(),
+    exportedBy: admin.user.username,
+    users,
+    artists,
+    playlists,
+    favoritesBySpace,
+    dislikesBySpace,
+    coverBlobs,
+    trackCoverRefs,
+    trackBindings,
+    postcards,
+    deletedTracks,
+    adminConfig,
+  };
+  pushAdminLog('info', `Админ ${admin.user.username} скачал бэкап базы`);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="seedwave-backup-${dateStr}.json"`);
+  res.send(JSON.stringify(snapshot, null, 2));
+});
+
+app.post('/api/admin/restore', express.json({ limit: '50mb' }), (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const data = req.body;
+  if (!data || typeof data !== 'object' || !data.seedwaveBackupVersion) {
+    return res.status(400).json({ error: 'Некорректный файл бэкапа SeedWave' });
+  }
+  if (Array.isArray(data.users)) {
+    users = data.users;
+    saveJson(FILES.users, users);
+  }
+  if (Array.isArray(data.artists)) {
+    artists = data.artists;
+    saveJson(FILES.artists, artists);
+  }
+  if (Array.isArray(data.playlists)) {
+    playlists = data.playlists;
+    saveJson(FILES.playlists, playlists);
+  }
+  if (data.favoritesBySpace && typeof data.favoritesBySpace === 'object') {
+    favoritesBySpace = data.favoritesBySpace;
+    saveJson(FILES.favorites, favoritesBySpace);
+  }
+  if (data.dislikesBySpace && typeof data.dislikesBySpace === 'object') {
+    dislikesBySpace = data.dislikesBySpace;
+    saveJson(FILES.dislikes, dislikesBySpace);
+  }
+  if (data.coverBlobs && typeof data.coverBlobs === 'object') {
+    coverBlobs = data.coverBlobs;
+    if (data.trackCoverRefs && typeof data.trackCoverRefs === 'object') {
+      trackCoverRefs = data.trackCoverRefs;
+    }
+    saveCoversStore();
+  }
+  if (data.trackBindings && typeof data.trackBindings === 'object') {
+    trackBindings = data.trackBindings;
+    saveJson(FILES.trackBindings, trackBindings);
+  }
+  if (Array.isArray(data.postcards)) {
+    postcards = data.postcards;
+    saveJson(FILES.postcards, postcards);
+  }
+  if (data.deletedTracks && typeof data.deletedTracks === 'object') {
+    deletedTracks = data.deletedTracks;
+    saveJson(FILES.deletedTracks, deletedTracks);
+  }
+  if (data.adminConfig && typeof data.adminConfig === 'object') {
+    adminConfig = {
+      registrationMode: data.adminConfig.registrationMode || 'open',
+      invites: Array.isArray(data.adminConfig.invites) ? data.adminConfig.invites : [],
+    };
+    saveJson(FILES.adminConfig, adminConfig);
+  }
+  broadcastSwarm();
+  broadcastArtists();
+  clusterManager.scheduleSync(300);
+  pushAdminLog('warn', `Админ ${admin.user.username} восстановил базу из бэкапа`);
+  res.json({ ok: true });
 });
 
 app.post('/api/admin/users/:userId/kick', (req, res) => {
@@ -2188,6 +2695,10 @@ app.post(
         return res.status(400).json({ error: 'Пустой аудиофайл' });
       }
       const isClusterPush = req.headers['x-cluster-push'] === '1';
+      const uploadAuth = !isClusterPush ? getAuthUserFromReq(req) : null;
+      if (uploadAuth && uploadAuth.user.canUpload === false && !isAdminUser(uploadAuth.user)) {
+        return res.status(403).json({ error: 'Администратор ограничил загрузку треков для вашего аккаунта' });
+      }
       if (isClusterPush && deletedTracks[hash]) {
         return res.json({ ok: true, hash, skipped: 'deleted' });
       }
@@ -2218,11 +2729,20 @@ app.post(
         hasCover: Boolean(rawMeta.hasCover || resolvedCoverHash),
         coverHash: resolvedCoverHash || undefined,
         waveformPeaks: Array.isArray(rawMeta.waveformPeaks) ? rawMeta.waveformPeaks.slice(0, 80) : [],
+        uploadedBy: uploadAuth?.user?.id || rawMeta.uploadedBy || undefined,
+        uploadedByName:
+          uploadAuth?.user?.displayName || uploadAuth?.user?.username || rawMeta.uploadedByName || undefined,
         isDemo: false,
       };
 
       libraryTracks[hash] = meta;
       saveJson(FILES.library, libraryTracks);
+      if (!isClusterPush) {
+        pushAdminLog(
+          'info',
+          `Загружен трек «${meta.artist} — ${meta.title}»${meta.uploadedByName ? ` (${meta.uploadedByName})` : ''}`
+        );
+      }
 
       let entry = swarmTracks.get(hash);
       if (!entry) {
@@ -2840,6 +3360,14 @@ wss.on('connection', (ws) => {
         if (!currentPeer.roomCode) break;
         const room = rooms.get(currentPeer.roomCode);
         if (!room || !msg.text) break;
+        if (currentPeer.accountKey && String(currentPeer.accountKey).startsWith('user:')) {
+          const chatUid = String(currentPeer.accountKey).slice(5);
+          const chatUser = users.find((u) => u.id === chatUid);
+          if (chatUser && chatUser.chatMuted && !isAdminUser(chatUser)) {
+            sendJson(ws, { type: 'room_error', message: 'Администратор отключил вам доступ к чату комнат' });
+            break;
+          }
+        }
         room.messages.push({
           id: `msg-${Date.now()}-${Math.random()}`,
           from: currentPeer.deviceName,

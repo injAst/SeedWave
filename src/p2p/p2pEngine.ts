@@ -545,12 +545,16 @@ export class P2PEngine {
     try {
       const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
       const metaB64 = uint8ToBase64(metaBytes);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/octet-stream',
+        'x-track-meta': metaB64,
+      };
+      if (this.authToken) {
+        headers.Authorization = `Bearer ${this.authToken}`;
+      }
       const res = await fetch('/api/library/upload', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'x-track-meta': metaB64,
-        },
+        headers,
         body: buffer,
       });
       return res.ok;
