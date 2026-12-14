@@ -359,23 +359,23 @@ public class IslandService extends Service {
         }
 
         int cutoutH = (cutoutTop >= 0 && cutoutBottom > cutoutTop) ? (cutoutBottom - cutoutTop) : dp(22);
-        // Real circular punch-hole diameter is the smaller of bounding width/height (since top often starts at 0)
+        // Real circular punch-hole diameter is the smaller of bounding width/height
         int cameraDiameter = (cutoutWidth > 0)
-            ? Math.max(dp(18), Math.min(dp(30), Math.min(cutoutWidth, cutoutH)))
+            ? Math.max(dp(18), Math.min(dp(28), Math.min(cutoutWidth, cutoutH)))
             : dp(22);
-        // Camera lens vertical center sits slightly lower inside top-anchored bounding rect when cutoutTop == 0
+        // True vertical center of the camera cutout (symmetric inside the bounding rect, never shifted down!)
         int cutoutCenterY = (cutoutTop >= 0 && cutoutBottom > cutoutTop)
-            ? (cutoutTop == 0 ? (cutoutBottom - cameraDiameter / 2) : (cutoutTop + cutoutBottom) / 2)
-            : Math.max(dp(18), statusBarH / 2);
+            ? (cutoutTop + cutoutBottom) / 2
+            : Math.max(dp(16), statusBarH / 2);
 
-        // 3. Collapsed circle is just slightly larger than the physical camera lens (+8dp) so it frames it cleanly!
+        // 3. Collapsed circle is just slightly larger than the physical camera lens (+8dp) and dead-centered on it!
         dotSize = Math.max(dp(26), Math.min(dp(38), cameraDiameter + dp(8)));
-        dotY = Math.max(dp(1), cutoutCenterY - dotSize / 2);
+        dotY = Math.max(0, cutoutCenterY - dotSize / 2);
         dotOffsetX = cutoutCenterXOffset;
 
         compactW = Math.min(dp(196), Math.max(dp(148), (int) (screenW * 0.45f)));
         compactH = Math.max(dp(32), Math.min(dp(38), cameraDiameter + dp(12)));
-        compactY = Math.max(dp(2), cutoutCenterY - compactH / 2);
+        compactY = Math.max(0, cutoutCenterY - compactH / 2);
         compactCoverSize = Math.max(dp(20), compactH - dp(12));
 
         expandedW = Math.min(dp(380), Math.max(dp(296), (int) (screenW * 0.92f)));
@@ -390,7 +390,7 @@ public class IslandService extends Service {
         if (dotCoverImg != null) {
             FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(dotSize, dotSize);
             dLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            dLp.topMargin = dp(2);
+            dLp.topMargin = 0;
             dotCoverImg.setLayoutParams(dLp);
         }
         if (compactHitbox != null) {
@@ -704,7 +704,7 @@ public class IslandService extends Service {
         dotCoverImg = new ImageView(this);
         FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(dotSize, dotSize);
         dLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        dLp.topMargin = dp(2);
+        dLp.topMargin = 0;
         dotCoverImg.setLayoutParams(dLp);
         dotCoverImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (Build.VERSION.SDK_INT >= 21) dotCoverImg.setElevation(dp(10));
@@ -911,6 +911,7 @@ public class IslandService extends Service {
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         );
@@ -919,7 +920,10 @@ public class IslandService extends Service {
         }
         params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         params.x = 0;
-        params.y = dp(6);
+        params.y = compactY;
+
+        // Force cover binding on newly created ImageViews even if ACTION_UPDATE arrived before overlay was shown!
+        renderedCoverKey = "";
 
         // Tap outside expanded Dynamic Island shrinks it smoothly back to idle cover circle
         rootContainer.setOnTouchListener(new View.OnTouchListener() {
@@ -1044,8 +1048,10 @@ public class IslandService extends Service {
     private void updateCoverUi() {
         String coverB64 = sharedCoverB64 != null ? sharedCoverB64 : "";
         String key = coverB64.length() + ":" + (coverB64.length() > 48 ? coverB64.substring(0, 48) : coverB64);
-        if (!key.equals(renderedCoverKey)) {
-            renderedCoverKey = key;
+        boolean viewsReady = (dotCoverImg != null && compactCoverImg != null && expCoverImg != null);
+        String targetKey = viewsReady ? ("V:" + key) : ("M:" + key);
+        if (!targetKey.equals(renderedCoverKey)) {
+            renderedCoverKey = targetKey;
             Bitmap bmp = decodeBase64Bitmap(coverB64);
             currentCoverBitmap = bmp;
             currentAccentColor = extractVibrantAccent(bmp);
