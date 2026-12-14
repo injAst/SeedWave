@@ -482,12 +482,14 @@ start "" "%URL%"
         $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
         $targets = @($startMenu)
         if ($chkDesktop.Checked) { $targets += [Environment]::GetFolderPath("Desktop") }
+        $iconPath = Join-Path $InstallDir "installer\seedwave.ico"
         foreach ($d in $targets) {
             $sc = $ws.CreateShortcut((Join-Path $d "SeedWave.lnk"))
             $sc.TargetPath = $launcherPath
             $sc.WorkingDirectory = $InstallDir
             $sc.Description = "SeedWave P2P Music"
             $sc.WindowStyle = 7
+            if (Test-Path $iconPath) { $sc.IconLocation = "$iconPath,0" }
             $sc.Save()
         }
         # Updater shortcut in Start Menu
