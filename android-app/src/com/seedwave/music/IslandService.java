@@ -21,9 +21,6 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -86,10 +83,7 @@ public class IslandService extends Service {
     private WindowManager.LayoutParams params;
     private Handler handler;
     private MediaSession mediaSession;
-    private AudioManager audioManager;
-    private AudioFocusRequest audioFocusRequest;
     private Bitmap currentCoverBitmap = null;
-    private boolean hasAudioFocus = false;
 
     private FrameLayout rootContainer;
 
@@ -165,57 +159,11 @@ public class IslandService extends Service {
     public void onCreate() {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         handler = new Handler(Looper.getMainLooper());
         computeAdaptiveMetrics();
         initMediaSession();
         createNotificationChannel();
         startForeground(NOTIF_ID, buildNotification());
-    }
-
-    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = new AudioManager.OnAudioFocusChangeListener() {
-        @Override
-        public void onAudioFocusChange(int focusChange) {
-            if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                hasAudioFocus = false;
-                if (currentPlaying) {
-                    MainActivity.dispatchMediaCommand("pause");
-                }
-            }
-        }
-    };
-
-    private void updateAudioFocus(boolean playing) {
-        if (audioManager == null) return;
-        try {
-            if (playing && !hasAudioFocus) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    if (audioFocusRequest == null) {
-                        AudioAttributes attrs = new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build();
-                        audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                            .setAudioAttributes(attrs)
-                            .setOnAudioFocusChangeListener(audioFocusListener)
-                            .build();
-                    }
-                    int r = audioManager.requestAudioFocus(audioFocusRequest);
-                    hasAudioFocus = (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-                } else {
-                    int r = audioManager.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-                    hasAudioFocus = (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-                }
-            } else if (!playing && hasAudioFocus) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
-                } else {
-                    audioManager.abandonAudioFocus(audioFocusListener);
-                }
-                hasAudioFocus = false;
-            }
-        } catch (Exception ignored) {
-        }
     }
 
     private void initMediaSession() {
@@ -347,7 +295,6 @@ public class IslandService extends Service {
                 .build();
             mediaSession.setPlaybackState(state);
             if (!mediaSession.isActive()) mediaSession.setActive(true);
-            updateAudioFocus(currentPlaying);
         } catch (Exception ignored) {
         }
     }
@@ -1094,7 +1041,6 @@ public class IslandService extends Service {
                 }
             } else if (ACTION_STOP.equals(act)) {
                 hideOverlay();
-                updateAudioFocus(false);
                 if (mediaSession != null) {
                     mediaSession.setActive(false);
                 }
@@ -1108,7 +1054,6 @@ public class IslandService extends Service {
     @Override
     public void onDestroy() {
         hideOverlay();
-        updateAudioFocus(false);
         if (mediaSession != null) {
             try {
                 mediaSession.setActive(false);
