@@ -1062,6 +1062,7 @@ export default function App() {
   const waveQueueRef = useRef<SwarmTrack[]>([]);
   const settingsRef = useRef<AppSettings>(settings);
   const lastSyncNonceRef = useRef<number>(0);
+  const roomPostStartSyncTimerRef = useRef<number | null>(null);
   const dislikedSetRef = useRef<Set<string>>(new Set());
   const actionsRef = useRef<{
     playTrack: typeof playTrack;
@@ -1326,6 +1327,32 @@ export default function App() {
               isPlaying: autoPlay,
               position: opts?.startAt ?? 0,
             });
+            // Automatic precision sync pulse 1.1s after track start/switch so all devices lock to the exact millisecond!
+            if (roomPostStartSyncTimerRef.current) {
+              window.clearTimeout(roomPostStartSyncTimerRef.current);
+              roomPostStartSyncTimerRef.current = null;
+            }
+            if (autoPlay) {
+              const startedHash = track.hash;
+              roomPostStartSyncTimerRef.current = window.setTimeout(() => {
+                roomPostStartSyncTimerRef.current = null;
+                const a = audioRef.current;
+                const r = roomRef.current;
+                if (
+                  a &&
+                  r &&
+                  !a.paused &&
+                  currentTrackRef.current?.hash === startedHash &&
+                  r.currentTrackHash === startedHash
+                ) {
+                  engine.syncRoom({
+                    currentTrackHash: startedHash,
+                    isPlaying: true,
+                    position: a.currentTime,
+                  });
+                }
+              }, 1100);
+            }
           }
         };
 
@@ -2032,16 +2059,31 @@ export default function App() {
         audio.play().then(() => setIsPlaying(true)).catch(() => {});
         return;
       }
+      const activeRoom = roomRef.current;
+      if (activeRoom) {
+        const myPeerId = engineRef.current?.peerId;
+        const isHost = !activeRoom.hostPeerId || activeRoom.hostPeerId === myPeerId;
+        if (!isHost) {
+          // Non-host members wait for the host to start & sync the next track cleanly (zero race condition!)
+          return;
+        }
+        if (activeRoom.queue.length > 0) {
+          const nextTrack = tracksRef.current.find((t) => t.hash === activeRoom.queue[0]);
+          if (nextTrack) {
+            playTrack(nextTrack);
+            return;
+          }
+        }
+        if (isWaveActiveRef.current) {
+          playNextWaveTrack();
+          return;
+        }
+        playAdjacent(1);
+        return;
+      }
       if (isWaveActiveRef.current) {
         playNextWaveTrack();
         return;
-      }
-      if (roomRef.current && roomRef.current.queue.length > 0) {
-        const nextTrack = tracksRef.current.find((t) => t.hash === roomRef.current!.queue[0]);
-        if (nextTrack) {
-          playTrack(nextTrack);
-          return;
-        }
       }
       playAdjacent(1);
     };
