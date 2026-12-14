@@ -208,11 +208,19 @@ export default function App() {
     version?: string;
     buildHash?: string;
     autoUpdateEnabled?: boolean;
+    availableUpdate?: { version: string; buildHash: string; buildTime: number; fromNode: string } | null;
     localTracksCount: number;
     onlineNodes: Array<{ url: string; hostname: string; tracksCount: number; latencyMs: number }>;
     configuredPeers: string[];
     lastSyncAt: number;
   } | null>(null);
+  const loadedBuildHashRef = useRef<string | null>(null);
+  const [updateAvailable, setUpdateAvailable] = useState<{
+    version: string;
+    buildHash: string;
+    fromNode?: string;
+  } | null>(null);
+  const [updateDismissedHash, setUpdateDismissedHash] = useState<string | null>(null);
   const [clusterPeerInput, setClusterPeerInput] = useState('');
   const [clusterBusy, setClusterBusy] = useState(false);
   const [tsAuthKeyInput, setTsAuthKeyInput] = useState('');
@@ -574,6 +582,26 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setClusterStatus(data);
+        if (data?.buildHash) {
+          if (!loadedBuildHashRef.current) {
+            loadedBuildHashRef.current = data.buildHash;
+          } else if (data.buildHash !== loadedBuildHashRef.current) {
+            setUpdateAvailable({
+              version: String(data.version || '2.0.0'),
+              buildHash: String(data.buildHash),
+            });
+          }
+        }
+        if (
+          data?.availableUpdate?.buildHash &&
+          data.availableUpdate.buildHash !== loadedBuildHashRef.current
+        ) {
+          setUpdateAvailable({
+            version: String(data.availableUpdate.version || '2.0.0'),
+            buildHash: String(data.availableUpdate.buildHash),
+            fromNode: data.availableUpdate.fromNode ? String(data.availableUpdate.fromNode) : undefined,
+          });
+        }
         // Sync known online PC servers to mobile/TV failover list AND native APK SharedPreferences
         setMobileServers((prev) => {
           const next = new Set(prev);
@@ -604,9 +632,13 @@ export default function App() {
     }
   }, []);
 
-  // Sync known cluster servers on app startup + when opening Settings
+  // Sync known cluster servers on app startup + poll every 30s for new app versions
   useEffect(() => {
     refreshClusterStatus();
+    const timer = window.setInterval(() => {
+      refreshClusterStatus();
+    }, 30000);
+    return () => window.clearInterval(timer);
   }, [refreshClusterStatus]);
 
   useEffect(() => {
@@ -1259,11 +1291,23 @@ export default function App() {
         if (cmd === 'prev') actionsRef.current?.playAdjacent(-1);
         if (cmd === 'seek' && typeof value === 'number') audio.currentTime = value;
       },
+      onServerBuildInfo: (info) => {
+        if (!info.buildHash) return;
+        if (!loadedBuildHashRef.current) {
+          loadedBuildHashRef.current = info.buildHash;
+        } else if (info.buildHash !== loadedBuildHashRef.current) {
+          setUpdateAvailable({
+            version: info.version || '2.0.0',
+            buildHash: info.buildHash,
+          });
+        }
+      },
       onAppUpdated: (info) => {
-        actionsRef.current?.showToast(`✨ SeedWave обновился (${info.buildHash.slice(0, 6)}) — перезагрузка...`);
-        window.setTimeout(() => {
-          window.location.reload();
-        }, 3500);
+        setUpdateAvailable({
+          version: info.version || '2.0.0',
+          buildHash: info.buildHash || 'new',
+        });
+        actionsRef.current?.showToast(`✨ Вышла новая версия SeedWave (${info.buildHash.slice(0, 6)})!`);
       },
       onForceLogout: (reason) => {
         localStorage.removeItem('seedwave_auth_token');
@@ -2197,6 +2241,78 @@ export default function App() {
 
       {toast && <div className="toast-banner">{toast}</div>}
 
+      {updateAvailable && updateAvailable.buildHash !== updateDismissedHash && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            padding: '10px 16px',
+            borderRadius: 999,
+            background: 'linear-gradient(135deg, rgba(255, 77, 26, 0.94), rgba(234, 88, 12, 0.94))',
+            border: '1px solid rgba(255, 220, 180, 0.45)',
+            boxShadow: '0 0 28px rgba(255, 77, 26, 0.55), 0 10px 30px rgba(0, 0, 0, 0.45)',
+            color: '#fff',
+            fontSize: 13,
+            fontWeight: 600,
+            maxWidth: 'calc(100vw - 24px)',
+            backdropFilter: 'blur(12px)',
+          }}
+        >
+          <span
+            style={{
+              width: 9,
+              height: 9,
+              borderRadius: '50%',
+              background: '#fef08a',
+              boxShadow: '0 0 10px #fef08a',
+              flexShrink: 0,
+            }}
+          />
+          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            ✨ Вышла новая версия SeedWave v{updateAvailable.version} ({updateAvailable.buildHash.slice(0, 6)})
+          </span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              border: 'none',
+              borderRadius: 999,
+              padding: '5px 12px',
+              background: '#fff',
+              color: '#c2410c',
+              fontWeight: 700,
+              fontSize: 12,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            Обновить
+          </button>
+          <button
+            type="button"
+            aria-label="Скрыть"
+            onClick={() => setUpdateDismissedHash(updateAvailable.buildHash)}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'rgba(255,255,255,0.85)',
+              cursor: 'pointer',
+              padding: '0 4px',
+              fontSize: 15,
+              lineHeight: 1,
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* LEFT SIDEBAR */}
       <aside className="sidebar">
         <div className="brand">
@@ -2311,9 +2427,33 @@ export default function App() {
               <span className="nav-badge">{telemetry.seededCount}</span>
             </button>
           )}
-          <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+          <button
+            className={`nav-item ${tab === 'settings' ? 'active' : ''}`}
+            onClick={() => setTab('settings')}
+            style={
+              updateAvailable
+                ? {
+                    boxShadow: '0 0 16px rgba(255, 77, 26, 0.35)',
+                    borderColor: 'rgba(255, 120, 60, 0.55)',
+                  }
+                : undefined
+            }
+          >
             <Settings size={17} />
             <span>Настройки</span>
+            {updateAvailable && (
+              <span
+                className="nav-badge"
+                style={{
+                  background: 'linear-gradient(135deg, #ff4d1a, #f59e0b)',
+                  color: '#fff',
+                  fontWeight: 700,
+                  boxShadow: '0 0 10px rgba(255, 77, 26, 0.7)',
+                }}
+              >
+                NEW
+              </span>
+            )}
           </button>
           {authUser?.isAdmin && (
             <button
@@ -3799,6 +3939,35 @@ export default function App() {
                 </button>
               </div>
 
+              {updateAvailable && (
+                <div
+                  className="setting-row"
+                  style={{
+                    background: 'linear-gradient(135deg, rgba(255, 77, 26, 0.2), rgba(245, 158, 11, 0.14))',
+                    border: '1px solid rgba(255, 120, 60, 0.55)',
+                    boxShadow: '0 0 24px rgba(255, 77, 26, 0.25)',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: '#fff' }}>
+                      ✨ Вышла новая версия SeedWave v{updateAvailable.version} ({updateAvailable.buildHash.slice(0, 7)})
+                    </div>
+                    <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.82)' }}>
+                      {updateAvailable.fromNode
+                        ? `Обнаружена на узле ${updateAvailable.fromNode} — обнови страницу, чтобы применить`
+                        : 'Новая версия уже готова на сервере — нажми «Обновить», чтобы загрузить её'}
+                    </div>
+                  </div>
+                  <button
+                    className="btn-primary"
+                    onClick={() => window.location.reload()}
+                    style={{ flexShrink: 0 }}
+                  >
+                    Обновить
+                  </button>
+                </div>
+              )}
+
               {isConsumerDevice && (
                 <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
                   <div>
@@ -4375,7 +4544,7 @@ export default function App() {
                         style={{ padding: '5px 10px', fontSize: 11.5, flexShrink: 0 }}
                         disabled={adminBusy}
                         onClick={async () => {
-                          if (!window.confirm(`Удалить «${t.artist} — ${t.title}» с сервера?`)) return;
+                          if (!window.confirm(`Удалить «${t.artist} — ${t.title}» со всех серверов кластера?`)) return;
                           setAdminBusy(true);
                           try {
                             const res = await fetch(`/api/library/${encodeURIComponent(t.hash)}`, {
@@ -4384,7 +4553,7 @@ export default function App() {
                             });
                             if (res.ok) {
                               engineRef.current?.removeSeed(t.hash);
-                              showToast(`Трек «${t.title}» удалён с сервера`);
+                              showToast(`🗑️ Трек «${t.title}» удалён со всех серверов`);
                               loadAdminOverview();
                             }
                           } finally {

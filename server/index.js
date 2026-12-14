@@ -28,6 +28,7 @@ const FILES = {
   users: path.join(DATA_DIR, 'users.json'),
   sessions: path.join(DATA_DIR, 'sessions.json'),
   library: path.join(LIBRARY_DIR, 'tracks.json'),
+  deletedTracks: path.join(DATA_DIR, 'deleted_tracks.json'),
   tailscaleKey: path.join(DATA_DIR, 'tailscale_key.json'),
 };
 
@@ -82,6 +83,49 @@ let trackBindings = loadJson(FILES.trackBindings, {}); // hash -> { artistId, ar
 let users = loadJson(FILES.users, []);
 let sessions = loadJson(FILES.sessions, {}); // token -> { userId, createdAt }
 let libraryTracks = loadJson(FILES.library, {}); // hash -> TrackMeta (persisted audio on disk)
+let deletedTracks = loadJson(FILES.deletedTracks, {}); // hash -> deletedAt timestamp (tombstones synced across cluster)
+
+function purgeTrackLocally(rawHash, deletedAt = Date.now()) {
+  const hash = safeTrackHash(rawHash);
+  if (!hash) return false;
+  const ts = Number(deletedAt) || Date.now();
+  const prevTs = Number(deletedTracks[hash]) || 0;
+  const hasLocalMeta = Boolean(libraryTracks[hash]);
+  const hasSwarm = swarmTracks.has(hash);
+  const filePath = getLibraryFilePath(hash);
+  const hasFile = Boolean(filePath && fs.existsSync(filePath));
+
+  if (prevTs >= ts && !hasLocalMeta && !hasSwarm && !hasFile) {
+    return false;
+  }
+
+  deletedTracks[hash] = Math.max(prevTs, ts);
+  saveJson(FILES.deletedTracks, deletedTracks);
+
+  if (hasFile) {
+    try {
+      fs.unlinkSync(filePath);
+    } catch {
+      // ignore unlink error
+    }
+  }
+  if (hasLocalMeta) {
+    delete libraryTracks[hash];
+    saveJson(FILES.library, libraryTracks);
+  }
+  if (trackCoverRefs[hash]) {
+    delete trackCoverRefs[hash];
+    saveCoversStore();
+  }
+  if (trackBindings[hash]) {
+    delete trackBindings[hash];
+    saveJson(FILES.trackBindings, trackBindings);
+  }
+  if (hasSwarm) {
+    swarmTracks.delete(hash);
+  }
+  return true;
+}
 
 function safeTrackHash(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -97,6 +141,10 @@ function registerServerLibraryInSwarm() {
   let loaded = 0;
   let dirty = false;
   for (const [hash, meta] of Object.entries(libraryTracks)) {
+    if (deletedTracks[hash]) {
+      purgeTrackLocally(hash, deletedTracks[hash]);
+      continue;
+    }
     const filePath = getLibraryFilePath(hash);
     if (!filePath || !fs.existsSync(filePath)) {
       delete libraryTracks[hash];
@@ -691,6 +739,15 @@ function handleClusterSocketMessage(ws, msg) {
         const p = peers.get(pid);
         if (p && p.ws.readyState === WebSocket.OPEN) p.ws.send(payload);
       }
+      broadcastClusterPayload(msg, ws);
+    }
+    return;
+  }
+  if (msg.type === 'cluster_track_deleted') {
+    const purged = purgeTrackLocally(msg.hash, msg.deletedAt || Date.now());
+    if (purged) {
+      console.log(`🗑️ [Cluster] Purged deleted track ${msg.hash} (propagated from cluster)`);
+      broadcastSwarm();
       broadcastClusterPayload(msg, ws);
     }
     return;
@@ -1370,6 +1427,7 @@ const clusterManager = createClusterManager({
     trackBindings,
     postcards,
     libraryTracks,
+    deletedTracks,
   }),
   hasLibraryFile: (hash) => {
     const fp = getLibraryFilePath(hash);
@@ -1388,6 +1446,7 @@ const clusterManager = createClusterManager({
     const safe = safeTrackHash(hash);
     const fp = getLibraryFilePath(safe);
     if (!safe || !fp) return;
+    if (deletedTracks[safe]) return;
     if (!fs.existsSync(fp)) {
       fs.writeFileSync(fp, buffer);
     }
@@ -1537,6 +1596,15 @@ const clusterManager = createClusterManager({
       if (bindDirty) saveJson(FILES.trackBindings, trackBindings);
     }
 
+    // 8. Deleted track tombstones (propagate admin deletions across all nodes)
+    if (remote.deletedTracks && typeof remote.deletedTracks === 'object') {
+      for (const [h, ts] of Object.entries(remote.deletedTracks)) {
+        if (purgeTrackLocally(h, Number(ts) || Date.now())) {
+          changed = true;
+        }
+      }
+    }
+
     return changed;
   },
   broadcastAll: () => {
@@ -1616,6 +1684,7 @@ app.get('/api/cluster/state', (_req, res) => {
     trackCoverRefs,
     trackBindings,
     libraryTracks,
+    deletedTracks,
   });
 });
 
@@ -1735,6 +1804,13 @@ app.post('/api/cluster/push-state', express.json({ limit: '25mb' }), (req, res) 
       }
     }
     if (dirty) saveJson(FILES.trackBindings, trackBindings);
+  }
+  if (remote.deletedTracks && typeof remote.deletedTracks === 'object') {
+    for (const [h, ts] of Object.entries(remote.deletedTracks)) {
+      if (purgeTrackLocally(h, Number(ts) || Date.now())) {
+        changed = true;
+      }
+    }
   }
   if (changed) {
     broadcastSwarm();
@@ -2028,6 +2104,14 @@ app.post(
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
         return res.status(400).json({ error: 'Пустой аудиофайл' });
       }
+      const isClusterPush = req.headers['x-cluster-push'] === '1';
+      if (isClusterPush && deletedTracks[hash]) {
+        return res.json({ ok: true, hash, skipped: 'deleted' });
+      }
+      if (!isClusterPush && deletedTracks[hash]) {
+        delete deletedTracks[hash];
+        saveJson(FILES.deletedTracks, deletedTracks);
+      }
 
       const filePath = getLibraryFilePath(hash);
       if (!fs.existsSync(filePath)) {
@@ -2116,26 +2200,21 @@ app.get('/api/library/audio/:hash', (req, res) => {
 app.delete('/api/library/:hash', (req, res) => {
   if (!requireAdmin(req, res)) return;
   const hash = safeTrackHash(req.params.hash);
-  if (!hash || !libraryTracks[hash]) {
+  if (!hash || (!libraryTracks[hash] && !swarmTracks.has(hash))) {
     return res.status(404).json({ error: 'Трек не найден в библиотеке' });
   }
-  const filePath = getLibraryFilePath(hash);
-  try {
-    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
-  } catch {
-    // ignore unlink error
-  }
-  delete libraryTracks[hash];
-  saveJson(FILES.library, libraryTracks);
-  const entry = swarmTracks.get(hash);
-  if (entry) {
-    entry.seeders.delete(SERVER_SEED_ID);
-    if (entry.seeders.size === 0 && entry.leechers.size === 0) {
-      swarmTracks.delete(hash);
-    }
-  }
+  const deletedAt = Date.now();
+  purgeTrackLocally(hash, deletedAt);
   broadcastSwarm();
-  res.json({ ok: true });
+  // Immediately propagate deletion to all connected cluster nodes via WebSocket + schedule HTTP sync
+  broadcastClusterPayload({
+    type: 'cluster_track_deleted',
+    hash,
+    deletedAt,
+    originNodeId: clusterManager.nodeId,
+  });
+  clusterManager.scheduleSync(200);
+  res.json({ ok: true, clusterNodesNotified: clusterSockets.size });
 });
 
 // ==================== WEBSOCKET ====================
@@ -2185,7 +2264,14 @@ wss.on('connection', (ws) => {
         sessions[rawToken].lastSeenAt = Date.now();
       }
       peers.set(peerId, currentPeer);
-      sendJson(ws, { type: 'welcome', peerId, serverTime: Date.now() });
+      const bInfo = clusterManager.getBuildInfo();
+      sendJson(ws, {
+        type: 'welcome',
+        peerId,
+        serverTime: Date.now(),
+        version: bInfo.version,
+        buildHash: bInfo.buildHash,
+      });
       sendJson(ws, { type: 'artists_update', artists });
       sendJson(ws, {
         type: 'playlists_update',

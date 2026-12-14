@@ -70,14 +70,23 @@ export function createClusterManager(ctx) {
 
   const attemptedUpdateHashes = new Set();
   let isUpdating = false;
+  let availableUpdate = null;
 
   async function tryAutoUpdateFromPeer(peerUrl, ping) {
-    if (isDevRepo || isUpdating || !ROOT_DIR) return;
     const remoteHash = String(ping?.buildHash || '');
     const remoteTime = Number(ping?.buildTime) || 0;
     if (!remoteHash || remoteHash === buildHash) return;
-    // Only update if remote build is strictly newer (> 2 seconds)
+    // Only consider remote build if strictly newer (> 2 seconds)
     if (remoteTime <= buildTime + 2000) return;
+
+    availableUpdate = {
+      version: String(ping?.version || appVersion),
+      buildHash: remoteHash,
+      buildTime: remoteTime,
+      fromNode: String(ping?.hostname || peerUrl),
+    };
+
+    if (isDevRepo || isUpdating || !ROOT_DIR) return;
     if (attemptedUpdateHashes.has(remoteHash)) return;
 
     attemptedUpdateHashes.add(remoteHash);
@@ -299,10 +308,13 @@ export function createClusterManager(ctx) {
     }
   }
 
-  async function replicateMissingTracks(peerUrl, remoteLibraryTracks) {
+  async function replicateMissingTracks(peerUrl, remoteLibraryTracks, remoteDeletedTracks) {
     if (!remoteLibraryTracks || typeof remoteLibraryTracks !== 'object') return;
+    const localDeleted = getStores().deletedTracks || {};
+    const remoteDeleted = remoteDeletedTracks || {};
     for (const [hash, meta] of Object.entries(remoteLibraryTracks)) {
       if (!hash || !meta || meta.isDemo) continue;
+      if (localDeleted[hash] || remoteDeleted[hash]) continue;
       if (hasLibraryFile(hash) || syncingHashes.has(hash)) continue;
       syncingHashes.add(hash);
       try {
@@ -328,13 +340,16 @@ export function createClusterManager(ctx) {
     }
   }
 
-  async function pushMissingTracks(peerUrl, remoteLibraryTracks) {
+  async function pushMissingTracks(peerUrl, remoteLibraryTracks, remoteDeletedTracks) {
     const stores = getStores();
     const localTracks = stores.libraryTracks || {};
+    const localDeleted = stores.deletedTracks || {};
+    const remoteDeleted = remoteDeletedTracks || {};
     const remoteSet = new Set(Object.keys(remoteLibraryTracks || {}));
 
     for (const [hash, meta] of Object.entries(localTracks)) {
       if (!hash || !meta || meta.isDemo) continue;
+      if (localDeleted[hash] || remoteDeleted[hash]) continue;
       if (remoteSet.has(hash) || pushingHashes.has(`${peerUrl}|${hash}`)) continue;
       const buf = getLibraryFileBuffer ? getLibraryFileBuffer(hash) : null;
       if (!buf || buf.length === 0) continue;
@@ -349,6 +364,7 @@ export function createClusterManager(ctx) {
           headers: {
             'Content-Type': 'application/octet-stream',
             'x-track-meta': metaB64,
+            'x-cluster-push': '1',
           },
           body: buf,
           signal: controller.signal,
@@ -380,6 +396,7 @@ export function createClusterManager(ctx) {
         trackCoverRefs: stores.trackCoverRefs,
         trackBindings: stores.trackBindings,
         libraryTracks: stores.libraryTracks,
+        deletedTracks: stores.deletedTracks || {},
       };
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
@@ -445,8 +462,8 @@ export function createClusterManager(ctx) {
       await pushStateToPeer(peerUrl);
 
       // 3. Replicate missing audio files in BOTH directions!
-      replicateMissingTracks(peerUrl, remoteState.libraryTracks).catch(() => {});
-      pushMissingTracks(peerUrl, remoteState.libraryTracks).catch(() => {});
+      replicateMissingTracks(peerUrl, remoteState.libraryTracks, remoteState.deletedTracks).catch(() => {});
+      pushMissingTracks(peerUrl, remoteState.libraryTracks, remoteState.deletedTracks).catch(() => {});
     }
   }
 
@@ -511,6 +528,7 @@ export function createClusterManager(ctx) {
       buildTime,
       autoUpdateEnabled: !isDevRepo,
       isUpdating,
+      availableUpdate,
       localIps: getLocalIPs(),
       localTracksCount: Object.keys(stores.libraryTracks || {}).length,
       onlineNodes: Array.from(onlineNodes.values()),
