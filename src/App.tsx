@@ -521,78 +521,129 @@ export default function App() {
     };
 
     (window as any).__seedwaveTVVoice = (rawText: string) => {
-      const cmd = String(rawText || '').trim().toLowerCase().replace(/ё/g, 'е');
+      const cmd = String(rawText || '')
+        .trim()
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .replace(/[.,!?;:«»"'()\-–—]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       if (!cmd) return;
       const audio = audioRef.current;
 
-      if (/(пауза|стоп|останови|тихо|выключи звук)/.test(cmd)) {
+      // 1. Pause / Stop
+      if (/(пауз|стоп|останов|тих|выключ.*звук|замолч|хватит)/.test(cmd)) {
         if (audio && !audio.paused) actionsRef.current?.togglePlay();
         actionsRef.current?.showToast(`🎙️ «${rawText}» → Пауза`);
         return;
       }
-      if (/(дальше|следующ|пропусти|скип|переключи)/.test(cmd)) {
+
+      // 2. Next track
+      if (/(дальш|следующ|пропуст|скип|переключ|некст|вперед)/.test(cmd)) {
         actionsRef.current?.playAdjacent(1);
         actionsRef.current?.showToast(`🎙️ «${rawText}» → Следующий трек`);
         return;
       }
-      if (/(назад|предыдущ|верни)/.test(cmd)) {
+
+      // 3. Previous track
+      if (/(назад|предыдущ|верн|обратн)/.test(cmd)) {
         actionsRef.current?.playAdjacent(-1);
         actionsRef.current?.showToast(`🎙️ «${rawText}» → Предыдущий трек`);
         return;
       }
-      if (/(моя волна|мою волну|запусти волну|включи волну|волна)/.test(cmd)) {
+
+      // 4. Shuffle / Repeat
+      if (/(перемеш|шафл|случайн)/.test(cmd)) {
+        setShuffle((s) => {
+          const next = !s;
+          actionsRef.current?.showToast(next ? '🎙️ Перемешивание включено' : '🎙️ Перемешивание выключено');
+          return next;
+        });
+        return;
+      }
+      if (/(повтор|зацикл|репит)/.test(cmd)) {
+        setRepeat((r) => {
+          const next = r === 'off' ? 'one' : r === 'one' ? 'all' : 'off';
+          actionsRef.current?.showToast(
+            next === 'one' ? '🎙️ Повтор трека' : next === 'all' ? '🎙️ Повтор очереди' : '🎙️ Повтор выключен'
+          );
+          return next;
+        });
+        return;
+      }
+
+      // 5. Navigation to sections (check before Like/Play so "открой любимое" works cleanly)
+      if (/(открой|покаж|мои).*(любим)/.test(cmd)) {
+        setTab('favorites');
+        actionsRef.current?.showToast('🎙️ Открываю «Любимое»');
+        return;
+      }
+      if (/(открой|покаж|мои).*(плейлист)|^плейлисты$/.test(cmd)) {
+        setTab('playlists');
+        actionsRef.current?.showToast('🎙️ Открываю «Плейлисты»');
+        return;
+      }
+      if (/(открой|покаж|перейд).*(комнат)|^комнаты$/.test(cmd)) {
+        setTab('rooms');
+        actionsRef.current?.showToast('🎙️ Открываю «Комнаты»');
+        return;
+      }
+      if (/(открой|покаж|перейд).*(трек|библиотек|рой)|^(треки|рой)$/.test(cmd)) {
+        setTab('discover');
+        actionsRef.current?.showToast('🎙️ Открываю «Треки»');
+        return;
+      }
+      if (/(открой|покаж|перейд).*(настройк)|^настройки$/.test(cmd)) {
+        setTab('settings');
+        actionsRef.current?.showToast('🎙️ Открываю «Настройки»');
+        return;
+      }
+
+      // 6. Wave / Main Screen
+      if (/(моя волн|мою волн|запуст.*волн|включ.*волн|волн|главн.*экран|на экран)/.test(cmd)) {
         setTab('wave');
-        if (!isWaveActiveRef.current || !currentTrackRef.current) {
-          actionsRef.current?.playAdjacent(1);
-        } else if (audio?.paused) {
-          actionsRef.current?.togglePlay();
-        }
-        actionsRef.current?.showToast('🎙️ Включаю «Мою волну»');
-        return;
-      }
-      if (/(в любимое|лайк|нравится|добавь в любимое|сохрани)/.test(cmd)) {
-        if (currentTrackRef.current) {
-          engineRef.current?.toggleFavorite(currentTrackRef.current.hash);
-          actionsRef.current?.showToast(`❤️ Добавлено в любимое: ${currentTrackRef.current.title}`);
-        }
-        return;
-      }
-      if (/(дизлайк|не мое|не моё|убери|скрой)/.test(cmd)) {
-        if (currentTrackRef.current) {
-          engineRef.current?.addDislike(currentTrackRef.current.hash);
-          actionsRef.current?.playAdjacent(1);
-          actionsRef.current?.showToast('👎 Скрыто из «Моей волны»');
-        }
-        return;
-      }
-      if (/^(играй|продолжи|включи музыку|старт|пуск)$/.test(cmd)) {
         if (!currentTrackRef.current && tracksRef.current.length > 0) {
           actionsRef.current?.playTrack(tracksRef.current[0]);
         } else if (audio?.paused) {
           actionsRef.current?.togglePlay();
         }
-        actionsRef.current?.showToast('🎙️ Продолжаю воспроизведение');
-        return;
-      }
-      if (/(открой любимое|мои любимые|любимые треки)/.test(cmd)) {
-        setTab('favorites');
-        actionsRef.current?.showToast('🎙️ Открываю «Любимое»');
-        return;
-      }
-      if (/(открой плейлисты|мои плейлисты|плейлисты)/.test(cmd)) {
-        setTab('playlists');
-        actionsRef.current?.showToast('🎙️ Открываю «Плейлисты»');
-        return;
-      }
-      if (/(открой комнаты|комнаты)/.test(cmd)) {
-        setTab('rooms');
-        actionsRef.current?.showToast('🎙️ Открываю «Комнаты»');
+        actionsRef.current?.showToast('🎙️ Включаю музыку');
         return;
       }
 
-      // Search & play track or artist by voice ("Включи Мияги Туча" / "Поставь Костры")
+      // 7. Dislike (check before Like because of "не нравится")
+      if (/(дизлайк|не мое|не нравит|убер|скрой)/.test(cmd)) {
+        if (currentTrackRef.current) {
+          engineRef.current?.addDislike(currentTrackRef.current.hash);
+          actionsRef.current?.playAdjacent(1);
+          actionsRef.current?.showToast('👎 Пропущено и скрыто');
+        }
+        return;
+      }
+
+      // 8. Like / Favorite
+      if (/(в любим|лайк|нравит|добав.*любим|сохран)/.test(cmd)) {
+        if (currentTrackRef.current) {
+          engineRef.current?.toggleFavorite(currentTrackRef.current.hash);
+          actionsRef.current?.showToast(`❤️ В любимое: ${currentTrackRef.current.title}`);
+        }
+        return;
+      }
+
+      // 9. Play / Resume / Start Music ("Включи музыку", "Включим музыку", "Пуск", "Продолжить", "Играй", "Старт")
+      if (/^(играй|играть|продолж[а-я]*|включ[а-я]*\s+музык[а-я]*|запуст[а-я]*\s+музык[а-я]*|старт|пуск|погнали|возобнов[а-я]*)$/.test(cmd)) {
+        if (!currentTrackRef.current && tracksRef.current.length > 0) {
+          actionsRef.current?.playTrack(tracksRef.current[0]);
+        } else if (audio?.paused) {
+          actionsRef.current?.togglePlay();
+        }
+        actionsRef.current?.showToast(`🎙️ «${rawText}» → Играю`);
+        return;
+      }
+
+      // 10. Search & play track or artist by voice ("Включи Мияги Туча" / "Поставь Костры")
       const cleaned = cmd
-        .replace(/^(включи|поставь|найди|сыграй|воспроизведи|песня|трек)\s+/i, '')
+        .replace(/^(включи|включим|поставь|постав|найди|сыграй|воспроизведи|песня|трек)\s+/i, '')
         .replace(/^(песню|трек)\s+/i, '')
         .trim();
       const query = cleaned || cmd;
