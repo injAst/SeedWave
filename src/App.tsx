@@ -1026,6 +1026,18 @@ export default function App() {
   const [uploadArtistId, setUploadArtistId] = useState('');
   const [coverTargetHash, setCoverTargetHash] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    items: CollectedFile[];
+    audioCount: number;
+    folderName: string;
+    guessedArtist: string;
+    hasCover: boolean;
+  } | null>(null);
+  const [importArtistMode, setImportArtistMode] = useState<'auto' | 'existing' | 'new'>('auto');
+  const [importSelectedArtistId, setImportSelectedArtistId] = useState('');
+  const [importNewArtistName, setImportNewArtistName] = useState('');
+  const [importModalVibe, setImportModalVibe] = useState<Exclude<VibeId, 'all'>>('chill');
+  const [importModalBusy, setImportModalBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Refs
@@ -1979,7 +1991,11 @@ export default function App() {
     }
   };
 
-  const importCollectedFiles = async (items: CollectedFile[], artistOverride?: Artist) => {
+  const importCollectedFiles = async (
+    items: CollectedFile[],
+    artistOverride?: Artist,
+    vibeOverride?: Exclude<VibeId, 'all'>
+  ) => {
     if (!engineRef.current || items.length === 0) return;
     const bundle = analyzeFolderBundle(items);
     if (bundle.audioFiles.length === 0) {
@@ -1987,6 +2003,7 @@ export default function App() {
       return;
     }
 
+    const effectiveVibe = vibeOverride || uploadVibe;
     const chosenArtist = artistOverride || artists.find((a) => a.id === uploadArtistId);
     let folderCoverDataUrl: string | undefined;
     if (bundle.coverFile) {
@@ -2010,7 +2027,7 @@ export default function App() {
         label: file.name,
       });
 
-      const res = await engineRef.current.addLocalFile(file, uploadVibe, {
+      const res = await engineRef.current.addLocalFile(file, effectiveVibe, {
         artistId: chosenArtist?.id,
         artistName: chosenArtist?.name,
         fallbackCoverDataUrl: folderCoverDataUrl,
@@ -2050,7 +2067,7 @@ export default function App() {
             body: JSON.stringify({
               name: detectedArtistName,
               bio: detectedAlbumName ? `Альбом: ${detectedAlbumName}` : 'Импортированный автор',
-              vibe: uploadVibe,
+              vibe: effectiveVibe,
               avatarDataUrl: firstCover,
               createdBy: engineRef.current.deviceName,
             }),
@@ -2120,8 +2137,122 @@ export default function App() {
     showToast(parts.join(' • '));
   };
 
+  const promptImportCollectedFiles = (items: CollectedFile[]) => {
+    if (items.length === 0) return;
+    const bundle = analyzeFolderBundle(items);
+    if (bundle.audioFiles.length === 0) {
+      showToast('В выбранных файлах не найдено аудио (MP3, WAV, FLAC, OGG, M4A)');
+      return;
+    }
+    const guessed = bundle.guessedArtist || '';
+    const matched = guessed
+      ? artists.find((a) => a.name.trim().toLowerCase() === guessed.trim().toLowerCase())
+      : undefined;
+    setPendingImport({
+      items,
+      audioCount: bundle.audioFiles.length,
+      folderName: bundle.folderName || '',
+      guessedArtist: bundle.guessedArtist || '',
+      hasCover: Boolean(bundle.coverFile),
+    });
+    if (matched) {
+      setImportArtistMode('existing');
+      setImportSelectedArtistId(matched.id);
+      setImportNewArtistName('');
+    } else if (uploadArtistId && artists.some((a) => a.id === uploadArtistId)) {
+      setImportArtistMode('existing');
+      setImportSelectedArtistId(uploadArtistId);
+      setImportNewArtistName('');
+    } else {
+      setImportArtistMode('auto');
+      setImportSelectedArtistId(artists[0]?.id || '');
+      setImportNewArtistName(bundle.guessedArtist || '');
+    }
+    setImportModalVibe(uploadVibe);
+  };
+
+  const handleConfirmPendingImport = async () => {
+    if (!pendingImport || !engineRef.current) return;
+    setImportModalBusy(true);
+    try {
+      let chosenArtist: Artist | undefined;
+      if (importArtistMode === 'existing' && importSelectedArtistId) {
+        chosenArtist = artists.find((a) => a.id === importSelectedArtistId);
+      } else if (importArtistMode === 'new') {
+        const cleanName = importNewArtistName.trim();
+        if (!cleanName) {
+          showToast('Введи имя нового исполнителя');
+          setImportModalBusy(false);
+          return;
+        }
+        const existingSame = artists.find((a) => a.name.trim().toLowerCase() === cleanName.toLowerCase());
+        if (existingSame) {
+          chosenArtist = existingSame;
+        } else if (authToken) {
+          // Create new artist on server before importing tracks into it
+          const bundle = analyzeFolderBundle(pendingImport.items);
+          let avatarDataUrl: string | undefined;
+          if (bundle.coverFile) {
+            try {
+              avatarDataUrl = await compressImageToDataUrl(bundle.coverFile, 512, 0.82);
+            } catch {
+              // ignore
+            }
+          }
+          const res = await fetch('/api/artists', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({
+              name: cleanName,
+              bio: pendingImport.folderName ? `Альбом: ${pendingImport.folderName}` : 'Автор SeedWave',
+              vibe: importModalVibe,
+              avatarDataUrl,
+              createdBy: engineRef.current.deviceName,
+            }),
+          });
+          if (res.ok) {
+            chosenArtist = await res.json();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            showToast(err?.error || 'Не удалось создать исполнителя');
+            setImportModalBusy(false);
+            return;
+          }
+        } else {
+          // Guest import: still apply custom artist name locally on tracks
+          chosenArtist = {
+            id: '',
+            name: cleanName,
+            bio: '',
+            vibe: importModalVibe,
+            createdAt: Date.now(),
+            createdBy: engineRef.current.deviceName,
+          };
+        }
+      }
+
+      const itemsToImport = pendingImport.items;
+      const vibeToUse = importModalVibe;
+      setPendingImport(null);
+      setImportModalBusy(false);
+      await importCollectedFiles(itemsToImport, chosenArtist, vibeToUse);
+    } catch {
+      setImportModalBusy(false);
+      showToast('Ошибка при импорте треков');
+    }
+  };
+
   const handleFilesSelected = async (files: FileList | null, artistOverride?: Artist) => {
-    await importCollectedFiles(fromFileList(files), artistOverride);
+    const items = fromFileList(files);
+    if (items.length === 0) return;
+    if (artistOverride) {
+      await importCollectedFiles(items, artistOverride);
+    } else {
+      promptImportCollectedFiles(items);
+    }
   };
 
   const handleManualTrackCover = async (file: File | undefined) => {
@@ -3403,7 +3534,7 @@ export default function App() {
                 e.preventDefault();
                 setIsDragging(false);
                 const collected = await collectDroppedFiles(e.dataTransfer);
-                importCollectedFiles(collected);
+                promptImportCollectedFiles(collected);
               }}
             >
               <Upload size={17} color="#ff4d1a" />
@@ -7029,6 +7160,155 @@ export default function App() {
           onLogout={handleLogout}
           onClose={() => setAuthModalOpen(false)}
         />
+      )}
+
+      {/* IMPORT TRACKS / FOLDER — ARTIST PICKER & CREATOR MODAL */}
+      {pendingImport && (
+        <div className="modal-backdrop" onClick={() => !importModalBusy && setPendingImport(null)}>
+          <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div>
+                <div style={{ fontSize: 11, letterSpacing: '0.08em', color: 'var(--accent)', fontWeight: 700 }}>
+                  ИМПОРТ В P2P БИБЛИОТЕКУ
+                </div>
+                <h3 style={{ margin: '2px 0 0', fontSize: 18 }}>Куда сохранить треки?</h3>
+              </div>
+              <button
+                className="icon-btn"
+                disabled={importModalBusy}
+                onClick={() => setPendingImport(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'rgba(255,255,255,0.04)',
+                border: '1px solid var(--border)',
+                fontSize: 12.5,
+                color: 'var(--text-muted)',
+                marginBottom: 14,
+              }}
+            >
+              🎵 Выбрано аудиофайлов: <b style={{ color: '#fff' }}>{pendingImport.audioCount}</b>
+              {pendingImport.folderName ? ` • Папка «${pendingImport.folderName}»` : ''}
+              {pendingImport.hasCover ? ' • 🎨 Найдена обложка' : ''}
+            </div>
+
+            {/* Artist Mode Tabs */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+              <button
+                type="button"
+                className={importArtistMode === 'auto' ? 'btn-primary' : 'btn-secondary'}
+                style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '10px 14px' }}
+                onClick={() => setImportArtistMode('auto')}
+              >
+                ✨ Автоопределение {pendingImport.guessedArtist ? `(${pendingImport.guessedArtist})` : '(из тегов / папки)'}
+              </button>
+
+              <button
+                type="button"
+                className={importArtistMode === 'existing' ? 'btn-primary' : 'btn-secondary'}
+                style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '10px 14px' }}
+                disabled={artists.length === 0}
+                onClick={() => {
+                  setImportArtistMode('existing');
+                  if (!importSelectedArtistId && artists[0]) setImportSelectedArtistId(artists[0].id);
+                }}
+              >
+                🎤 Выбрать существующего исполнителя ({artists.length})
+              </button>
+
+              <button
+                type="button"
+                className={importArtistMode === 'new' ? 'btn-primary' : 'btn-secondary'}
+                style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '10px 14px' }}
+                onClick={() => setImportArtistMode('new')}
+              >
+                ➕ Создать нового исполнителя
+              </button>
+            </div>
+
+            {importArtistMode === 'existing' && artists.length > 0 && (
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Исполнитель
+                </label>
+                <select
+                  className="input"
+                  value={importSelectedArtistId}
+                  onChange={(e) => setImportSelectedArtistId(e.target.value)}
+                >
+                  {artists.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {importArtistMode === 'new' && (
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Имя нового исполнителя
+                </label>
+                <input
+                  className="input"
+                  autoFocus
+                  placeholder="Например: Miyagi & Эндшпиль"
+                  value={importNewArtistName}
+                  onChange={(e) => setImportNewArtistName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && importNewArtistName.trim()) handleConfirmPendingImport();
+                  }}
+                />
+                {!authToken && (
+                  <div style={{ fontSize: 11.5, color: '#fbbf24', marginTop: 6 }}>
+                    Войди в аккаунт, чтобы карточка автора сохранилась в разделе «Авторы» (без входа имя запишется только в треки).
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
+                Вайб треков
+              </label>
+              <select
+                className="input"
+                value={importModalVibe}
+                onChange={(e) => setImportModalVibe(e.target.value as Exclude<VibeId, 'all'>)}
+              >
+                {VIBES.filter((v) => v.id !== 'all').map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.emoji} {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                className="btn-secondary"
+                disabled={importModalBusy}
+                onClick={() => setPendingImport(null)}
+              >
+                Отмена
+              </button>
+              <button
+                className="btn-primary"
+                disabled={importModalBusy || (importArtistMode === 'new' && !importNewArtistName.trim())}
+                onClick={handleConfirmPendingImport}
+              >
+                {importModalBusy ? 'Создаю и загружаю...' : `Импортировать (${pendingImport.audioCount})`}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* MUSICAL POSTCARD MODAL */}
