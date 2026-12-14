@@ -1035,8 +1035,8 @@ export default function App() {
   } | null>(null);
   const [importArtistMode, setImportArtistMode] = useState<'auto' | 'existing' | 'new'>('auto');
   const [importSelectedArtistId, setImportSelectedArtistId] = useState('');
+  const [importArtistSearch, setImportArtistSearch] = useState('');
   const [importNewArtistName, setImportNewArtistName] = useState('');
-  const [importModalVibe, setImportModalVibe] = useState<Exclude<VibeId, 'all'>>('chill');
   const [importModalBusy, setImportModalBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -2168,7 +2168,7 @@ export default function App() {
       setImportSelectedArtistId(artists[0]?.id || '');
       setImportNewArtistName(bundle.guessedArtist || '');
     }
-    setImportModalVibe(uploadVibe);
+    setImportArtistSearch('');
   };
 
   const handleConfirmPendingImport = async () => {
@@ -2208,7 +2208,7 @@ export default function App() {
             body: JSON.stringify({
               name: cleanName,
               bio: pendingImport.folderName ? `Альбом: ${pendingImport.folderName}` : 'Автор SeedWave',
-              vibe: importModalVibe,
+              vibe: uploadVibe,
               avatarDataUrl,
               createdBy: engineRef.current.deviceName,
             }),
@@ -2227,7 +2227,7 @@ export default function App() {
             id: '',
             name: cleanName,
             bio: '',
-            vibe: importModalVibe,
+            vibe: uploadVibe,
             createdAt: Date.now(),
             createdBy: engineRef.current.deviceName,
           };
@@ -2235,10 +2235,9 @@ export default function App() {
       }
 
       const itemsToImport = pendingImport.items;
-      const vibeToUse = importModalVibe;
       setPendingImport(null);
       setImportModalBusy(false);
-      await importCollectedFiles(itemsToImport, chosenArtist, vibeToUse);
+      await importCollectedFiles(itemsToImport, chosenArtist);
     } catch {
       setImportModalBusy(false);
       showToast('Ошибка при импорте треков');
@@ -7233,26 +7232,128 @@ export default function App() {
             </div>
 
             {importArtistMode === 'existing' && artists.length > 0 && (
-              <div style={{ marginBottom: 14 }}>
+              <div style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
-                  Исполнитель
+                  Поиск исполнителя
                 </label>
-                <select
+                <input
                   className="input"
-                  value={importSelectedArtistId}
-                  onChange={(e) => setImportSelectedArtistId(e.target.value)}
-                >
-                  {artists.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                  autoFocus
+                  placeholder="Начни вводить имя исполнителя..."
+                  value={importArtistSearch}
+                  onChange={(e) => setImportArtistSearch(e.target.value)}
+                  style={{ marginBottom: 8 }}
+                />
+                {(() => {
+                  const q = importArtistSearch.trim().toLowerCase();
+                  const filtered = artists.filter((a) => !q || a.name.toLowerCase().includes(q));
+                  return (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                        maxHeight: 190,
+                        overflowY: 'auto',
+                        paddingRight: 2,
+                      }}
+                    >
+                      {filtered.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            background: 'rgba(255,255,255,0.03)',
+                            border: '1px solid var(--border)',
+                            fontSize: 12.5,
+                            color: 'var(--text-muted)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
+                          <span>Не найден «{importArtistSearch.trim()}»</span>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ padding: '5px 10px', fontSize: 11.5 }}
+                            onClick={() => {
+                              setImportNewArtistName(importArtistSearch.trim());
+                              setImportArtistMode('new');
+                            }}
+                          >
+                            ➕ Создать
+                          </button>
+                        </div>
+                      ) : (
+                        filtered.map((a) => {
+                          const selected = importSelectedArtistId === a.id;
+                          return (
+                            <button
+                              key={a.id}
+                              type="button"
+                              onClick={() => setImportSelectedArtistId(a.id)}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 10,
+                                padding: '8px 10px',
+                                borderRadius: 10,
+                                border: selected
+                                  ? '1px solid rgba(255, 77, 26, 0.7)'
+                                  : '1px solid var(--border)',
+                                background: selected
+                                  ? 'rgba(255, 77, 26, 0.16)'
+                                  : 'rgba(255, 255, 255, 0.03)',
+                                color: '#fff',
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: '50%',
+                                  background: a.avatarDataUrl
+                                    ? `url(${a.avatarDataUrl}) center/cover`
+                                    : 'linear-gradient(135deg, #ff4d1a, #f59e0b)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: 12,
+                                  fontWeight: 800,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {!a.avatarDataUrl && a.name.slice(0, 1).toUpperCase()}
+                              </div>
+                              <span
+                                style={{
+                                  fontWeight: selected ? 700 : 500,
+                                  fontSize: 13.5,
+                                  flex: 1,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {a.name}
+                              </span>
+                              {selected && <span style={{ color: 'var(--accent)', fontSize: 13 }}>✓</span>}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
             {importArtistMode === 'new' && (
-              <div style={{ marginBottom: 14 }}>
+              <div style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
                   Имя нового исполнителя
                 </label>
@@ -7273,23 +7374,6 @@ export default function App() {
                 )}
               </div>
             )}
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
-                Вайб треков
-              </label>
-              <select
-                className="input"
-                value={importModalVibe}
-                onChange={(e) => setImportModalVibe(e.target.value as Exclude<VibeId, 'all'>)}
-              >
-                {VIBES.filter((v) => v.id !== 'all').map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.emoji} {v.label}
-                  </option>
-                ))}
-              </select>
-            </div>
 
             <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
               <button
