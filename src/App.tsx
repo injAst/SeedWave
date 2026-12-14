@@ -1063,6 +1063,7 @@ export default function App() {
   const settingsRef = useRef<AppSettings>(settings);
   const lastSyncNonceRef = useRef<number>(0);
   const roomPostStartSyncTimerRef = useRef<number | null>(null);
+  const roomScheduledPlayTimerRef = useRef<number | null>(null);
   const dislikedSetRef = useRef<Set<string>>(new Set());
   const actionsRef = useRef<{
     playTrack: typeof playTrack;
@@ -1246,7 +1247,22 @@ export default function App() {
       }
 
       try {
+        // Coordinated multi-device launch: when >1 device is in a Room, send syncRoom first so server
+        // assigns a shared +260ms start timestamp and ALL devices (including host) hit beat #1 together!
+        if (roomRef.current && !opts?.fromRoomSync && autoPlay && roomRef.current.members.length > 1) {
+          engine.syncRoom({
+            currentTrackHash: track.hash,
+            isPlaying: true,
+            position: opts?.startAt ?? 0,
+          });
+          return;
+        }
+
         const applyPlayback = async (url: string, isProgressive: boolean) => {
+          if (roomScheduledPlayTimerRef.current) {
+            window.clearTimeout(roomScheduledPlayTimerRef.current);
+            roomScheduledPlayTimerRef.current = null;
+          }
           setCurrentTrack(track);
           if (!opts?.fromWaveHistory) {
             setRecentHashes((prev) => [track.hash, ...prev.filter((h) => h !== track.hash)].slice(0, 24));
@@ -1302,20 +1318,35 @@ export default function App() {
 
           if (autoPlay) {
             audio.muted = false;
-            audio
-              .play()
-              .then(() => {
-                setIsPlaying(true);
-                const postPlayTarget = computeRoomTargetPos();
-                if (postPlayTarget !== null && Math.abs(audio.currentTime - postPlayTarget) > 0.65) {
-                  try {
-                    audio.currentTime = postPlayTarget;
-                  } catch {
-                    // ignore
+            const leadMs = opts?.roomSyncTarget?.isPlaying
+              ? opts.roomSyncTarget.updatedAt - engine.getServerNow() - roomLatencyComp * 1000
+              : 0;
+            const startNow = () => {
+              audio
+                .play()
+                .then(() => {
+                  setIsPlaying(true);
+                  const postPlayTarget = computeRoomTargetPos();
+                  if (postPlayTarget !== null && Math.abs(audio.currentTime - postPlayTarget) > 0.65) {
+                    try {
+                      audio.currentTime = postPlayTarget;
+                    } catch {
+                      // ignore
+                    }
                   }
-                }
-              })
-              .catch(() => {});
+                })
+                .catch(() => {});
+            };
+
+            if (leadMs > 15 && leadMs < 1500) {
+              audio.pause();
+              roomScheduledPlayTimerRef.current = window.setTimeout(() => {
+                roomScheduledPlayTimerRef.current = null;
+                startNow();
+              }, Math.round(leadMs));
+            } else {
+              startNow();
+            }
           } else {
             audio.muted = false;
             audio.pause();
@@ -1598,7 +1629,25 @@ export default function App() {
               // ignore if media not seekable yet
             }
           }
-          if (nextRoom.isPlaying && audio.paused) {
+          const roomLatencyComp = isMobileDevice ? 0.085 : isTVDevice ? 0.095 : 0.0;
+          const leadMs = nextRoom.isPlaying ? nextRoom.updatedAt - engine.getServerNow() - roomLatencyComp * 1000 : 0;
+          if (nextRoom.isPlaying && leadMs > 15 && leadMs < 1500) {
+            audio.pause();
+            audio.playbackRate = 1.0;
+            try {
+              audio.currentTime = Math.min(nextRoom.position, targetTrack.duration || nextRoom.position);
+              setCurrentTime(audio.currentTime);
+            } catch {
+              // ignore
+            }
+            if (roomScheduledPlayTimerRef.current) {
+              window.clearTimeout(roomScheduledPlayTimerRef.current);
+            }
+            roomScheduledPlayTimerRef.current = window.setTimeout(() => {
+              roomScheduledPlayTimerRef.current = null;
+              audio.play().then(() => setIsPlaying(true)).catch(() => {});
+            }, Math.round(leadMs));
+          } else if (nextRoom.isPlaying && audio.paused) {
             audio.play().then(() => setIsPlaying(true)).catch(() => {});
           } else if (!nextRoom.isPlaying && !audio.paused) {
             audio.pause();
@@ -1873,6 +1922,7 @@ export default function App() {
       }
 
       if (audio.paused) return;
+      if (engine.getServerNow() < r.updatedAt) return;
 
       const expectedPos =
         r.position + Math.max(0, (engine.getServerNow() - r.updatedAt) / 1000) + roomLatencyComp;

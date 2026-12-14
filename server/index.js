@@ -3323,10 +3323,16 @@ wss.on('connection', (ws) => {
           sendJson(ws, { type: 'room_error', message: 'Включён DJ-режим: управлять воспроизведением может только создатель' });
           break;
         }
+        const prevTrackHash = room.currentTrackHash;
+        const wasPlaying = room.isPlaying;
         if (typeof msg.currentTrackHash !== 'undefined') room.currentTrackHash = msg.currentTrackHash;
         if (typeof msg.isPlaying === 'boolean') room.isPlaying = msg.isPlaying;
         if (typeof msg.position === 'number') room.position = msg.position;
-        room.updatedAt = Date.now();
+        const trackChanged = prevTrackHash !== room.currentTrackHash;
+        const startingFresh = room.isPlaying && (trackChanged || !wasPlaying);
+        // Coordinated 260ms future launch timestamp when >1 device is in the room so EVERY device hits beat #1 simultaneously!
+        const leadMs = startingFresh && !msg.force && getRoomTotalMembers(room) > 1 ? 260 : 0;
+        room.updatedAt = Date.now() + leadMs;
         room.revision = (Number(room.revision) || 1) + 1;
         if (msg.force) {
           room.syncNonce = (Number(room.syncNonce) || 0) + 1;
