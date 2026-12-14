@@ -34,7 +34,7 @@ $cInputBg = [System.Drawing.Color]::FromArgb(18, 17, 21)
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "SeedWave v2.0 — Установщик и Обновление"
-$form.Size = New-Object System.Drawing.Size(600, 560)
+$form.Size = New-Object System.Drawing.Size(600, 620)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedDialog"
 $form.MaximizeBox = $false
@@ -116,12 +116,29 @@ $txtSrv.ForeColor = $cText
 $txtSrv.BorderStyle = "FixedSingle"
 $form.Controls.Add($txtSrv)
 
+# Tailscale Auth Key row (optional — for 1-click zero-Share join!)
+$lblKey = New-Object System.Windows.Forms.Label
+$lblKey.Text = "Ключ сети Tailscale (tskey-auth-... — необязательно, для автоподключения без Share):"
+$lblKey.ForeColor = $cMuted
+$lblKey.Location = New-Object System.Drawing.Point(24, 206)
+$lblKey.AutoSize = $true
+$form.Controls.Add($lblKey)
+
+$txtAuthKey = New-Object System.Windows.Forms.TextBox
+$txtAuthKey.Text = $TailscaleAuthKeyDefault
+$txtAuthKey.Location = New-Object System.Drawing.Point(24, 228)
+$txtAuthKey.Size = New-Object System.Drawing.Size(538, 28)
+$txtAuthKey.BackColor = $cInputBg
+$txtAuthKey.ForeColor = $cText
+$txtAuthKey.BorderStyle = "FixedSingle"
+$form.Controls.Add($txtAuthKey)
+
 # Checkboxes
 $chkDesktop = New-Object System.Windows.Forms.CheckBox
 $chkDesktop.Text = "Создать ярлык на Рабочем столе"
 $chkDesktop.Checked = $true
 $chkDesktop.ForeColor = $cText
-$chkDesktop.Location = New-Object System.Drawing.Point(24, 206)
+$chkDesktop.Location = New-Object System.Drawing.Point(24, 266)
 $chkDesktop.AutoSize = $true
 $form.Controls.Add($chkDesktop)
 
@@ -129,7 +146,7 @@ $chkLaunch = New-Object System.Windows.Forms.CheckBox
 $chkLaunch.Text = "Запустить SeedWave сразу после установки/обновления"
 $chkLaunch.Checked = $true
 $chkLaunch.ForeColor = $cText
-$chkLaunch.Location = New-Object System.Drawing.Point(260, 206)
+$chkLaunch.Location = New-Object System.Drawing.Point(260, 266)
 $chkLaunch.AutoSize = $true
 $form.Controls.Add($chkLaunch)
 
@@ -137,12 +154,12 @@ $form.Controls.Add($chkLaunch)
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "Готов к работе. Выбери папку и нажми «Установить» или «Обновить»."
 $lblStatus.ForeColor = $cMuted
-$lblStatus.Location = New-Object System.Drawing.Point(24, 240)
+$lblStatus.Location = New-Object System.Drawing.Point(24, 300)
 $lblStatus.Size = New-Object System.Drawing.Size(538, 20)
 $form.Controls.Add($lblStatus)
 
 $progress = New-Object System.Windows.Forms.ProgressBar
-$progress.Location = New-Object System.Drawing.Point(24, 264)
+$progress.Location = New-Object System.Drawing.Point(24, 324)
 $progress.Size = New-Object System.Drawing.Size(538, 14)
 $progress.Minimum = 0
 $progress.Maximum = 100
@@ -154,7 +171,7 @@ $txtLog = New-Object System.Windows.Forms.TextBox
 $txtLog.Multiline = $true
 $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = "Vertical"
-$txtLog.Location = New-Object System.Drawing.Point(24, 288)
+$txtLog.Location = New-Object System.Drawing.Point(24, 348)
 $txtLog.Size = New-Object System.Drawing.Size(538, 168)
 $txtLog.BackColor = $cInputBg
 $txtLog.ForeColor = [System.Drawing.Color]::FromArgb(212, 212, 216)
@@ -165,7 +182,7 @@ $form.Controls.Add($txtLog)
 # Action buttons
 $btnInstall = New-Object System.Windows.Forms.Button
 $btnInstall.Text = "Установить"
-$btnInstall.Location = New-Object System.Drawing.Point(24, 470)
+$btnInstall.Location = New-Object System.Drawing.Point(24, 530)
 $btnInstall.Size = New-Object System.Drawing.Size(172, 38)
 $btnInstall.FlatStyle = "Flat"
 $btnInstall.BackColor = if ($isAlreadyInstalled) { $cCard } else { $cAccent }
@@ -176,7 +193,7 @@ $form.Controls.Add($btnInstall)
 
 $btnUpdate = New-Object System.Windows.Forms.Button
 $btnUpdate.Text = "Обновить приложение"
-$btnUpdate.Location = New-Object System.Drawing.Point(208, 470)
+$btnUpdate.Location = New-Object System.Drawing.Point(208, 530)
 $btnUpdate.Size = New-Object System.Drawing.Size(196, 38)
 $btnUpdate.FlatStyle = "Flat"
 $btnUpdate.BackColor = if ($isAlreadyInstalled) { $cAccent } else { $cCard }
@@ -187,7 +204,7 @@ $form.Controls.Add($btnUpdate)
 
 $btnUninstall = New-Object System.Windows.Forms.Button
 $btnUninstall.Text = "Удалить"
-$btnUninstall.Location = New-Object System.Drawing.Point(416, 470)
+$btnUninstall.Location = New-Object System.Drawing.Point(416, 530)
 $btnUninstall.Size = New-Object System.Drawing.Size(146, 38)
 $btnUninstall.FlatStyle = "Flat"
 $btnUninstall.BackColor = $cCard
@@ -216,6 +233,7 @@ function Set-UiBusy([bool]$busy) {
     $btnBrowse.Enabled = -not $busy
     $txtDir.Enabled = -not $busy
     $txtSrv.Enabled = -not $busy
+    $txtAuthKey.Enabled = -not $busy
     [System.Windows.Forms.Application]::DoEvents()
 }
 
@@ -311,14 +329,15 @@ function Run-InstallOrUpdate([bool]$isUpdateMode) {
             Set-Step "[1/4] Остановка старой версии узла..." 20
         }
 
-        # Step 3: Tailscale connectivity (instant zero-click auto-join if Reusable Auth Key is embedded!)
+        # Step 3: Tailscale connectivity (instant zero-click auto-join if Reusable Auth Key is provided!)
         Set-Step "Подключение к сети SeedWave..." 40
+        $activeAuthKey = $txtAuthKey.Text.Trim()
         if (Test-Path $TsExe) {
-            if ($TailscaleAuthKeyDefault -and $TailscaleAuthKeyDefault.StartsWith("tskey-")) {
+            if ($activeAuthKey -and $activeAuthKey.StartsWith("tskey-")) {
                 Log-Line "Автоподключение к сети Tailscale по ключу (без входа и без Share)..."
                 if (Test-Path $TsIpn) { Start-Process $TsIpn }
                 Start-Sleep -Seconds 2
-                Start-Process $TsExe -ArgumentList "up --authkey=`"$TailscaleAuthKeyDefault`" --unattended" -Wait -WindowStyle Hidden
+                Start-Process $TsExe -ArgumentList "up --authkey=`"$activeAuthKey`" --unattended" -Wait -WindowStyle Hidden
                 Start-Sleep -Seconds 2
                 Log-Line "[OK] ПК автоматически добавлен в общую сеть SeedWave!"
             } else {
