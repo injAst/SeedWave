@@ -1301,32 +1301,21 @@ export default function App() {
           }
 
           if (autoPlay) {
-            const isRoomInitialSync = Boolean(opts?.fromRoomSync && opts?.roomSyncTarget);
-            if (isRoomInitialSync) {
-              // Start muted during initial decoder spin-up + seek so there is ZERO audible intro snippet/cut!
-              audio.muted = true;
-            }
+            audio.muted = false;
             audio
               .play()
               .then(() => {
                 setIsPlaying(true);
                 const postPlayTarget = computeRoomTargetPos();
-                if (postPlayTarget !== null && Math.abs(audio.currentTime - postPlayTarget) > 0.05) {
+                if (postPlayTarget !== null && Math.abs(audio.currentTime - postPlayTarget) > 0.65) {
                   try {
                     audio.currentTime = postPlayTarget;
                   } catch {
                     // ignore
                   }
                 }
-                if (isRoomInitialSync) {
-                  window.setTimeout(() => {
-                    if (audioRef.current) audioRef.current.muted = false;
-                  }, 60);
-                }
               })
-              .catch(() => {
-                if (isRoomInitialSync) audio.muted = false;
-              });
+              .catch(() => {});
           } else {
             audio.muted = false;
             audio.pause();
