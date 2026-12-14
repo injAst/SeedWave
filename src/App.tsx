@@ -1700,49 +1700,79 @@ export default function App() {
     return () => engine.destroy();
   }, []);
 
-  // Proactive P2P preloading (2 ahead)
+  // Proactive serialized preloading (current + 1 ahead + 1 behind on mobile/TV; +2 ahead on PC)
+  // Waits 2.2s after track change so current playback starts instantaneously, then caches one-by-one
+  // without saturating mobile data — giving 0ms instant next/prev switching and instant seeking!
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || tracks.length === 0) return;
     if (!settings.prefetchNextTrack && !settings.ephemeralCache) return;
 
-    const ahead: SwarmTrack[] = [];
+    const targets: SwarmTrack[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (t: SwarmTrack | undefined) => {
+      if (t && !seen.has(t.hash)) {
+        seen.add(t.hash);
+        targets.push(t);
+      }
+    };
+
     if (room) {
       if (room.currentTrackHash) {
-        const curRoomTrack = tracks.find((t) => t.hash === room.currentTrackHash);
-        if (curRoomTrack) ahead.push(curRoomTrack);
+        pushUnique(tracks.find((t) => t.hash === room.currentTrackHash));
       }
-      for (const qHash of room.queue.slice(0, 2)) {
-        const qTrack = tracks.find((t) => t.hash === qHash);
-        if (qTrack) ahead.push(qTrack);
+      for (const qHash of room.queue.slice(0, isConsumerDevice ? 1 : 2)) {
+        pushUnique(tracks.find((t) => t.hash === qHash));
       }
     }
 
+    // 1. Current track (so seeking inside the current track is instant even after HTTP streaming)
+    if (currentTrack) pushUnique(currentTrack);
+
+    // 2. Ahead (1 on mobile/TV, 2 on PC) + Behind (1 previous track)
     if (!currentTrack) {
-      if (waveQueue[0]) ahead.push(waveQueue[0]);
-      if (waveQueue[1]) ahead.push(waveQueue[1]);
-      else if (tracks[0]) ahead.push(tracks[0]);
+      pushUnique(waveQueue[0] || tracks[0]);
+      if (!isConsumerDevice) pushUnique(waveQueue[1]);
     } else if (isWaveActive) {
-      if (waveQueue[0]) ahead.push(waveQueue[0]);
-      if (waveQueue[1]) ahead.push(waveQueue[1]);
+      pushUnique(waveQueue[0]);
+      const hist = waveHistoryRef.current;
+      if (hist.index >= 1 && hist.stack[hist.index - 1]) {
+        pushUnique(tracks.find((t) => t.hash === hist.stack[hist.index - 1]));
+      }
+      if (!isConsumerDevice) pushUnique(waveQueue[1]);
     } else {
       const list = activeQueue && activeQueue.length > 0 ? activeQueue : tracks;
       const idx = list.findIndex((t) => t.hash === currentTrack.hash);
       if (idx >= 0 && list.length > 1) {
-        ahead.push(list[(idx + 1) % list.length]);
-        if (list.length > 2) ahead.push(list[(idx + 2) % list.length]);
+        pushUnique(list[(idx + 1) % list.length]);
+        pushUnique(list[(idx - 1 + list.length) % list.length]);
+        if (!isConsumerDevice && list.length > 2) {
+          pushUnique(list[(idx + 2) % list.length]);
+        }
       }
     }
 
-    // On mobile/TV, tracks with server-seed already stream instantaneously via HTTP Range —
-    // avoid saturating slow 4G/5G mobile data with 20MB background preloads!
-    for (const t of ahead.slice(0, isConsumerDevice ? 1 : 2)) {
-      if (isConsumerDevice && t.seeders.includes('server-seed')) continue;
-      if (!engine.hasLocalTrack(t.hash)) {
-        engine.preloadTrackSilently(t);
-      }
-    }
-  }, [tracks.length, currentTrack?.hash, isWaveActive, waveCharacter, activeQueue, room?.currentTrackHash, settings.prefetchNextTrack, settings.ephemeralCache]);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      (async () => {
+        for (const t of targets) {
+          if (cancelled) break;
+          if (!engine.hasLocalTrack(t.hash)) {
+            try {
+              await engine.ensureTrackPlayable(t, true);
+            } catch {
+              // ignore silent preload failure
+            }
+          }
+        }
+      })();
+    }, isConsumerDevice ? 2200 : 400);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [tracks.length, currentTrack?.hash, isWaveActive, waveCharacter, activeQueue, room?.currentTrackHash, settings.prefetchNextTrack, settings.ephemeralCache, isConsumerDevice]);
 
   // Ephemeral sliding-window pruning: ONLY runs when currentTrack changes or setting is toggled (never on swarm_update!)
   useEffect(() => {
