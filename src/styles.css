@@ -151,14 +151,25 @@ html, body, #root {
 
 .brand h1 {
   font-family: var(--disp);
-  font-size: 17px;
-  font-weight: 900;
-  letter-spacing: -0.02em;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
   color: #fff;
 }
 
-.brand-accent { color: var(--accent); }
-.brand-sub { font-size: 10.5px; color: var(--text-muted); }
+.brand-accent {
+  background: linear-gradient(135deg, #ff581a 0%, #ff9d3b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.brand-sub {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
 
 /* Sidebar Account Button & Auth Modal */
 .account-sidebar-btn {

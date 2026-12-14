@@ -1,21 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#140c0c"/>
-      <stop offset="55%" stop-color="#2a0f0a"/>
-      <stop offset="100%" stop-color="#09090b"/>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF8A2B"/>
+      <stop offset="48%" stop-color="#FF4814"/>
+      <stop offset="100%" stop-color="#9E1622"/>
     </linearGradient>
-    <linearGradient id="fire" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fbbf24"/>
-      <stop offset="50%" stop-color="#ff4d1a"/>
-      <stop offset="100%" stop-color="#dc2626"/>
+    <radialGradient id="sheen" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(18 12) rotate(48) scale(44)">
+      <stop offset="0%" stop-color="#FFF5D6" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#FF7A1A" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.22"/>
+    </radialGradient>
+    <linearGradient id="rtop" x1="16" y1="15" x2="49" y2="35" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FFE0C2"/>
+    </linearGradient>
+    <linearGradient id="rbot" x1="15" y1="30" x2="48" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD2A8"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="168" fill="none" stroke="url(#fire)" stroke-width="14" stroke-opacity="0.28"/>
-  <circle cx="256" cy="256" r="122" fill="none" stroke="url(#fire)" stroke-width="16" stroke-opacity="0.58"/>
-  <path d="M144 268 C172 192, 204 192, 224 256 C244 320, 268 320, 288 232 C308 156, 336 184, 368 256" fill="none" stroke="url(#fire)" stroke-width="26" stroke-linecap="round"/>
-  <circle cx="144" cy="268" r="16" fill="#fbbf24"/>
-  <circle cx="256" cy="256" r="14" fill="#ff4d1a"/>
-  <circle cx="368" cy="256" r="16" fill="#ef4444"/>
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#bg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#sheen)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="16.25" stroke="rgba(255,255,255,0.28)" stroke-width="1.5"/>
+  <path d="M17 26.5C17 18.8 23.8 14 32.8 14C39.2 14 44.3 16.5 47 20.6C47.7 21.7 47.3 23.2 46.1 23.8C45 24.4 43.6 24 42.9 23C40.9 20.1 37.3 18.5 32.8 18.5C26.5 18.5 22 21.7 22 26.3C22 29.8 25.1 31.4 31.8 32.5L34.2 32.9C35.8 33.2 36.8 34.7 36.4 36.2C36 37.6 34.6 38.4 33.1 38.1L30.5 37.6C21.5 36.1 17 32.8 17 26.5Z" fill="url(#rtop)"/>
+  <path d="M47 37.5C47 45.2 40.2 50 31.2 50C24.8 50 19.7 47.5 17 43.4C16.3 42.3 16.7 40.8 17.9 40.2C19 39.6 20.4 40 21.1 41C23.1 43.9 26.7 45.5 31.2 45.5C37.5 45.5 42 42.3 42 37.7C42 34.2 38.9 32.6 32.2 31.5L29.8 31.1C28.2 30.8 27.2 29.3 27.6 27.8C28 26.4 29.4 25.6 30.9 25.9L33.5 26.4C42.5 27.9 47 31.2 47 37.5Z" fill="url(#rbot)"/>
+  <circle cx="14.5" cy="34.5" r="2.2" fill="#FFF3DC" opacity="0.88"/>
+  <circle cx="49.5" cy="29.5" r="2.2" fill="#FFF3DC" opacity="0.88"/>
+  <circle cx="32" cy="32" r="3.4" fill="#FFFFFF"/>
 </svg>

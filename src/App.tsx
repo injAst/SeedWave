@@ -78,6 +78,7 @@ import { ArtistsView } from './components/ArtistsView';
 import { PlayerWidgetModal } from './components/PlayerWidgetModal';
 import { TiltCard } from './components/TiltCard';
 import { AuthModal } from './components/AuthModal';
+import { SeedWaveLogo } from './components/SeedWaveLogo';
 
 type TabId =
   | 'wave'
@@ -2557,9 +2558,7 @@ export default function App() {
       {!isTVDevice && (
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-icon">
-            <Radio size={19} color="#fff" />
-          </div>
+          <SeedWaveLogo size={40} />
           <div>
             <h1>
               Seed<span className="brand-accent">Wave</span>
@@ -2768,11 +2767,9 @@ export default function App() {
             }}
           >
             <div className="row" style={{ gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginRight: 4 }}>
-                <div className="brand-icon" style={{ width: 28, height: 28, borderRadius: 8 }}>
-                  <Radio size={14} color="#fff" />
-                </div>
-                <span style={{ fontWeight: 800, fontSize: 'clamp(13px, 2.2vh, 17px)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 4 }}>
+                <SeedWaveLogo size={30} />
+                <span style={{ fontWeight: 800, fontSize: 'clamp(14px, 2.2vh, 17px)', letterSpacing: '-0.02em' }}>
                   Seed<span className="brand-accent">Wave</span>
                 </span>
               </div>
@@ -2864,11 +2861,9 @@ export default function App() {
         {/* Mobile Header */}
         <div className="mobile-header">
           <div className="brand" style={{ padding: 0 }}>
-            <div className="brand-icon" style={{ width: 30, height: 30, borderRadius: 9 }}>
-              <Radio size={15} color="#fff" />
-            </div>
+            <SeedWaveLogo size={32} />
             <div>
-              <h1 style={{ fontSize: 15 }}>
+              <h1 style={{ fontSize: 16 }}>
                 Seed<span className="brand-accent">Wave</span>
               </h1>
               <div className="brand-sub">{telemetry.onlinePeers} пир. • P2P</div>
