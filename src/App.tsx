@@ -131,14 +131,41 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function isConsumerUserAgent(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /SeedWaveTVApp|AndroidTV|Android TV|YaOS|SmartTV|BRAVIA|AFT|Android|iPhone|iPad|iPod|Mobile/i.test(
+    navigator.userAgent
+  );
+}
+
 function loadSettings(): AppSettings {
+  const isConsumer = isConsumerUserAgent();
+  const baseDefaults: AppSettings = isConsumer
+    ? { ...DEFAULT_SETTINGS, ephemeralCache: true }
+    : DEFAULT_SETTINGS;
   try {
     const raw = localStorage.getItem('seedwave_settings');
-    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (isConsumer && !localStorage.getItem('seedwave_ephemeral_default_v1')) {
+        localStorage.setItem('seedwave_ephemeral_default_v1', '1');
+        const next = { ...baseDefaults, ...parsed, ephemeralCache: true };
+        localStorage.setItem('seedwave_settings', JSON.stringify(next));
+        return next;
+      }
+      return { ...baseDefaults, ...parsed };
+    }
   } catch {
     // ignore
   }
-  return DEFAULT_SETTINGS;
+  if (isConsumer) {
+    try {
+      localStorage.setItem('seedwave_ephemeral_default_v1', '1');
+    } catch {
+      // ignore
+    }
+  }
+  return baseDefaults;
 }
 
 export default function App() {
