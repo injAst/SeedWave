@@ -632,13 +632,9 @@ export default function App() {
     }
   }, []);
 
-  // Sync known cluster servers on app startup + poll every 30s for new app versions
+  // Sync known cluster servers once on app startup (new versions are pushed instantly via WebSocket, zero polling)
   useEffect(() => {
     refreshClusterStatus();
-    const timer = window.setInterval(() => {
-      refreshClusterStatus();
-    }, 30000);
-    return () => window.clearInterval(timer);
   }, [refreshClusterStatus]);
 
   useEffect(() => {

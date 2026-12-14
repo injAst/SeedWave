@@ -25,6 +25,7 @@ export function createClusterManager(ctx) {
     onClusterSocketOpen,
     onClusterSocketMessage,
     onClusterSocketClose,
+    onUpdateAvailable,
     onBeforeSelfRestart,
   } = ctx;
 
@@ -79,12 +80,16 @@ export function createClusterManager(ctx) {
     // Only consider remote build if strictly newer (> 2 seconds)
     if (remoteTime <= buildTime + 2000) return;
 
+    const isNewNotification = !availableUpdate || availableUpdate.buildHash !== remoteHash;
     availableUpdate = {
       version: String(ping?.version || appVersion),
       buildHash: remoteHash,
       buildTime: remoteTime,
       fromNode: String(ping?.hostname || peerUrl),
     };
+    if (isNewNotification && onUpdateAvailable) {
+      onUpdateAvailable(availableUpdate);
+    }
 
     if (isDevRepo || isUpdating || !ROOT_DIR) return;
     if (attemptedUpdateHashes.has(remoteHash)) return;

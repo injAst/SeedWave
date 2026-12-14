@@ -1631,6 +1631,23 @@ const clusterManager = createClusterManager({
   onClusterSocketClose: (ws) => {
     handleClusterSocketClose(ws);
   },
+  onUpdateAvailable: (info) => {
+    const payload = JSON.stringify({
+      type: 'app_updated',
+      version: info?.version || '2.0.0',
+      buildHash: info?.buildHash || '',
+      fromNode: info?.fromNode || '',
+    });
+    for (const peer of peers.values()) {
+      if (peer.ws.readyState === WebSocket.OPEN) {
+        try {
+          peer.ws.send(payload);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  },
   onBeforeSelfRestart: (info) => {
     const payload = JSON.stringify({
       type: 'app_updated',
