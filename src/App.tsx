@@ -1351,7 +1351,7 @@ export default function App() {
                     position: a.currentTime,
                   });
                 }
-              }, 1100);
+              }, 500);
             }
           }
         };
