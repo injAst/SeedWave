@@ -2032,12 +2032,20 @@ body.tv-mode *::after {
 
 body.tv-mode .cursor-glow,
 body.tv-mode .ambient-backdrop,
-body.tv-mode .rightbar {
+body.tv-mode .rightbar,
+body.tv-mode .sidebar,
+body.tv-mode .mobile-header,
+body.tv-mode .mobile-nav {
   display: none !important;
 }
 
 body.tv-mode .app-shell {
-  grid-template-columns: 260px 1fr !important;
+  grid-template-columns: 1fr !important;
+}
+
+body.tv-mode .main-area {
+  padding: 16px 32px 24px !important;
+  max-width: 100% !important;
 }
 
 body.tv-mode .sidebar,
