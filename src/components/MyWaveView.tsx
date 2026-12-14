@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { SwarmTrack, WaveCharacter } from '../types';
 
 interface MyWaveViewProps {
@@ -401,11 +401,13 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           className="wave-center-tap"
           onClick={onStartOrToggleWave}
           style={{ transform: `translateX(${dragOffset}px)` }}
-          title="Нажми для Play / Pause"
+          title={isPlaying ? 'Нажми для паузы' : 'Нажми, чтобы включить'}
         >
-          <button className="wave-orb-center-btn" aria-label="Play / Pause">
-            {isPlaying && isWaveActive ? <Pause size={36} color="#fff" /> : <Play size={36} color="#fff" />}
-          </button>
+          {!isPlaying && (
+            <button className="wave-orb-center-btn" aria-label="Play">
+              <Play size={36} color="#fff" style={{ marginLeft: 4 }} />
+            </button>
+          )}
         </div>
 
         {/* Clean minimal track info + subtle swipe cue */}
