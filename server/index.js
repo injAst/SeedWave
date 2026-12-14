@@ -1917,23 +1917,60 @@ async function getWhisperPipeline() {
   return whisperPipelinePromise;
 }
 
-app.post('/api/voice/recognize', express.raw({ type: '*/*', limit: '4mb' }), async (req, res) => {
+app.post('/api/voice/recognize', express.raw({ type: '*/*', limit: '6mb' }), async (req, res) => {
   try {
     if (!Buffer.isBuffer(req.body) || req.body.length < 3200) {
       return res.status(400).json({ error: 'Слишком короткая запись' });
     }
+    const srcRate = Math.max(8000, Math.min(96000, Number(req.headers['x-sample-rate']) || 16000));
     const samplesCount = Math.floor(req.body.length / 2);
-    const float32 = new Float32Array(samplesCount);
+    let rawFloat = new Float32Array(samplesCount);
+    let sumSq = 0;
+    let peak = 0;
     for (let i = 0; i < samplesCount; i++) {
-      float32[i] = req.body.readInt16LE(i * 2) / 32768.0;
+      const v = req.body.readInt16LE(i * 2) / 32768.0;
+      rawFloat[i] = v;
+      sumSq += v * v;
+      const av = Math.abs(v);
+      if (av > peak) peak = av;
     }
+    const rms = Math.sqrt(sumSq / Math.max(1, samplesCount));
+    if (rms < 0.0015 || peak < 0.008) {
+      console.log(`🎙️ [TV Voice] Silent audio received (rms=${rms.toFixed(5)}, peak=${peak.toFixed(4)})`);
+      return res.json({ ok: true, text: '', silent: true });
+    }
+
+    // Normalize quiet TV remote mics so Whisper hears speech clearly
+    if (peak > 0.008 && peak < 0.45) {
+      const gain = Math.min(8, 0.7 / peak);
+      for (let i = 0; i < samplesCount; i++) {
+        rawFloat[i] = Math.max(-1, Math.min(1, rawFloat[i] * gain));
+      }
+    }
+
+    // Resample to 16000Hz if TV mic recorded at 44100/48000Hz
+    let float32 = rawFloat;
+    if (srcRate !== 16000) {
+      const ratio = srcRate / 16000;
+      const dstLen = Math.max(1, Math.floor(samplesCount / ratio));
+      float32 = new Float32Array(dstLen);
+      for (let i = 0; i < dstLen; i++) {
+        const pos = i * ratio;
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        const s0 = rawFloat[idx] || 0;
+        const s1 = rawFloat[Math.min(samplesCount - 1, idx + 1)] || 0;
+        float32[i] = s0 + (s1 - s0) * frac;
+      }
+    }
+
     const transcriber = await getWhisperPipeline();
     const out = await transcriber(float32, {
       language: 'russian',
       task: 'transcribe',
     });
     const text = String(out?.text || '').trim();
-    console.log(`🎙️ [TV Voice] Recognized: "${text}"`);
+    console.log(`🎙️ [TV Voice] Recognized (${srcRate}Hz, peak=${peak.toFixed(2)}): "${text}"`);
     res.json({ ok: true, text });
   } catch (err) {
     console.error('Voice recognize error:', err);

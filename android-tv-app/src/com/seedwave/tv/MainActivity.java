@@ -316,37 +316,41 @@ public class MainActivity extends Activity {
             public void run() {
                 AudioRecord recorder = null;
                 try {
-                    int sampleRate = 16000;
-                    int minBuf = AudioRecord.getMinBufferSize(
-                        sampleRate,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT
-                    );
-                    if (minBuf <= 0) minBuf = 4096;
-                    int bufSize = Math.max(minBuf * 2, 8192);
-
+                    int[] rates = new int[] { 16000, 44100, 48000 };
                     int[] sources = new int[] {
                         MediaRecorder.AudioSource.VOICE_RECOGNITION,
                         MediaRecorder.AudioSource.MIC,
                         MediaRecorder.AudioSource.DEFAULT
                     };
-                    for (int src : sources) {
-                        try {
-                            AudioRecord candidate = new AudioRecord(
-                                src,
-                                sampleRate,
-                                AudioFormat.CHANNEL_IN_MONO,
-                                AudioFormat.ENCODING_PCM_16BIT,
-                                bufSize
-                            );
-                            if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
-                                recorder = candidate;
-                                break;
-                            } else {
-                                candidate.release();
+                    int usedRate = 16000;
+                    for (int rate : rates) {
+                        int minBuf = AudioRecord.getMinBufferSize(
+                            rate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
+                        );
+                        if (minBuf <= 0) continue;
+                        int bufSize = Math.max(minBuf * 2, 8192);
+                        for (int src : sources) {
+                            try {
+                                AudioRecord candidate = new AudioRecord(
+                                    src,
+                                    rate,
+                                    AudioFormat.CHANNEL_IN_MONO,
+                                    AudioFormat.ENCODING_PCM_16BIT,
+                                    bufSize
+                                );
+                                if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                                    recorder = candidate;
+                                    usedRate = rate;
+                                    break;
+                                } else {
+                                    candidate.release();
+                                }
+                            } catch (Exception ignored) {
                             }
-                        } catch (Exception ignored) {
                         }
+                        if (recorder != null) break;
                     }
 
                     if (recorder == null) {
@@ -375,13 +379,36 @@ public class MainActivity extends Activity {
                     }
 
                     showToastUi("Распознаю команду...");
-                    URL url = new URL(getSavedServerUrl() + "/api/voice/recognize");
+                    String baseUrl = getSavedServerUrl();
+                    try {
+                        final String[] cur = new String[1];
+                        final Object lock = new Object();
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                synchronized (lock) {
+                                    cur[0] = webView != null ? webView.getUrl() : null;
+                                    lock.notifyAll();
+                                }
+                            }
+                        });
+                        synchronized (lock) {
+                            lock.wait(500);
+                        }
+                        if (cur[0] != null && cur[0].startsWith("http")) {
+                            URL parsed = new URL(cur[0]);
+                            baseUrl = parsed.getProtocol() + "://" + parsed.getHost() + (parsed.getPort() > 0 ? ":" + parsed.getPort() : "");
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    URL url = new URL(baseUrl.replaceAll("/+$", "") + "/api/voice/recognize");
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setDoOutput(true);
                     conn.setConnectTimeout(5000);
                     conn.setReadTimeout(35000);
                     conn.setRequestProperty("Content-Type", "application/octet-stream");
+                    conn.setRequestProperty("x-sample-rate", String.valueOf(usedRate));
                     OutputStream os = conn.getOutputStream();
                     os.write(pcmBytes);
                     os.flush();
@@ -399,6 +426,10 @@ public class MainActivity extends Activity {
 
                     if (status == 200) {
                         JSONObject json = new JSONObject(sb.toString());
+                        if (json.optBoolean("silent", false)) {
+                            showToastUi("Микрофон не услышал голос — удерживайте кнопку микрофона или проверьте пульт");
+                            return;
+                        }
                         String text = json.optString("text", "").trim();
                         deliverVoiceText(text);
                     } else {

@@ -406,16 +406,81 @@ export default function App() {
   const [tvApproveBusy, setTvApproveBusy] = useState(false);
 
   // TV-only Voice Control (Yandex Music style: "Включи мою волну", "Пауза", "Дальше", "Включи Мияги", "Лайк", etc.)
-  const triggerTVVoice = useCallback(() => {
+  const triggerTVVoice = useCallback(async () => {
     if (!isTVDevice) return;
     const tvBridge = (window as any).SeedWaveTV;
     if (tvBridge && typeof tvBridge.startVoiceSearch === 'function') {
+      actionsRef.current?.showToast('🎙️ Включаю микрофон пульта...');
       tvBridge.startVoiceSearch();
       return;
     }
+    // Fallback for TV browsers / WebView without native bridge: capture PCM via getUserMedia -> local Whisper server
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        const chunks: Int16Array[] = [];
+        proc.onaudioprocess = (ev) => {
+          const input = ev.inputBuffer.getChannelData(0);
+          const out = new Int16Array(input.length);
+          for (let i = 0; i < input.length; i++) {
+            const s = Math.max(-1, Math.min(1, input[i]));
+            out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+          }
+          chunks.push(out);
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);
+        actionsRef.current?.showToast('🎙️ Говорите команду (3.5 сек)...');
+
+        window.setTimeout(async () => {
+          try {
+            proc.disconnect();
+            src.disconnect();
+            stream.getTracks().forEach((t) => t.stop());
+            const rate = ctx.sampleRate || 16000;
+            ctx.close().catch(() => {});
+            const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+            const merged = new Int16Array(totalLen);
+            let off = 0;
+            for (const c of chunks) {
+              merged.set(c, off);
+              off += c.length;
+            }
+            actionsRef.current?.showToast('🎙️ Распознаю команду...');
+            const res = await fetch('/api/voice/recognize', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/octet-stream',
+                'x-sample-rate': String(rate),
+              },
+              body: merged.buffer,
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (data.silent || !data.text) {
+                actionsRef.current?.showToast('🎙️ Голос не распознан — скажи громче');
+              } else if ((window as any).__seedwaveTVVoice) {
+                (window as any).__seedwaveTVVoice(data.text);
+              }
+            } else {
+              actionsRef.current?.showToast('Ошибка распознавания речи на сервере');
+            }
+          } catch {
+            actionsRef.current?.showToast('Не удалось отправить голос на сервер');
+          }
+        }, 3500);
+        return;
+      } catch {
+        // fall through to SpeechRecognition
+      }
+    }
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      actionsRef.current?.showToast('Голосовой ввод доступен в приложении SeedWave TV');
+      actionsRef.current?.showToast('Микрофон недоступен — обнови SeedWave-TV.apk');
       return;
     }
     try {
@@ -2640,28 +2705,29 @@ export default function App() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 14,
-              marginBottom: 16,
-              padding: '10px 16px',
-              borderRadius: 16,
-              background: 'rgba(18, 16, 22, 0.88)',
+              gap: 'clamp(8px, 1.2vw, 14px)',
+              marginBottom: 10,
+              padding: '6px 12px',
+              borderRadius: 14,
+              background: 'rgba(18, 16, 22, 0.9)',
               border: '1px solid rgba(255, 255, 255, 0.08)',
               position: 'relative',
               zIndex: 20,
+              flexShrink: 0,
             }}
           >
-            <div className="row" style={{ gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 6 }}>
-                <div className="brand-icon" style={{ width: 32, height: 32, borderRadius: 10 }}>
-                  <Radio size={16} color="#fff" />
+            <div className="row" style={{ gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginRight: 4 }}>
+                <div className="brand-icon" style={{ width: 28, height: 28, borderRadius: 8 }}>
+                  <Radio size={14} color="#fff" />
                 </div>
-                <span style={{ fontWeight: 800, fontSize: 17 }}>
+                <span style={{ fontWeight: 800, fontSize: 'clamp(13px, 2.2vh, 17px)' }}>
                   Seed<span className="brand-accent">Wave</span>
                 </span>
               </div>
               <button
                 className={tab === 'wave' ? 'btn-primary' : 'btn-secondary'}
-                style={{ padding: '8px 16px', fontSize: 14 }}
+                style={{ padding: '6px 12px', fontSize: 'clamp(12px, 1.9vh, 14px)' }}
                 onClick={() => {
                   setGlobalSearch('');
                   setTab('wave');
@@ -2671,7 +2737,7 @@ export default function App() {
               </button>
               <button
                 className={tab === 'discover' ? 'btn-primary' : 'btn-secondary'}
-                style={{ padding: '8px 16px', fontSize: 14 }}
+                style={{ padding: '6px 12px', fontSize: 'clamp(12px, 1.9vh, 14px)' }}
                 onClick={() => setTab('discover')}
               >
                 🎵 Треки
@@ -2679,7 +2745,7 @@ export default function App() {
               {authUser && (
                 <button
                   className={tab === 'rooms' ? 'btn-primary' : 'btn-secondary'}
-                  style={{ padding: '8px 16px', fontSize: 14 }}
+                  style={{ padding: '6px 12px', fontSize: 'clamp(12px, 1.9vh, 14px)' }}
                   onClick={() => setTab('rooms')}
                 >
                   🎧 Комнаты {room ? '• LIVE' : ''}
@@ -2690,30 +2756,30 @@ export default function App() {
             {/* Clean Search input on TV */}
             <div
               className="search-input-wrap"
-              style={{ flex: 1, maxWidth: 360, padding: '6px 12px', borderRadius: 999 }}
+              style={{ flex: 1, maxWidth: 'min(320px, 28vw)', padding: '4px 10px', borderRadius: 999 }}
             >
-              <Search size={16} color="var(--text-muted)" />
+              <Search size={14} color="var(--text-muted)" />
               <input
                 className="search-input"
                 placeholder="Поиск треков..."
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
-                style={{ fontSize: 14 }}
+                style={{ fontSize: 'clamp(12px, 1.9vh, 14px)' }}
               />
               {globalSearch && (
-                <button className="pill-ctrl-btn" style={{ width: 24, height: 24 }} onClick={() => setGlobalSearch('')}>
-                  <X size={14} />
+                <button className="pill-ctrl-btn" style={{ width: 22, height: 22 }} onClick={() => setGlobalSearch('')}>
+                  <X size={13} />
                 </button>
               )}
             </div>
 
             {/* Corner controls: Voice + Profile + Settings */}
-            <div className="row" style={{ gap: 8 }}>
+            <div className="row" style={{ gap: 6 }}>
               <button
                 className="btn-secondary"
                 style={{
-                  padding: '8px 13px',
-                  fontSize: 14,
+                  padding: '6px 11px',
+                  fontSize: 'clamp(12px, 1.9vh, 14px)',
                   borderColor: 'rgba(255, 77, 26, 0.45)',
                 }}
                 onClick={triggerTVVoice}
@@ -2723,23 +2789,23 @@ export default function App() {
               </button>
               <button
                 className="icon-btn"
-                style={{ width: 40, height: 40 }}
+                style={{ width: 36, height: 36 }}
                 onClick={() => setAuthModalOpen(true)}
                 title={authUser ? authUser.displayName : 'Войти'}
               >
-                {authUser ? authUser.displayName.slice(0, 1).toUpperCase() : <LogIn size={17} />}
+                {authUser ? authUser.displayName.slice(0, 1).toUpperCase() : <LogIn size={16} />}
               </button>
               <button
                 className={`icon-btn ${tab === 'settings' ? 'active' : ''}`}
                 style={{
-                  width: 40,
-                  height: 40,
+                  width: 36,
+                  height: 36,
                   borderColor: tab === 'settings' ? 'var(--accent)' : undefined,
                 }}
                 onClick={() => setTab(tab === 'settings' ? 'wave' : 'settings')}
                 title="Настройки"
               >
-                <Settings size={18} />
+                <Settings size={16} />
               </button>
             </div>
           </div>
@@ -2917,7 +2983,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB: MY WAVE (On TV: ultra-clean Full-Screen Cover View with zero animations; on PC/Mobile: MyWaveView) */}
+        {/* TAB: MY WAVE (On TV: 100% responsive Full-Screen Cover View for ALL TV inches/resolutions) */}
         {tab === 'wave' && isTVDevice && (
           (() => {
             const tvCoverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
@@ -2927,16 +2993,16 @@ export default function App() {
               <div
                 style={{
                   position: 'relative',
-                  minHeight: 'calc(100vh - 118px)',
-                  borderRadius: 24,
+                  height: 'calc(100vh - 82px)',
+                  maxHeight: 'calc(100vh - 82px)',
+                  borderRadius: 20,
                   overflow: 'hidden',
                   display: 'flex',
-                  flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  padding: '28px 36px',
+                  padding: 'clamp(14px, 3vh, 36px) clamp(18px, 4vw, 56px)',
                   background: tvCoverUrl
-                    ? `linear-gradient(180deg, rgba(10,10,14,0.74) 0%, rgba(10,10,14,0.88) 100%), url(${tvCoverUrl}) center/cover no-repeat`
+                    ? `linear-gradient(180deg, rgba(10,10,14,0.72) 0%, rgba(10,10,14,0.88) 100%), url(${tvCoverUrl}) center/cover no-repeat`
                     : currentTrack?.coverGradient || 'linear-gradient(145deg, #1b151a 0%, #0e0d12 100%)',
                   border: '1px solid rgba(255,255,255,0.08)',
                 }}
@@ -2945,18 +3011,21 @@ export default function App() {
                   <div
                     style={{
                       display: 'flex',
-                      flexDirection: 'column',
+                      flexDirection: 'row',
                       alignItems: 'center',
-                      textAlign: 'center',
-                      maxWidth: 720,
+                      justifyContent: 'center',
+                      gap: 'clamp(20px, 4vw, 56px)',
                       width: '100%',
+                      maxWidth: 1080,
+                      maxHeight: '100%',
                     }}
                   >
+                    {/* Responsive Square Cover Art (fits 24" 720p to 75" 4K without overflow!) */}
                     <div
                       style={{
-                        width: 300,
-                        height: 300,
-                        borderRadius: 24,
+                        width: 'min(52vh, 34vw, 340px)',
+                        height: 'min(52vh, 34vw, 340px)',
+                        borderRadius: 'clamp(14px, 2.6vh, 24px)',
                         background: tvCoverUrl
                           ? `url(${tvCoverUrl}) center/cover no-repeat`
                           : currentTrack.coverGradient,
@@ -2964,187 +3033,200 @@ export default function App() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        marginBottom: 24,
+                        flexShrink: 0,
                       }}
                     >
-                      {!tvCoverUrl && <Music2 size={92} color="rgba(255,255,255,0.85)" />}
+                      {!tvCoverUrl && <Music2 size={72} color="rgba(255,255,255,0.85)" />}
                     </div>
 
+                    {/* Right side: Title, Artist, Progress, Big D-Pad Remote Controls */}
                     <div
                       style={{
-                        fontSize: 36,
-                        fontWeight: 800,
-                        color: '#fff',
-                        lineHeight: 1.15,
-                        marginBottom: 8,
-                        maxWidth: '100%',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
+                        flex: 1,
+                        minWidth: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'center',
                       }}
                     >
-                      {currentTrack.title}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 20,
-                        color: 'rgba(255,255,255,0.75)',
-                        marginBottom: 22,
-                      }}
-                    >
-                      {currentTrack.artist}
-                    </div>
-
-                    {/* Clean progress bar */}
-                    <div style={{ width: '100%', maxWidth: 540, marginBottom: 24 }}>
                       <div
                         style={{
-                          height: 6,
-                          borderRadius: 999,
-                          background: 'rgba(255,255,255,0.16)',
+                          fontSize: 'clamp(22px, 4.8vh, 42px)',
+                          fontWeight: 800,
+                          color: '#fff',
+                          lineHeight: 1.15,
+                          marginBottom: 'clamp(4px, 1vh, 10px)',
                           overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
                         }}
                       >
+                        {currentTrack.title}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 'clamp(14px, 2.6vh, 22px)',
+                          color: 'rgba(255,255,255,0.75)',
+                          marginBottom: 'clamp(14px, 3vh, 26px)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {currentTrack.artist}
+                      </div>
+
+                      {/* Clean progress bar */}
+                      <div style={{ width: '100%', marginBottom: 'clamp(14px, 3vh, 26px)' }}>
                         <div
                           style={{
-                            width: `${pct}%`,
-                            height: '100%',
-                            background: '#ff4d1a',
+                            height: 6,
+                            borderRadius: 999,
+                            background: 'rgba(255,255,255,0.18)',
+                            overflow: 'hidden',
                           }}
-                        />
+                        >
+                          <div
+                            style={{
+                              width: `${pct}%`,
+                              height: '100%',
+                              background: '#ff4d1a',
+                            }}
+                          />
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: 'clamp(11px, 1.8vh, 14px)',
+                            color: 'rgba(255,255,255,0.65)',
+                            marginTop: 6,
+                          }}
+                        >
+                          <span>{formatTime(currentTime)}</span>
+                          <span>{formatTime(duration)}</span>
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          fontSize: 13,
-                          color: 'rgba(255,255,255,0.65)',
-                          marginTop: 6,
-                        }}
-                      >
-                        <span>{formatTime(currentTime)}</span>
-                        <span>{formatTime(duration)}</span>
-                      </div>
-                    </div>
 
-                    {/* Large D-Pad friendly remote controls */}
-                    <div className="row" style={{ gap: 16, alignItems: 'center', justifyContent: 'center' }}>
-                      {authUser && (
+                      {/* Responsive D-Pad Remote Controls */}
+                      <div className="row" style={{ gap: 'clamp(10px, 1.8vw, 18px)', alignItems: 'center' }}>
+                        {authUser && (
+                          <button
+                            className="btn-secondary"
+                            style={{
+                              width: 'clamp(42px, 7.6vh, 56px)',
+                              height: 'clamp(42px, 7.6vh, 56px)',
+                              borderRadius: '50%',
+                              padding: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                            title="Не моё"
+                            onClick={() => {
+                              engineRef.current?.addDislike(currentTrack.hash);
+                              playAdjacent(1);
+                            }}
+                          >
+                            <ThumbsDown size={19} />
+                          </button>
+                        )}
                         <button
                           className="btn-secondary"
                           style={{
-                            width: 56,
-                            height: 56,
+                            width: 'clamp(48px, 8.8vh, 64px)',
+                            height: 'clamp(48px, 8.8vh, 64px)',
                             borderRadius: '50%',
                             padding: 0,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                           }}
-                          title="Не моё"
-                          onClick={() => {
-                            engineRef.current?.addDislike(currentTrack.hash);
-                            playAdjacent(1);
-                          }}
+                          title="Предыдущий трек"
+                          onClick={() => playAdjacent(-1)}
                         >
-                          <ThumbsDown size={22} />
+                          <SkipBack size={22} />
                         </button>
-                      )}
-                      <button
-                        className="btn-secondary"
-                        style={{
-                          width: 64,
-                          height: 64,
-                          borderRadius: '50%',
-                          padding: 0,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                        title="Предыдущий трек"
-                        onClick={() => playAdjacent(-1)}
-                      >
-                        <SkipBack size={26} />
-                      </button>
-                      <button
-                        className="btn-primary"
-                        style={{
-                          width: 82,
-                          height: 82,
-                          borderRadius: '50%',
-                          padding: 0,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                        title={isPlaying ? 'Пауза' : 'Играть'}
-                        onClick={togglePlay}
-                      >
-                        {isPlaying ? <Pause size={34} /> : <Play size={34} style={{ marginLeft: 3 }} />}
-                      </button>
-                      <button
-                        className="btn-secondary"
-                        style={{
-                          width: 64,
-                          height: 64,
-                          borderRadius: '50%',
-                          padding: 0,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                        title="Следующий трек"
-                        onClick={() => playAdjacent(1)}
-                      >
-                        <SkipForward size={26} />
-                      </button>
-                      {authUser && (
                         <button
-                          className="btn-secondary"
+                          className="btn-primary"
                           style={{
-                            width: 56,
-                            height: 56,
+                            width: 'clamp(58px, 11vh, 80px)',
+                            height: 'clamp(58px, 11vh, 80px)',
                             borderRadius: '50%',
                             padding: 0,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            color: isCurFav ? '#ff4d6d' : undefined,
                           }}
-                          title="В любимое"
-                          onClick={() => handleToggleFavorite(currentTrack.hash)}
+                          title={isPlaying ? 'Пауза' : 'Играть'}
+                          onClick={togglePlay}
                         >
-                          <Heart size={22} fill={isCurFav ? '#ff4d6d' : 'none'} />
+                          {isPlaying ? <Pause size={28} /> : <Play size={28} style={{ marginLeft: 3 }} />}
                         </button>
-                      )}
-                    </div>
+                        <button
+                          className="btn-secondary"
+                          style={{
+                            width: 'clamp(48px, 8.8vh, 64px)',
+                            height: 'clamp(48px, 8.8vh, 64px)',
+                            borderRadius: '50%',
+                            padding: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                          title="Следующий трек"
+                          onClick={() => playAdjacent(1)}
+                        >
+                          <SkipForward size={22} />
+                        </button>
+                        {authUser && (
+                          <button
+                            className="btn-secondary"
+                            style={{
+                              width: 'clamp(42px, 7.6vh, 56px)',
+                              height: 'clamp(42px, 7.6vh, 56px)',
+                              borderRadius: '50%',
+                              padding: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: isCurFav ? '#ff4d6d' : undefined,
+                            }}
+                            title="В любимое"
+                            onClick={() => handleToggleFavorite(currentTrack.hash)}
+                          >
+                            <Heart size={19} fill={isCurFav ? '#ff4d6d' : 'none'} />
+                          </button>
+                        )}
+                      </div>
 
-                    <div style={{ marginTop: 22, fontSize: 13, color: 'rgba(255,255,255,0.48)' }}>
-                      Пульт Яндекса: ◀ ▶ навигация • OK пауза/выбор • CH+/CH− трек • Назад на экран
+                      <div style={{ marginTop: 'clamp(12px, 2.4vh, 22px)', fontSize: 'clamp(11px, 1.7vh, 13px)', color: 'rgba(255,255,255,0.48)' }}>
+                        Пульт Яндекса: ◀ ▶ навигация • OK пауза/выбор • CH+/CH− трек • Назад на экран
+                      </div>
                     </div>
                   </div>
                 ) : (
-                  <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+                  <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'clamp(10px, 2.2vh, 18px)' }}>
                     <div
                       style={{
-                        width: 140,
-                        height: 140,
-                        borderRadius: 32,
+                        width: 'clamp(88px, 18vh, 140px)',
+                        height: 'clamp(88px, 18vh, 140px)',
+                        borderRadius: 28,
                         background: 'linear-gradient(135deg, #ff4d1a, #f59e0b)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
                     >
-                      <Music2 size={64} color="#fff" />
+                      <Music2 size={54} color="#fff" />
                     </div>
-                    <h2 style={{ fontSize: 32, margin: 0 }}>SeedWave ТВ</h2>
-                    <div style={{ fontSize: 16, color: 'var(--text-muted)' }}>
+                    <h2 style={{ fontSize: 'clamp(22px, 4.4vh, 34px)', margin: 0 }}>SeedWave ТВ</h2>
+                    <div style={{ fontSize: 'clamp(13px, 2.2vh, 17px)', color: 'var(--text-muted)' }}>
                       Нажми «Включить музыку» или выбери трек во вкладке «Треки»
                     </div>
                     <button
                       className="btn-primary"
-                      style={{ padding: '14px 32px', fontSize: 18, borderRadius: 999 }}
+                      style={{ padding: 'clamp(10px, 2vh, 14px) 28px', fontSize: 'clamp(14px, 2.4vh, 18px)', borderRadius: 999 }}
                       onClick={() => {
                         if (tracks.length > 0) {
                           setActiveQueue(tracks);
@@ -3154,7 +3236,7 @@ export default function App() {
                         }
                       }}
                     >
-                      <Play size={20} /> Включить музыку
+                      <Play size={18} /> Включить музыку
                     </button>
                   </div>
                 )}
@@ -6650,8 +6732,11 @@ export default function App() {
         </aside>
       )}
 
-      {/* FLOATING GLASS PILL MINI-PLAYER DOCK (hidden on TV full-screen cover view) */}
-      <div className="player-dock-outer" style={isTVDevice && tab === 'wave' ? { display: 'none' } : undefined}>
+      {/* FLOATING GLASS PILL MINI-PLAYER DOCK (hidden on TV full-screen cover view & TV Settings) */}
+      <div
+        className="player-dock-outer"
+        style={isTVDevice && (tab === 'wave' || tab === 'settings') ? { display: 'none' } : undefined}
+      >
         <footer className="player-bar">
           <div className="player-buttons">
             <button
