@@ -33,12 +33,15 @@ import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -109,10 +112,12 @@ public class IslandService extends Service {
     private SFIconButton btnPlayPause;
     private SFIconButton btnLike;
 
-    // Adaptive pixel dimensions computed from current screen resolution
+    // Adaptive pixel dimensions & hardware cutout alignment computed per phone
     private int compactW, compactH, compactCoverSize;
     private int expandedW, expCoverSize;
     private int dotSize;
+    private int dotY, compactY, expandedY;
+    private int dotOffsetX = 0;
 
     private String currentTitle = "SeedWave";
     private String currentArtist = "Музыка";
@@ -312,14 +317,63 @@ public class IslandService extends Service {
         int screenW = Math.min(dm.widthPixels, dm.heightPixels);
         if (screenW <= 0) screenW = dp(360);
 
+        // 1. Detect exact system status bar height
+        int statusBarH = dp(34);
+        int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (resId > 0) {
+            int h = getResources().getDimensionPixelSize(resId);
+            if (h > dp(16) && h < dp(72)) statusBarH = h;
+        }
+
+        // 2. Detect physical camera cutout bounds on Android 11+ (aligns island seamlessly with camera!)
+        int cutoutTop = -1;
+        int cutoutBottom = -1;
+        int cutoutCenterXOffset = 0;
+        if (Build.VERSION.SDK_INT >= 30 && wm != null) {
+            try {
+                WindowMetrics metrics = wm.getCurrentWindowMetrics();
+                int fullW = metrics.getBounds().width();
+                if (fullW > 0) screenW = Math.min(fullW, metrics.getBounds().height());
+                WindowInsets insets = metrics.getWindowInsets();
+                DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null && cutout.getBoundingRects() != null && !cutout.getBoundingRects().isEmpty()) {
+                    Rect best = null;
+                    for (Rect r : cutout.getBoundingRects()) {
+                        if (r.top <= statusBarH + dp(12) && r.height() > 0) {
+                            if (best == null || r.width() > best.width()) best = r;
+                        }
+                    }
+                    if (best != null) {
+                        cutoutTop = best.top;
+                        cutoutBottom = best.bottom;
+                        int cx = (best.left + best.right) / 2;
+                        int off = cx - (fullW / 2);
+                        // If camera is near center (punch-hole/notch), snap dead-center; if corner camera, align neatly to it
+                        cutoutCenterXOffset = Math.abs(off) < dp(24) ? 0 : off;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        int cutoutH = (cutoutTop >= 0 && cutoutBottom > cutoutTop) ? (cutoutBottom - cutoutTop) : dp(24);
+        int cutoutCenterY = (cutoutTop >= 0 && cutoutBottom > cutoutTop)
+            ? (cutoutTop + cutoutBottom) / 2
+            : Math.max(dp(18), statusBarH / 2);
+
+        // 3. Size & position each state to blend seamlessly into this phone's status bar & camera bezel
+        dotSize = Math.max(dp(30), Math.min(dp(40), cutoutH + dp(10)));
+        dotY = Math.max(dp(2), cutoutCenterY - dotSize / 2);
+        dotOffsetX = cutoutCenterXOffset;
+
         compactW = Math.min(dp(196), Math.max(dp(148), (int) (screenW * 0.45f)));
-        compactH = Math.min(dp(38), Math.max(dp(32), (int) (screenW * 0.092f)));
+        compactH = Math.max(dp(32), Math.min(dp(38), cutoutH + dp(10)));
+        compactY = Math.max(dp(2), cutoutCenterY - compactH / 2);
         compactCoverSize = Math.max(dp(20), compactH - dp(12));
 
         expandedW = Math.min(dp(380), Math.max(dp(296), (int) (screenW * 0.92f)));
+        expandedY = Math.max(dp(6), compactY);
         expCoverSize = Math.min(dp(60), Math.max(dp(46), (int) (expandedW * 0.16f)));
-
-        dotSize = Math.min(dp(44), Math.max(dp(36), (int) (screenW * 0.105f)));
     }
 
     private void applyAdaptiveSizes() {
@@ -1014,8 +1068,8 @@ public class IslandService extends Service {
         if (expandedCard != null) expandedCard.setVisibility(nextState == STATE_EXPANDED ? View.VISIBLE : View.GONE);
 
         if (params != null) {
-            params.x = 0;
-            params.y = (nextState == STATE_DOT) ? dp(8) : (nextState == STATE_COMPACT ? dp(6) : dp(10));
+            params.x = (nextState == STATE_DOT) ? dotOffsetX : 0;
+            params.y = (nextState == STATE_DOT) ? dotY : (nextState == STATE_COMPACT ? compactY : expandedY);
         }
 
         updateUiText();
