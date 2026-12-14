@@ -463,7 +463,7 @@ public class MainActivity extends Activity {
             if (prevCoverB64 != null) lastPrevCoverB64 = prevCoverB64;
             if (nextCoverB64 != null) lastNextCoverB64 = nextCoverB64;
             hasTrackLoaded = (title != null && !title.isEmpty());
-            if (canOverlay() && hasTrackLoaded) {
+            if (hasTrackLoaded) {
                 sendIslandIntent(IslandService.ACTION_UPDATE);
             }
         }

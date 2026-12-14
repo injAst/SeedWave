@@ -1810,10 +1810,21 @@ export default function App() {
     const androidBridge = (window as any).SeedWaveAndroid;
     if (!androidBridge) return;
     (window as any).__seedwaveMobileCmd = (cmd: string) => {
+      const audio = audioRef.current;
       if (cmd === 'toggle') actionsRef.current?.togglePlay();
-      else if (cmd === 'next') actionsRef.current?.playAdjacent(1);
+      else if (cmd === 'play') {
+        if (audio && audio.paused) actionsRef.current?.togglePlay();
+      } else if (cmd === 'pause') {
+        if (audio && !audio.paused) actionsRef.current?.togglePlay();
+      } else if (cmd === 'next') actionsRef.current?.playAdjacent(1);
       else if (cmd === 'prev') actionsRef.current?.playAdjacent(-1);
-      else if (cmd === 'like' && currentTrackRef.current) {
+      else if (cmd && cmd.startsWith('seek:')) {
+        const sec = Number(cmd.slice(5));
+        if (audio && Number.isFinite(sec) && sec >= 0) {
+          audio.currentTime = sec;
+          setCurrentTime(sec);
+        }
+      } else if (cmd === 'like' && currentTrackRef.current) {
         engineRef.current?.toggleFavorite(currentTrackRef.current.hash);
       } else if (cmd === 'dislike' && currentTrackRef.current) {
         engineRef.current?.addDislike(currentTrackRef.current.hash);

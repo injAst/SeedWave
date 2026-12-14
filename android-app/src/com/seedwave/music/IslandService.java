@@ -21,6 +21,12 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -32,6 +38,7 @@ import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -56,6 +63,9 @@ public class IslandService extends Service {
     public static final String ACTION_HIDE = "com.seedwave.music.ISLAND_HIDE";
     public static final String ACTION_UPDATE = "com.seedwave.music.ISLAND_UPDATE";
     public static final String ACTION_STOP = "com.seedwave.music.ISLAND_STOP";
+    public static final String ACTION_MEDIA_PREV = "com.seedwave.music.MEDIA_PREV";
+    public static final String ACTION_MEDIA_TOGGLE = "com.seedwave.music.MEDIA_TOGGLE";
+    public static final String ACTION_MEDIA_NEXT = "com.seedwave.music.MEDIA_NEXT";
 
     // In-process cover cache (avoids Android Intent Binder size limit so album covers ALWAYS display!)
     public static volatile String sharedCoverB64 = "";
@@ -75,6 +85,11 @@ public class IslandService extends Service {
     private WindowManager wm;
     private WindowManager.LayoutParams params;
     private Handler handler;
+    private MediaSession mediaSession;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private Bitmap currentCoverBitmap = null;
+    private boolean hasAudioFocus = false;
 
     private FrameLayout rootContainer;
 
@@ -150,10 +165,191 @@ public class IslandService extends Service {
     public void onCreate() {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         handler = new Handler(Looper.getMainLooper());
         computeAdaptiveMetrics();
+        initMediaSession();
         createNotificationChannel();
         startForeground(NOTIF_ID, buildNotification());
+    }
+
+    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = new AudioManager.OnAudioFocusChangeListener() {
+        @Override
+        public void onAudioFocusChange(int focusChange) {
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                hasAudioFocus = false;
+                if (currentPlaying) {
+                    MainActivity.dispatchMediaCommand("pause");
+                }
+            }
+        }
+    };
+
+    private void updateAudioFocus(boolean playing) {
+        if (audioManager == null) return;
+        try {
+            if (playing && !hasAudioFocus) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    if (audioFocusRequest == null) {
+                        AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                        audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attrs)
+                            .setOnAudioFocusChangeListener(audioFocusListener)
+                            .build();
+                    }
+                    int r = audioManager.requestAudioFocus(audioFocusRequest);
+                    hasAudioFocus = (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+                } else {
+                    int r = audioManager.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                    hasAudioFocus = (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+                }
+            } else if (!playing && hasAudioFocus) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                } else {
+                    audioManager.abandonAudioFocus(audioFocusListener);
+                }
+                hasAudioFocus = false;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void initMediaSession() {
+        try {
+            mediaSession = new MediaSession(this, "SeedWaveMediaSession");
+            mediaSession.setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+            );
+            mediaSession.setCallback(new MediaSession.Callback() {
+                @Override
+                public void onPlay() {
+                    MainActivity.dispatchMediaCommand("play");
+                }
+
+                @Override
+                public void onPause() {
+                    MainActivity.dispatchMediaCommand("pause");
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    MainActivity.dispatchMediaCommand("next");
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    MainActivity.dispatchMediaCommand("prev");
+                }
+
+                @Override
+                public void onStop() {
+                    MainActivity.dispatchMediaCommand("pause");
+                }
+
+                @Override
+                public void onSeekTo(long pos) {
+                    MainActivity.dispatchMediaCommand("seek:" + (pos / 1000.0));
+                }
+
+                @Override
+                public boolean onMediaButtonEvent(Intent mediaButtonEvent) {
+                    if (mediaButtonEvent != null && Intent.ACTION_MEDIA_BUTTON.equals(mediaButtonEvent.getAction())) {
+                        KeyEvent ke = mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                        if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN) {
+                            int code = ke.getKeyCode();
+                            if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_HEADSETHOOK) {
+                                MainActivity.dispatchMediaCommand("toggle");
+                                return true;
+                            } else if (code == KeyEvent.KEYCODE_MEDIA_PLAY) {
+                                MainActivity.dispatchMediaCommand("play");
+                                return true;
+                            } else if (code == KeyEvent.KEYCODE_MEDIA_PAUSE || code == KeyEvent.KEYCODE_MEDIA_STOP) {
+                                MainActivity.dispatchMediaCommand("pause");
+                                return true;
+                            } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
+                                MainActivity.dispatchMediaCommand("next");
+                                return true;
+                            } else if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+                                MainActivity.dispatchMediaCommand("prev");
+                                return true;
+                            }
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonEvent);
+                }
+            });
+            mediaSession.setActive(true);
+            syncMediaSessionState();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private long parseMmSsToMs(String label) {
+        if (label == null || label.isEmpty()) return 0L;
+        try {
+            String clean = label.trim().replace("-", "");
+            String[] parts = clean.split(":");
+            if (parts.length == 2) {
+                long m = Long.parseLong(parts[0].trim());
+                long s = Long.parseLong(parts[1].trim());
+                return Math.max(0L, (m * 60L + s) * 1000L);
+            } else if (parts.length == 3) {
+                long h = Long.parseLong(parts[0].trim());
+                long m = Long.parseLong(parts[1].trim());
+                long s = Long.parseLong(parts[2].trim());
+                return Math.max(0L, (h * 3600L + m * 60L + s) * 1000L);
+            }
+        } catch (Exception ignored) {
+        }
+        return 0L;
+    }
+
+    private void syncMediaSessionState() {
+        if (mediaSession == null) return;
+        try {
+            long posMs = parseMmSsToMs(currentElapsedLabel);
+            long remMs = parseMmSsToMs(currentRemainLabel);
+            long durMs = posMs + remMs;
+            if (durMs <= 0 && currentProgressPct > 0 && posMs > 0) {
+                durMs = (posMs * 100L) / currentProgressPct;
+            }
+
+            MediaMetadata.Builder meta = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle != null ? currentTitle : "SeedWave")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist != null ? currentArtist : "Музыка")
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, "SeedWave")
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, durMs);
+            if (currentCoverBitmap != null) {
+                meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, currentCoverBitmap);
+                meta.putBitmap(MediaMetadata.METADATA_KEY_ART, currentCoverBitmap);
+            }
+            mediaSession.setMetadata(meta.build());
+
+            long actions = PlaybackState.ACTION_PLAY
+                | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE
+                | PlaybackState.ACTION_SKIP_TO_NEXT
+                | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                | PlaybackState.ACTION_SEEK_TO
+                | PlaybackState.ACTION_STOP;
+
+            PlaybackState state = new PlaybackState.Builder()
+                .setActions(actions)
+                .setState(
+                    currentPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                    posMs,
+                    currentPlaying ? 1.0f : 0.0f
+                )
+                .build();
+            mediaSession.setPlaybackState(state);
+            if (!mediaSession.isActive()) mediaSession.setActive(true);
+            updateAudioFocus(currentPlaying);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -222,6 +418,13 @@ public class IslandService extends Service {
         }
     }
 
+    private PendingIntent makeServiceAction(String action, int reqCode) {
+        Intent i = new Intent(this, IslandService.class);
+        i.setAction(action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getService(this, reqCode, i, flags);
+    }
+
     private Notification buildNotification() {
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -231,12 +434,48 @@ public class IslandService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? new Notification.Builder(this, CHANNEL_ID)
             : new Notification.Builder(this);
-        return b.setContentTitle(currentTitle)
+
+        b.setContentTitle(currentTitle)
             .setContentText(currentArtist)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pi)
-            .setOngoing(true)
-            .build();
+            .setOngoing(currentPlaying)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false);
+
+        if (Build.VERSION.SDK_INT >= 21) {
+            b.setVisibility(Notification.VISIBILITY_PUBLIC);
+            b.setCategory(Notification.CATEGORY_TRANSPORT);
+        }
+        if (currentCoverBitmap != null) {
+            b.setLargeIcon(currentCoverBitmap);
+        }
+
+        // System Quick Settings & Lock Screen Media Controls (Prev | Play/Pause | Next)
+        b.addAction(new Notification.Action.Builder(
+            android.R.drawable.ic_media_previous,
+            "Назад",
+            makeServiceAction(ACTION_MEDIA_PREV, 101)
+        ).build());
+        b.addAction(new Notification.Action.Builder(
+            currentPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+            currentPlaying ? "Пауза" : "Играть",
+            makeServiceAction(ACTION_MEDIA_TOGGLE, 102)
+        ).build());
+        b.addAction(new Notification.Action.Builder(
+            android.R.drawable.ic_media_next,
+            "Вперёд",
+            makeServiceAction(ACTION_MEDIA_NEXT, 103)
+        ).build());
+
+        if (mediaSession != null) {
+            Notification.MediaStyle style = new Notification.MediaStyle()
+                .setMediaSession(mediaSession.getSessionToken())
+                .setShowActionsInCompactView(0, 1, 2);
+            b.setStyle(style);
+        }
+
+        return b.build();
     }
 
     private int dp(int v) {
@@ -704,6 +943,7 @@ public class IslandService extends Service {
         if (!key.equals(renderedCoverKey)) {
             renderedCoverKey = key;
             Bitmap bmp = decodeBase64Bitmap(coverB64);
+            currentCoverBitmap = bmp;
             currentAccentColor = extractVibrantAccent(bmp);
             if (compactCoverImg != null) {
                 compactCoverImg.setImageBitmap(makeRoundedCover(bmp, compactCoverSize, dp(6)));
@@ -814,6 +1054,7 @@ public class IslandService extends Service {
         }
 
         updateCoverUi();
+        syncMediaSessionState();
 
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildNotification());
@@ -832,7 +1073,13 @@ public class IslandService extends Service {
             if (intent.hasExtra("elapsedLabel")) currentElapsedLabel = intent.getStringExtra("elapsedLabel");
             if (intent.hasExtra("remainLabel")) currentRemainLabel = intent.getStringExtra("remainLabel");
 
-            if (ACTION_SHOW.equals(act)) {
+            if (ACTION_MEDIA_PREV.equals(act)) {
+                MainActivity.dispatchMediaCommand("prev");
+            } else if (ACTION_MEDIA_TOGGLE.equals(act)) {
+                MainActivity.dispatchMediaCommand("toggle");
+            } else if (ACTION_MEDIA_NEXT.equals(act)) {
+                MainActivity.dispatchMediaCommand("next");
+            } else if (ACTION_SHOW.equals(act)) {
                 showOverlay();
             } else if (ACTION_HIDE.equals(act)) {
                 hideOverlay();
@@ -847,6 +1094,10 @@ public class IslandService extends Service {
                 }
             } else if (ACTION_STOP.equals(act)) {
                 hideOverlay();
+                updateAudioFocus(false);
+                if (mediaSession != null) {
+                    mediaSession.setActive(false);
+                }
                 stopForeground(true);
                 stopSelf();
             }
@@ -857,6 +1108,15 @@ public class IslandService extends Service {
     @Override
     public void onDestroy() {
         hideOverlay();
+        updateAudioFocus(false);
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(false);
+                mediaSession.release();
+            } catch (Exception ignored) {
+            }
+            mediaSession = null;
+        }
         super.onDestroy();
     }
 
