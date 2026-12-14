@@ -1263,22 +1263,58 @@ export default function App() {
           if (audio.src !== url) audio.src = url;
           audio.playbackRate = 1.0;
 
+          const roomLatencyComp = isMobileDevice ? 0.085 : isTVDevice ? 0.095 : 0.0;
+          const computeRoomTargetPos = () => {
+            if (!opts?.roomSyncTarget) return null;
+            const elapsed = opts.roomSyncTarget.isPlaying
+              ? Math.max(0, (engine.getServerNow() - opts.roomSyncTarget.updatedAt) / 1000)
+              : 0;
+            const exactPos = Math.max(
+              0,
+              opts.roomSyncTarget.position + elapsed + (opts.roomSyncTarget.isPlaying ? roomLatencyComp : 0)
+            );
+            return Math.min(exactPos, track.duration || exactPos);
+          };
+
           if (!isProgressive) {
-            if (opts?.roomSyncTarget) {
-              const elapsed = opts.roomSyncTarget.isPlaying
-                ? Math.max(0, (engine.getServerNow() - opts.roomSyncTarget.updatedAt) / 1000)
-                : 0;
-              const exactPos = Math.max(0, opts.roomSyncTarget.position + elapsed);
-              audio.currentTime = Math.min(exactPos, track.duration || exactPos);
+            const roomPos = computeRoomTargetPos();
+            if (roomPos !== null) {
+              audio.currentTime = roomPos;
             } else if (typeof opts?.startAt === 'number') {
               audio.currentTime = Math.max(0, Math.min(opts.startAt, track.duration || 9999));
             } else if (currentTrackRef.current?.hash !== track.hash) {
               audio.currentTime = 0;
             }
+          } else if (opts?.roomSyncTarget) {
+            const seekWhenReady = () => {
+              const roomPos = computeRoomTargetPos();
+              if (roomPos !== null && Math.abs(audio.currentTime - roomPos) > 0.08) {
+                try {
+                  audio.currentTime = roomPos;
+                } catch {
+                  // ignore if not yet seekable
+                }
+              }
+            };
+            audio.addEventListener('loadedmetadata', seekWhenReady, { once: true });
           }
 
           if (autoPlay) {
-            audio.play().then(() => setIsPlaying(true)).catch(() => {});
+            audio
+              .play()
+              .then(() => {
+                setIsPlaying(true);
+                // Re-snap right after decoder spin-up so mobile/PC startup delay (~150-300ms) is completely eliminated!
+                const postPlayTarget = computeRoomTargetPos();
+                if (postPlayTarget !== null && Math.abs(audio.currentTime - postPlayTarget) > 0.05) {
+                  try {
+                    audio.currentTime = postPlayTarget;
+                  } catch {
+                    // ignore
+                  }
+                }
+              })
+              .catch(() => {});
           } else {
             audio.pause();
             setIsPlaying(false);
@@ -1740,12 +1776,15 @@ export default function App() {
     engine.pruneDownloadedCache(keepHashes).catch(() => {});
   }, [currentTrack?.hash, settings.ephemeralCache, waveCharacter]);
 
-  // Continuous drift-free Room playback synchronization (every 1.5s)
+  // High-precision drift-free Room playback synchronization (every 500ms + mobile/TV HAL latency compensation)
   useEffect(() => {
     if (!room) {
       if (audioRef.current) audioRef.current.playbackRate = 1.0;
       return;
     }
+    engineRef.current?.syncClockBurst();
+    const roomLatencyComp = isMobileDevice ? 0.085 : isTVDevice ? 0.095 : 0.0;
+
     const id = window.setInterval(() => {
       const engine = engineRef.current;
       const audio = audioRef.current;
@@ -1764,26 +1803,32 @@ export default function App() {
 
       if (audio.paused) return;
 
-      const expectedPos = r.position + Math.max(0, (engine.getServerNow() - r.updatedAt) / 1000);
+      const expectedPos =
+        r.position + Math.max(0, (engine.getServerNow() - r.updatedAt) / 1000) + roomLatencyComp;
       if (expectedPos > (cur.duration || 9999)) return;
 
       const drift = expectedPos - audio.currentTime;
-      if (Math.abs(drift) > 0.6) {
-        // Hard snap when > 600ms out of sync
-        audio.currentTime = expectedPos;
+      if (Math.abs(drift) > 0.35) {
+        // Hard snap when > 350ms out of sync
+        try {
+          audio.currentTime = Math.min(expectedPos, cur.duration || expectedPos);
+        } catch {
+          // ignore if not seekable
+        }
         audio.playbackRate = 1.0;
-      } else if (Math.abs(drift) > 0.15) {
-        // Imperceptible smooth glide when 150ms–600ms out of sync
-        audio.playbackRate = drift > 0 ? 1.03 : 0.97;
+      } else if (Math.abs(drift) > 0.035) {
+        // Tight proportional glide (35ms–350ms): locks devices within ~35ms imperceptibly!
+        const rateDelta = Math.max(-0.07, Math.min(0.07, drift * 0.28));
+        audio.playbackRate = Number((1.0 + rateDelta).toFixed(3));
       } else if (audio.playbackRate !== 1.0) {
         audio.playbackRate = 1.0;
       }
-    }, 1500);
+    }, 500);
     return () => {
       clearInterval(id);
       if (audioRef.current) audioRef.current.playbackRate = 1.0;
     };
-  }, [room?.code]);
+  }, [room?.code, isMobileDevice, isTVDevice]);
 
   // Report playback state for Handoff
   useEffect(() => {

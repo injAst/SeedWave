@@ -156,6 +156,8 @@ export class P2PEngine {
   private telemetryTimer: number | null = null;
   private timeSyncTimer: number | null = null;
   private serverClockOffset = 0;
+  private clockSynced = false;
+  private bestRttMs = Infinity;
   private lastRttMs = 0;
   private wsConnected = false;
   private seedFolderHandle: FileSystemDirectoryHandle | null = null;
@@ -275,6 +277,13 @@ export class P2PEngine {
 
   public pingServerTime(): void {
     this.sendWS({ type: 'time_ping', clientSentAt: Date.now() });
+  }
+
+  public syncClockBurst(): void {
+    this.bestRttMs = Infinity;
+    this.pingServerTime();
+    window.setTimeout(() => this.pingServerTime(), 180);
+    window.setTimeout(() => this.pingServerTime(), 380);
   }
 
   private handleVisibilityChange = (): void => {
@@ -1389,8 +1398,13 @@ export class P2PEngine {
         const rtt = Math.max(0, now - Number(msg.clientSentAt || now));
         const offset = Number(msg.serverTime || now) + rtt / 2 - now;
         this.lastRttMs = Math.round(rtt);
-        // Smooth EMA update after first sample
-        this.serverClockOffset = this.serverClockOffset === 0 ? offset : this.serverClockOffset * 0.6 + offset * 0.4;
+        if (!this.clockSynced || rtt <= this.bestRttMs + 12) {
+          if (rtt < this.bestRttMs) this.bestRttMs = rtt;
+          this.serverClockOffset = !this.clockSynced ? offset : this.serverClockOffset * 0.35 + offset * 0.65;
+          this.clockSynced = true;
+        } else if (rtt <= this.bestRttMs * 2 + 35) {
+          this.serverClockOffset = this.serverClockOffset * 0.8 + offset * 0.2;
+        }
         break;
       }
 
