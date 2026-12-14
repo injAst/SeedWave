@@ -5,6 +5,7 @@ Add-Type -AssemblyName System.Drawing
 
 $ServerUrlDefault = "http://100.104.180.73:3001"
 $InviteUrl = "https://login.tailscale.com/admin/invite/iUh1m5nhMkcutFovuWo421"
+$TailscaleAuthKeyDefault = ""
 $RegPath = "HKCU:\Software\SeedWave"
 
 # Read previously saved install path from Registry if already installed
@@ -310,15 +311,24 @@ function Run-InstallOrUpdate([bool]$isUpdateMode) {
             Set-Step "[1/4] Остановка старой версии узла..." 20
         }
 
-        # Step 3: Tailscale connectivity
-        Set-Step "Проверка подключения к сети SeedWave..." 40
+        # Step 3: Tailscale connectivity (instant zero-click auto-join if Reusable Auth Key is embedded!)
+        Set-Step "Подключение к сети SeedWave..." 40
         if (Test-Path $TsExe) {
-            & $TsExe status *> $null
-            if ($LASTEXITCODE -ne 0) {
-                Log-Line "Запускаю Tailscale — войди в аккаунт в открывшемся окне..."
+            if ($TailscaleAuthKeyDefault -and $TailscaleAuthKeyDefault.StartsWith("tskey-")) {
+                Log-Line "Автоподключение к сети Tailscale по ключу (без входа и без Share)..."
                 if (Test-Path $TsIpn) { Start-Process $TsIpn }
-                Start-Sleep -Seconds 3
-                Start-Process $TsExe -ArgumentList "up" -Wait
+                Start-Sleep -Seconds 2
+                Start-Process $TsExe -ArgumentList "up --authkey=`"$TailscaleAuthKeyDefault`" --unattended" -Wait -WindowStyle Hidden
+                Start-Sleep -Seconds 2
+                Log-Line "[OK] ПК автоматически добавлен в общую сеть SeedWave!"
+            } else {
+                & $TsExe status *> $null
+                if ($LASTEXITCODE -ne 0) {
+                    Log-Line "Запускаю Tailscale — войди в аккаунт в открывшемся окне..."
+                    if (Test-Path $TsIpn) { Start-Process $TsIpn }
+                    Start-Sleep -Seconds 3
+                    Start-Process $TsExe -ArgumentList "up" -Wait
+                }
             }
         }
 

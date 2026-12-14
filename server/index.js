@@ -28,6 +28,7 @@ const FILES = {
   users: path.join(DATA_DIR, 'users.json'),
   sessions: path.join(DATA_DIR, 'sessions.json'),
   library: path.join(LIBRARY_DIR, 'tracks.json'),
+  tailscaleKey: path.join(DATA_DIR, 'tailscale_key.json'),
 };
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -1009,14 +1010,77 @@ app.get('/api/network', (_req, res) => {
   });
 });
 
+app.get('/api/cluster/authkey', (_req, res) => {
+  const saved = loadJson(FILES.tailscaleKey, { authKey: '' });
+  const key = String(saved?.authKey || '').trim();
+  res.json({
+    hasKey: Boolean(key),
+    masked: key ? `${key.slice(0, 14)}••••${key.slice(-4)}` : '',
+  });
+});
+
+app.post('/api/cluster/authkey', (req, res) => {
+  const authKey = String(req.body?.authKey || '').trim();
+  saveJson(FILES.tailscaleKey, { authKey });
+  res.json({ ok: true, hasKey: Boolean(authKey) });
+});
+
 app.get('/api/download/windows-installer', (_req, res) => {
-  const installerPath = path.join(ROOT_DIR, 'installer', 'SeedWave-Setup.bat');
-  if (!fs.existsSync(installerPath)) {
+  const guiSrcPath = path.join(ROOT_DIR, 'installer', 'setup-gui.ps1');
+  const staticBatPath = path.join(ROOT_DIR, 'installer', 'SeedWave-Setup.bat');
+  const savedKey = String(loadJson(FILES.tailscaleKey, { authKey: '' })?.authKey || '').trim();
+
+  // If owner saved a private Tailscale Reusable Auth Key locally, bake it into the downloaded installer on-the-fly
+  // (keeps public GitHub 100% clean and secret-free!)
+  if (savedKey && fs.existsSync(guiSrcPath)) {
+    try {
+      const safeKey = savedKey.replace(/"/g, '');
+      const ps1 = fs
+        .readFileSync(guiSrcPath, 'utf-8')
+        .replace(/^\uFEFF/, '')
+        .replace('$TailscaleAuthKeyDefault = ""', `$TailscaleAuthKeyDefault = "${safeKey}"`)
+        .replace(/\r?\n/g, '\r\n');
+      const utf16BomBuf = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(ps1, 'utf16le')]);
+      const lines = utf16BomBuf.toString('base64').match(/.{1,120}/g) || [];
+      const bat = [
+        '@echo off',
+        'setlocal',
+        'title SeedWave Installer',
+        'echo Opening SeedWave GUI Installer...',
+        'set "BAT_FILE=%~f0"',
+        'set "TMP_PS=%TEMP%\\SeedWave-Setup-GUI.ps1"',
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "$raw = [IO.File]::ReadAllLines($env:BAT_FILE); $i = [Array]::IndexOf($raw, \'::PAYLOAD_START\'); $b64 = ($raw[($i+1)..($raw.Length-1)] -join \'\').Trim(); [IO.File]::WriteAllBytes($env:TMP_PS, [Convert]::FromBase64String($b64))"',
+        'if errorlevel 1 (',
+        '  echo [ERROR] Failed to extract installer.',
+        '  pause',
+        '  exit /b 1',
+        ')',
+        'powershell -STA -NoProfile -ExecutionPolicy Bypass -File "%TMP_PS%"',
+        'if errorlevel 1 (',
+        '  echo.',
+        '  echo [ERROR] Installer exited with an error.',
+        '  pause',
+        ')',
+        'del /q "%TMP_PS%" 2>nul',
+        'exit /b 0',
+        '::PAYLOAD_START',
+        ...lines,
+        '',
+      ].join('\r\n');
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment; filename="SeedWave-Setup.bat"');
+      return res.send(Buffer.from(bat, 'ascii'));
+    } catch (err) {
+      console.error('Dynamic installer build error:', err);
+    }
+  }
+
+  if (!fs.existsSync(staticBatPath)) {
     return res.status(404).json({ error: 'Файл установщика не найден' });
   }
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Content-Disposition', 'attachment; filename="SeedWave-Setup.bat"');
-  fs.createReadStream(installerPath).pipe(res);
+  fs.createReadStream(staticBatPath).pipe(res);
 });
 
 app.get('/api/download/android-apk', (_req, res) => {

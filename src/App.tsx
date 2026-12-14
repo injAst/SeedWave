@@ -214,6 +214,8 @@ export default function App() {
   } | null>(null);
   const [clusterPeerInput, setClusterPeerInput] = useState('');
   const [clusterBusy, setClusterBusy] = useState(false);
+  const [tsAuthKeyInput, setTsAuthKeyInput] = useState('');
+  const [tsAuthKeyInfo, setTsAuthKeyInfo] = useState<{ hasKey: boolean; masked: string }>({ hasKey: false, masked: '' });
 
   const isTVDevice =
     typeof navigator !== 'undefined' &&
@@ -574,6 +576,12 @@ export default function App() {
   useEffect(() => {
     if (tab === 'settings') {
       refreshClusterStatus();
+      fetch('/api/cluster/authkey')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d) setTsAuthKeyInfo({ hasKey: Boolean(d.hasKey), masked: String(d.masked || '') });
+        })
+        .catch(() => {});
     }
   }, [tab, refreshClusterStatus]);
 
@@ -3948,6 +3956,68 @@ export default function App() {
                   >
                     Добавить узел
                   </button>
+                </div>
+
+                {/* Private Tailscale Reusable Auth Key for 1-click zero-Share new PC onboarding */}
+                <div
+                  style={{
+                    marginTop: 8,
+                    paddingTop: 10,
+                    borderTop: '1px solid var(--border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                    Автоподключение новых ПК без Share (Tailscale Auth Key)
+                    {tsAuthKeyInfo.hasKey && (
+                      <span style={{ color: 'var(--mint)', marginLeft: 8, fontWeight: 600 }}>
+                        ✅ Активен ({tsAuthKeyInfo.masked})
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Создай Reusable-ключ в{' '}
+                    <a
+                      href="https://login.tailscale.com/admin/settings/keys"
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Tailscale → Settings → Keys
+                    </a>{' '}
+                    и сохрани здесь (он хранится только локально и не попадает на GitHub). После этого установщик, скачанный по кнопке «Для Windows» выше, будет подключать новые ПК в твою сеть полностью автоматически!
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      className="input"
+                      type="password"
+                      style={{ flex: 1 }}
+                      placeholder="tskey-auth-..."
+                      value={tsAuthKeyInput}
+                      onChange={(e) => setTsAuthKeyInput(e.target.value)}
+                    />
+                    <button
+                      className="btn-primary"
+                      disabled={!tsAuthKeyInput.trim()}
+                      onClick={async () => {
+                        const res = await fetch('/api/cluster/authkey', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ authKey: tsAuthKeyInput.trim() }),
+                        });
+                        if (res.ok) {
+                          setTsAuthKeyInput('');
+                          const info = await fetch('/api/cluster/authkey').then((r) => r.json());
+                          setTsAuthKeyInfo(info);
+                          showToast('Ключ сохранён! Теперь «Для Windows» генерирует авто-установщик.');
+                        }
+                      }}
+                    >
+                      Сохранить ключ
+                    </button>
+                  </div>
                 </div>
               </div>
               </>
