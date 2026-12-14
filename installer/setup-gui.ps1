@@ -373,8 +373,29 @@ function Run-InstallOrUpdate([bool]$isUpdateMode) {
             Log-Line "[!] Ошибка скачивания архива: $($_.Exception.Message)"
         }
 
-        # Step 5: Launcher + self-copy for future updates
-        Set-Step "Создание запускателя и ярлыков..." 90
+        # Step 5: Open Windows Firewall TCP 3001 so phones, TVs and other PCs can connect to this node
+        Set-Step "Настройка брандмауэра Windows (порт 3001)..." 84
+        $fwRuleExists = $false
+        try {
+            $existingFw = Get-NetFirewallRule -DisplayName "SeedWave P2P Server (TCP 3001)" -ErrorAction SilentlyContinue
+            if ($existingFw) { $fwRuleExists = $true }
+        } catch {}
+        if (-not $fwRuleExists) {
+            Log-Line "Открываю порт 3001 в брандмауэре Windows (нажми «Да» в окне UAC, если появится)..."
+            try {
+                Start-Process -FilePath "netsh.exe" `
+                    -ArgumentList 'advfirewall firewall add rule name="SeedWave P2P Server (TCP 3001)" dir=in action=allow protocol=TCP localport=3001 profile=any' `
+                    -Verb RunAs -Wait -WindowStyle Hidden
+                Log-Line "[OK] Порт 3001 открыт в брандмауэре Windows (Wi-Fi + Tailscale)!"
+            } catch {
+                Log-Line "[!] Не удалось открыть порт 3001 автоматически (возможно, отменён запрос прав)."
+            }
+        } else {
+            Log-Line "[OK] Порт 3001 уже открыт в брандмауэре Windows."
+        }
+
+        # Step 6: Launcher + self-copy for future updates
+        Set-Step "Создание запускателя и ярлыков..." 92
         $launcherPath = Join-Path $InstallDir "Launch-SeedWave.cmd"
         if ($bundleOk) {
             $launcherContent = @"

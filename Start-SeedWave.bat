@@ -10,8 +10,10 @@ echo.
 echo [1/2] Checking Tailscale...
 where tailscale >nul 2>&1
 if %errorlevel%==0 (
+  tailscale up 2>nul
   tailscale ip -4 2>nul
 ) else if exist "C:\Program Files\Tailscale\tailscale.exe" (
+  "C:\Program Files\Tailscale\tailscale.exe" up 2>nul
   "C:\Program Files\Tailscale\tailscale.exe" ip -4 2>nul
 )
 echo.
