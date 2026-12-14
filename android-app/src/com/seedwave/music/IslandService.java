@@ -70,13 +70,13 @@ public class IslandService extends Service {
     private static final String CHANNEL_ID = "seedwave_island_channel";
     private static final int NOTIF_ID = 1007;
 
-    private static final int STATE_HIDDEN = 0;   // Idle: hidden, opens on swipe-down from top-center
+    private static final int STATE_DOT = 0;      // Idle: sleek circular album cover with soft accent ring (never lost!)
     private static final int STATE_COMPACT = 1;  // Iconic iPhone black pill around front camera
     private static final int STATE_EXPANDED = 2; // Full iPhone Dynamic Island music card
 
     private static final long AUTO_HIDE_COMPACT_MS = 5000;
     private static final long AUTO_HIDE_EXPANDED_MS = 10000;
-    private static final long LONG_PRESS_MS = 300;
+    private static final long LONG_PRESS_MS = 280;
     private static final long WAVE_FRAME_MS = 65;
 
     private WindowManager wm;
@@ -87,8 +87,9 @@ public class IslandService extends Service {
 
     private FrameLayout rootContainer;
 
-    // State 0: Invisible top-center swipe-down trigger strip when idle
-    private FrameLayout hiddenGrabber;
+    // State 0: Idle circular album cover (with generous transparent touch hitbox)
+    private FrameLayout dotHitbox;
+    private ImageView dotCoverImg;
 
     // State 1: Compact iPhone Dynamic Island capsule (adaptive width)
     private FrameLayout compactHitbox;
@@ -111,7 +112,7 @@ public class IslandService extends Service {
     // Adaptive pixel dimensions computed from current screen resolution
     private int compactW, compactH, compactCoverSize;
     private int expandedW, expCoverSize;
-    private int grabberW;
+    private int dotSize;
 
     private String currentTitle = "SeedWave";
     private String currentArtist = "Музыка";
@@ -130,8 +131,8 @@ public class IslandService extends Service {
     private final Runnable autoHideRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isAdded && islandState != STATE_HIDDEN) {
-                setIslandState(STATE_HIDDEN);
+            if (isAdded && islandState != STATE_DOT) {
+                setIslandState(STATE_DOT);
             }
         }
     };
@@ -140,7 +141,7 @@ public class IslandService extends Service {
         @Override
         public void run() {
             if (!isAdded) return;
-            if (islandState == STATE_HIDDEN) {
+            if (islandState == STATE_DOT) {
                 handler.postDelayed(this, 400);
                 return;
             }
@@ -318,12 +319,18 @@ public class IslandService extends Service {
         expandedW = Math.min(dp(380), Math.max(dp(296), (int) (screenW * 0.92f)));
         expCoverSize = Math.min(dp(60), Math.max(dp(46), (int) (expandedW * 0.16f)));
 
-        grabberW = Math.min(dp(180), Math.max(dp(130), (int) (screenW * 0.44f)));
+        dotSize = Math.min(dp(44), Math.max(dp(36), (int) (screenW * 0.105f)));
     }
 
     private void applyAdaptiveSizes() {
-        if (hiddenGrabber != null) {
-            hiddenGrabber.setLayoutParams(new FrameLayout.LayoutParams(grabberW, dp(36)));
+        if (dotHitbox != null) {
+            dotHitbox.setLayoutParams(new FrameLayout.LayoutParams(dotSize + dp(48), dotSize + dp(30)));
+        }
+        if (dotCoverImg != null) {
+            FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(dotSize, dotSize);
+            dLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            dLp.topMargin = dp(2);
+            dotCoverImg.setLayoutParams(dLp);
         }
         if (compactHitbox != null) {
             compactHitbox.setLayoutParams(new FrameLayout.LayoutParams(compactW + dp(36), compactH + dp(28)));
@@ -437,12 +444,28 @@ public class IslandService extends Service {
         return d;
     }
 
-    // Gesture handler for the invisible top-center grabber (STATE_HIDDEN):
-    // Swipe DOWN from top-center -> reveals the Dynamic Island!
-    private View.OnTouchListener createHiddenGrabberTouchListener() {
+    // Gesture handler for Idle Cover Circle (STATE_DOT):
+    // - Single Tap -> Smoothly springs open into iPhone Compact Dynamic Island
+    // - Hold (280ms) or Swipe Down -> Springs directly into Full Expanded iPhone Player
+    // - Swipe Left / Right -> Next / Previous track
+    private View.OnTouchListener createDotTouchListener() {
         return new View.OnTouchListener() {
             private float downX, downY;
-            private boolean triggered = false;
+            private boolean longPressFired = false;
+            private boolean swiped = false;
+
+            private final Runnable holdRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    if (!swiped) {
+                        longPressFired = true;
+                        if (rootContainer != null) {
+                            rootContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                        }
+                        setIslandState(STATE_EXPANDED);
+                    }
+                }
+            };
 
             @Override
             public boolean onTouch(View v, MotionEvent ev) {
@@ -450,20 +473,31 @@ public class IslandService extends Service {
                     case MotionEvent.ACTION_DOWN:
                         downX = ev.getRawX();
                         downY = ev.getRawY();
-                        triggered = false;
+                        longPressFired = false;
+                        swiped = false;
+                        handler.removeCallbacks(holdRunnable);
+                        handler.postDelayed(holdRunnable, LONG_PRESS_MS);
+                        if (dotCoverImg != null) {
+                            dotCoverImg.animate().scaleX(1.12f).scaleY(1.12f).setDuration(100).start();
+                        }
                         return true;
 
                     case MotionEvent.ACTION_MOVE: {
                         float dx = ev.getRawX() - downX;
                         float dy = ev.getRawY() - downY;
-                        if (!triggered && dy > dp(16) && dy > Math.abs(dx) * 0.8f) {
-                            triggered = true;
+                        if (!swiped && dy > dp(18) && dy > Math.abs(dx) * 0.8f) {
+                            swiped = true;
+                            handler.removeCallbacks(holdRunnable);
                             if (rootContainer != null) {
                                 rootContainer.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                             }
-                            setIslandState(dy > dp(58) ? STATE_EXPANDED : STATE_COMPACT);
-                        } else if (!triggered && Math.abs(dx) > dp(28) && Math.abs(dx) > Math.abs(dy)) {
-                            triggered = true;
+                            setIslandState(STATE_EXPANDED);
+                        } else if (!swiped && Math.abs(dx) > dp(24) && Math.abs(dx) > Math.abs(dy)) {
+                            swiped = true;
+                            handler.removeCallbacks(holdRunnable);
+                            if (rootContainer != null) {
+                                rootContainer.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            }
                             MainActivity.dispatchMediaCommand(dx < 0 ? "next" : "prev");
                             setIslandState(STATE_COMPACT);
                         }
@@ -471,9 +505,19 @@ public class IslandService extends Service {
                     }
 
                     case MotionEvent.ACTION_UP:
-                        if (!triggered) {
-                            // Light tap on top-center camera zone also gently reveals the compact island
+                        handler.removeCallbacks(holdRunnable);
+                        if (dotCoverImg != null) {
+                            dotCoverImg.animate().scaleX(1f).scaleY(1f).setDuration(130).start();
+                        }
+                        if (!swiped && !longPressFired) {
                             setIslandState(STATE_COMPACT);
+                        }
+                        return true;
+
+                    case MotionEvent.ACTION_CANCEL:
+                        handler.removeCallbacks(holdRunnable);
+                        if (dotCoverImg != null) {
+                            dotCoverImg.animate().scaleX(1f).scaleY(1f).setDuration(130).start();
                         }
                         return true;
                 }
@@ -539,10 +583,10 @@ public class IslandService extends Service {
                             }
                             setIslandState(STATE_EXPANDED);
                         } else if (!swiped && dy < -dp(26) && Math.abs(dy) > Math.abs(dx)) {
-                            // Swipe up -> hide smoothly!
+                            // Swipe up -> smoothly shrink back into idle cover circle!
                             swiped = true;
                             handler.removeCallbacks(holdRunnable);
-                            setIslandState(STATE_HIDDEN);
+                            setIslandState(STATE_DOT);
                         }
                         return true;
                     }
@@ -584,18 +628,27 @@ public class IslandService extends Service {
         if (rootContainer != null) return;
 
         computeAdaptiveMetrics();
-        View.OnTouchListener hiddenTouch = createHiddenGrabberTouchListener();
+        View.OnTouchListener dotTouch = createDotTouchListener();
         View.OnTouchListener compactTouch = createIslandTouchListener(false);
         View.OnTouchListener expandedTouch = createIslandTouchListener(true);
 
         rootContainer = new FrameLayout(this);
 
-        // ===== STATE 0: INVISIBLE TOP-CENTER SWIPE-DOWN GRABBER (IDLE) =====
-        hiddenGrabber = new FrameLayout(this);
-        hiddenGrabber.setLayoutParams(new FrameLayout.LayoutParams(grabberW, dp(36)));
-        hiddenGrabber.setBackgroundColor(Color.TRANSPARENT);
-        hiddenGrabber.setOnTouchListener(hiddenTouch);
-        rootContainer.addView(hiddenGrabber);
+        // ===== STATE 0: SLEEK IDLE COVER CIRCLE (never lost, shrinks smoothly on idle!) =====
+        dotHitbox = new FrameLayout(this);
+        dotHitbox.setLayoutParams(new FrameLayout.LayoutParams(dotSize + dp(48), dotSize + dp(30)));
+        dotHitbox.setBackgroundColor(Color.TRANSPARENT);
+        dotHitbox.setOnTouchListener(dotTouch);
+
+        dotCoverImg = new ImageView(this);
+        FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(dotSize, dotSize);
+        dLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        dLp.topMargin = dp(2);
+        dotCoverImg.setLayoutParams(dLp);
+        dotCoverImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        if (Build.VERSION.SDK_INT >= 21) dotCoverImg.setElevation(dp(10));
+        dotHitbox.addView(dotCoverImg);
+        rootContainer.addView(dotHitbox);
 
         // ===== STATE 1: AUTHENTIC IPHONE COMPACT DYNAMIC ISLAND =====
         compactHitbox = new FrameLayout(this);
@@ -807,12 +860,12 @@ public class IslandService extends Service {
         params.x = 0;
         params.y = dp(6);
 
-        // Tap outside expanded Dynamic Island hides it smoothly back to idle
+        // Tap outside expanded Dynamic Island shrinks it smoothly back to idle cover circle
         rootContainer.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE && islandState == STATE_EXPANDED) {
-                    setIslandState(STATE_HIDDEN);
+                    setIslandState(STATE_DOT);
                     return true;
                 }
                 return false;
@@ -884,6 +937,49 @@ public class IslandService extends Service {
         return out;
     }
 
+    private Bitmap makeCircularCoverRing(Bitmap src, int sizePx, int ringColor) {
+        Bitmap out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        // Dark OLED backing circle
+        Paint backP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        backP.setColor(Color.BLACK);
+        canvas.drawOval(new RectF(0, 0, sizePx, sizePx), backP);
+
+        float ringW = Math.max(3f, sizePx * 0.065f);
+        float inset = ringW + 2f;
+        RectF innerRect = new RectF(inset, inset, sizePx - inset, sizePx - inset);
+        if (src != null) {
+            Bitmap inner = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+            Canvas ic = new Canvas(inner);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ic.drawOval(innerRect, p);
+            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            int minS = Math.min(src.getWidth(), src.getHeight());
+            Rect sRect = new Rect(
+                (src.getWidth() - minS) / 2,
+                (src.getHeight() - minS) / 2,
+                (src.getWidth() + minS) / 2,
+                (src.getHeight() + minS) / 2
+            );
+            ic.drawBitmap(src, sRect, innerRect, p);
+            canvas.drawBitmap(inner, 0, 0, null);
+            inner.recycle();
+        } else {
+            Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fillP.setColor(Color.parseColor("#FF4D1A"));
+            canvas.drawOval(innerRect, fillP);
+        }
+
+        // Crisp glowing accent ring around the circular album cover
+        Paint ringP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ringP.setStyle(Paint.Style.STROKE);
+        ringP.setStrokeWidth(ringW);
+        ringP.setColor(ringColor);
+        float half = ringW / 2f + 1f;
+        canvas.drawOval(new RectF(half, half, sizePx - half, sizePx - half), ringP);
+        return out;
+    }
+
     private void updateCoverUi() {
         String coverB64 = sharedCoverB64 != null ? sharedCoverB64 : "";
         String key = coverB64.length() + ":" + (coverB64.length() > 48 ? coverB64.substring(0, 48) : coverB64);
@@ -892,6 +988,9 @@ public class IslandService extends Service {
             Bitmap bmp = decodeBase64Bitmap(coverB64);
             currentCoverBitmap = bmp;
             currentAccentColor = extractVibrantAccent(bmp);
+            if (dotCoverImg != null) {
+                dotCoverImg.setImageBitmap(makeCircularCoverRing(bmp, dotSize, currentAccentColor));
+            }
             if (compactCoverImg != null) {
                 compactCoverImg.setImageBitmap(makeRoundedCover(bmp, compactCoverSize, dp(6)));
             }
@@ -903,20 +1002,20 @@ public class IslandService extends Service {
 
     private void scheduleAutoHide() {
         handler.removeCallbacks(autoHideRunnable);
-        if (islandState == STATE_HIDDEN) return;
+        if (islandState == STATE_DOT) return;
         long delay = (islandState == STATE_EXPANDED) ? AUTO_HIDE_EXPANDED_MS : AUTO_HIDE_COMPACT_MS;
         handler.postDelayed(autoHideRunnable, delay);
     }
 
     private void setIslandState(int nextState) {
         islandState = nextState;
-        if (hiddenGrabber != null) hiddenGrabber.setVisibility(nextState == STATE_HIDDEN ? View.VISIBLE : View.GONE);
+        if (dotHitbox != null) dotHitbox.setVisibility(nextState == STATE_DOT ? View.VISIBLE : View.GONE);
         if (compactHitbox != null) compactHitbox.setVisibility(nextState == STATE_COMPACT ? View.VISIBLE : View.GONE);
         if (expandedCard != null) expandedCard.setVisibility(nextState == STATE_EXPANDED ? View.VISIBLE : View.GONE);
 
         if (params != null) {
             params.x = 0;
-            params.y = (nextState == STATE_HIDDEN) ? 0 : (nextState == STATE_COMPACT ? dp(6) : dp(10));
+            params.y = (nextState == STATE_DOT) ? dp(8) : (nextState == STATE_COMPACT ? dp(6) : dp(10));
         }
 
         updateUiText();
@@ -925,19 +1024,30 @@ public class IslandService extends Service {
                 wm.updateViewLayout(rootContainer, params);
                 View activeView = (nextState == STATE_EXPANDED)
                     ? expandedCard
-                    : (nextState == STATE_COMPACT ? compactPill : null);
+                    : (nextState == STATE_COMPACT ? compactPill : dotCoverImg);
                 if (activeView != null) {
                     activeView.setPivotX(activeView.getWidth() > 0 ? activeView.getWidth() / 2f : compactW / 2f);
                     activeView.setPivotY(0f);
-                    activeView.setScaleX(nextState == STATE_EXPANDED ? 0.58f : 0.72f);
-                    activeView.setScaleY(nextState == STATE_EXPANDED ? 0.48f : 0.55f);
-                    activeView.setAlpha(0.75f);
+                    if (nextState == STATE_DOT) {
+                        // Smooth shrink-into-circle animation!
+                        activeView.setScaleX(1.65f);
+                        activeView.setScaleY(0.78f);
+                        activeView.setAlpha(0.85f);
+                    } else if (nextState == STATE_EXPANDED) {
+                        activeView.setScaleX(0.55f);
+                        activeView.setScaleY(0.45f);
+                        activeView.setAlpha(0.75f);
+                    } else {
+                        activeView.setScaleX(0.42f);
+                        activeView.setScaleY(0.85f);
+                        activeView.setAlpha(0.8f);
+                    }
                     activeView.animate()
                         .scaleX(1f)
                         .scaleY(1f)
                         .alpha(1f)
-                        .setDuration(250)
-                        .setInterpolator(new OvershootInterpolator(1.15f))
+                        .setDuration(270)
+                        .setInterpolator(new OvershootInterpolator(1.18f))
                         .start();
                 }
             } catch (Exception ignored) {
@@ -1033,7 +1143,7 @@ public class IslandService extends Service {
             } else if (ACTION_UPDATE.equals(act)) {
                 updateUiText();
                 if (isAdded && currentTitle != null && !currentTitle.equals(prevTitle)) {
-                    if (islandState == STATE_HIDDEN) {
+                    if (islandState == STATE_DOT) {
                         setIslandState(STATE_COMPACT);
                     } else {
                         pulseIsland();
