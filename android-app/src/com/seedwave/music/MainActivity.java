@@ -22,10 +22,28 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "seedwave_prefs";
     private static final String KEY_SERVER_URL = "server_url";
-    private static final String DEFAULT_SERVER_URL = "http://100.104.180.73:3001";
+    private static final String KEY_KNOWN_SERVERS = "known_servers_json";
+    private static final String[] DEFAULT_SERVERS = new String[] {
+        "http://100.104.180.73:3001",
+        "http://192.168.0.232:3001",
+        "http://100.76.100.67:3001",
+        "http://192.168.0.115:3001"
+    };
     private static final int FILE_CHOOSER_REQ = 1001;
 
     private static MainActivity activeInstance;
@@ -108,7 +126,7 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
-                    showOfflineScreen(getSavedServerUrl());
+                    discoverAndConnect(false);
                 }
             }
         });
@@ -131,7 +149,101 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.loadUrl(getSavedServerUrl());
+        showLoadingScreen();
+        discoverAndConnect(true);
+    }
+
+    private List<String> getCandidateServers() {
+        Set<String> set = new LinkedHashSet<String>();
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String saved = prefs.getString(KEY_SERVER_URL, "");
+        if (saved != null && !saved.trim().isEmpty()) set.add(saved.trim());
+        String json = prefs.getString(KEY_KNOWN_SERVERS, "[]");
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                String u = arr.optString(i, "").trim().replaceAll("/+$", "");
+                if (!u.isEmpty() && !u.contains("localhost") && !u.contains("127.0.0.1")) {
+                    set.add(u);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        for (String d : DEFAULT_SERVERS) set.add(d);
+        return new ArrayList<String>(set);
+    }
+
+    private boolean isServerReachable(String baseUrl) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL(baseUrl + "/api/network");
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(1800);
+            conn.setReadTimeout(1800);
+            conn.setRequestMethod("GET");
+            return conn.getResponseCode() == 200;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void discoverAndConnect(final boolean preferSaved) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<String> candidates = getCandidateServers();
+                if (preferSaved && !candidates.isEmpty() && isServerReachable(candidates.get(0))) {
+                    final String okUrl = candidates.get(0);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { webView.loadUrl(okUrl); }
+                    });
+                    return;
+                }
+                final AtomicReference<String> winner = new AtomicReference<String>(null);
+                final CountDownLatch latch = new CountDownLatch(candidates.size());
+                for (final String url : candidates) {
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                if (winner.get() == null && isServerReachable(url)) {
+                                    winner.compareAndSet(null, url);
+                                }
+                            } finally {
+                                latch.countDown();
+                            }
+                        }
+                    }).start();
+                }
+                try {
+                    latch.await(2500, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                final String found = winner.get();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (found != null) {
+                            saveServerUrl(found);
+                            webView.loadUrl(found);
+                        } else {
+                            showOfflineScreen(getSavedServerUrl());
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showLoadingScreen() {
+        String html = "<!doctype html><html><head><meta charset='utf-8'/>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+            + "<style>body{margin:0;height:100vh;background:radial-gradient(circle at 50% 35%,#2b120a,#09090b 65%);color:#fff;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;}"
+            + "h1{font-size:28px;margin:0 0 8px;} p{color:#a1a1aa;font-size:14px;margin:0;}</style></head>"
+            + "<body><h1>SeedWave</h1><p>Поиск доступного сервера...</p></body></html>";
+        webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
     }
 
     private void sendIslandIntent(String action) {
@@ -200,12 +312,12 @@ public class MainActivity extends Activity {
 
     private String getSavedServerUrl() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL);
+        return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVERS[0]);
     }
 
     private void saveServerUrl(String raw) {
         String clean = raw == null ? "" : raw.trim().replaceAll("/+$", "");
-        if (clean.isEmpty()) clean = DEFAULT_SERVER_URL;
+        if (clean.isEmpty()) clean = DEFAULT_SERVERS[0];
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
             clean = clean.contains(":") ? "http://" + clean : "http://" + clean + ":3001";
         }
@@ -229,6 +341,7 @@ public class MainActivity extends Activity {
             + "<p>Убедись, что на телефоне включён <b>Tailscale</b> и запущен сервер SeedWave на ПК.</p>"
             + "<input id='u' value='" + safeUrl + "' placeholder='http://100.104.180.73:3001'/>"
             + "<button class='pri' onclick=\"SeedWaveAndroid.connectTo(document.getElementById('u').value)\">Подключиться</button>"
+            + "<button class='sec' onclick='SeedWaveAndroid.autoDiscover()'>Найти открытый сервер</button>"
             + "<button class='sec' onclick='SeedWaveAndroid.openTailscale()'>Открыть Tailscale</button>"
             + "</div></body></html>";
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
@@ -284,6 +397,27 @@ public class MainActivity extends Activity {
                     webView.loadUrl(getSavedServerUrl());
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void autoDiscover() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    showLoadingScreen();
+                    discoverAndConnect(false);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void saveKnownServers(final String jsonArray) {
+            if (jsonArray != null && jsonArray.startsWith("[")) {
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_KNOWN_SERVERS, jsonArray)
+                    .apply();
+            }
         }
 
         @JavascriptInterface

@@ -24,6 +24,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -32,15 +33,24 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "seedwave_tv_prefs";
     private static final String KEY_SERVER_URL = "server_url";
+    private static final String KEY_KNOWN_SERVERS = "known_servers_json";
     private static final int AUDIO_PERM_REQ = 2027;
     private static final String[] DEFAULT_CANDIDATES = new String[] {
         "http://192.168.0.232:3001",
+        "http://192.168.0.115:3001",
         "http://100.104.180.73:3001",
-        "http://192.168.0.115:3001"
+        "http://100.76.100.67:3001"
     };
 
     private WebView webView;
@@ -85,7 +95,7 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
-                    showOfflineScreen(getSavedServerUrl());
+                    discoverAndConnect();
                 }
             }
         });
@@ -124,29 +134,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    private List<String> getCandidateServers() {
+        Set<String> set = new LinkedHashSet<String>();
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String saved = prefs.getString(KEY_SERVER_URL, "");
+        if (saved != null && !saved.trim().isEmpty()) set.add(saved.trim());
+        String json = prefs.getString(KEY_KNOWN_SERVERS, "[]");
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                String u = arr.optString(i, "").trim().replaceAll("/+$", "");
+                if (!u.isEmpty() && !u.contains("localhost") && !u.contains("127.0.0.1")) {
+                    set.add(u);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        for (String cand : DEFAULT_CANDIDATES) set.add(cand);
+        return new ArrayList<String>(set);
+    }
+
     private void discoverAndConnect() {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                String saved = getSavedServerUrl();
-                if (isOnline(saved)) {
-                    loadOnUi(saved);
-                    return;
+                final List<String> candidates = getCandidateServers();
+                final AtomicReference<String> winner = new AtomicReference<String>(null);
+                final CountDownLatch latch = new CountDownLatch(candidates.size());
+                for (final String cand : candidates) {
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                if (winner.get() == null && isOnline(cand)) {
+                                    winner.compareAndSet(null, cand);
+                                }
+                            } finally {
+                                latch.countDown();
+                            }
+                        }
+                    }).start();
                 }
-                for (String cand : DEFAULT_CANDIDATES) {
-                    if (cand.equals(saved)) continue;
-                    if (isOnline(cand)) {
-                        saveServerUrl(cand);
-                        loadOnUi(cand);
-                        return;
-                    }
+                try {
+                    latch.await(2500, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
                 }
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        showOfflineScreen(saved);
-                    }
-                });
+                final String found = winner.get();
+                if (found != null) {
+                    saveServerUrl(found);
+                    loadOnUi(found);
+                } else {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            showOfflineScreen(getSavedServerUrl());
+                        }
+                    });
+                }
             }
         }).start();
     }
@@ -413,6 +457,16 @@ public class MainActivity extends Activity {
                     discoverAndConnect();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void saveKnownServers(final String jsonArray) {
+            if (jsonArray != null && jsonArray.startsWith("[")) {
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_KNOWN_SERVERS, jsonArray)
+                    .apply();
+            }
         }
 
         @JavascriptInterface

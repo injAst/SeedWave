@@ -536,33 +536,72 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setClusterStatus(data);
-        // Sync known online PC servers to mobile failover list
-        if (Array.isArray(data.onlineNodes) || Array.isArray(data.configuredPeers)) {
-          setMobileServers((prev) => {
-            const next = new Set(prev);
+        // Sync known online PC servers to mobile/TV failover list AND native APK SharedPreferences
+        setMobileServers((prev) => {
+          const next = new Set(prev);
+          if (typeof window !== 'undefined' && !window.location.hostname.match(/^(localhost|127\.0\.0\.1)$/)) {
             next.add(window.location.origin);
-            for (const n of data.onlineNodes || []) if (n?.url) next.add(n.url);
-            for (const p of data.configuredPeers || []) if (p) next.add(p);
-            const arr = Array.from(next);
-            try {
-              localStorage.setItem('seedwave_known_servers', JSON.stringify(arr));
-            } catch {
-              // ignore
+          }
+          for (const ip of data.localIps || []) {
+            if (ip && (ip.startsWith('100.') || ip.startsWith('192.168.') || ip.startsWith('10.'))) {
+              next.add(`http://${ip}:${data.port || 3001}`);
             }
-            return arr;
-          });
-        }
+          }
+          for (const n of data.onlineNodes || []) if (n?.url && n.url.startsWith('http')) next.add(n.url);
+          for (const p of data.configuredPeers || []) if (p && p.startsWith('http')) next.add(p);
+          const arr = Array.from(next);
+          try {
+            localStorage.setItem('seedwave_known_servers', JSON.stringify(arr));
+            const json = JSON.stringify(arr);
+            (window as any).SeedWaveAndroid?.saveKnownServers?.(json);
+            (window as any).SeedWaveTV?.saveKnownServers?.(json);
+          } catch {
+            // ignore
+          }
+          return arr;
+        });
       }
     } catch {
       // ignore
     }
   }, []);
 
+  // Sync known cluster servers on app startup + when opening Settings
+  useEffect(() => {
+    refreshClusterStatus();
+  }, [refreshClusterStatus]);
+
   useEffect(() => {
     if (tab === 'settings') {
       refreshClusterStatus();
     }
   }, [tab, refreshClusterStatus]);
+
+  // Live automatic mid-session failover for Phone & TV: if current PC server goes offline (>6s), auto-switch to any online cluster PC!
+  useEffect(() => {
+    if (!isConsumerDevice || telemetry.wsConnected) return;
+    const timer = window.setTimeout(async () => {
+      const others = mobileServers.filter((u) => u && u !== window.location.origin && !u.includes('localhost'));
+      for (const candidate of others) {
+        try {
+          const ctrl = new AbortController();
+          const t = window.setTimeout(() => ctrl.abort(), 2000);
+          const r = await fetch(`${candidate}/api/network`, { signal: ctrl.signal });
+          window.clearTimeout(t);
+          if (r.ok) {
+            actionsRef.current?.showToast(`🔄 Сервер недоступен — переключаюсь на ${candidate.replace(/^https?:\/\//, '')}...`);
+            window.setTimeout(() => {
+              window.location.href = candidate;
+            }, 600);
+            return;
+          }
+        } catch {
+          // try next known PC server
+        }
+      }
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [isConsumerDevice, telemetry.wsConnected, mobileServers]);
 
   // My Wave state + full Back/Forward history stack (up to 200 tracks)
   const [isWaveActive, setIsWaveActive] = useState(false);
