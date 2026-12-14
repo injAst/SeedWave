@@ -441,10 +441,11 @@ set "CHROME=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
 set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
-if exist "%CHROME%" ( start "" "%CHROME%" --app=%URL% & exit /b )
-if exist "%CHROME86%" ( start "" "%CHROME86%" --app=%URL% & exit /b )
-if exist "%EDGE%" ( start "" "%EDGE%" --app=%URL% & exit /b )
-if exist "%EDGE64%" ( start "" "%EDGE64%" --app=%URL% & exit /b )
+set "PROFILE=%LOCALAPPDATA%\SeedWaveDesktopProfile"
+if exist "%CHROME%" ( start "" "%CHROME%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
+if exist "%CHROME86%" ( start "" "%CHROME86%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
+if exist "%EDGE%" ( start "" "%EDGE%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
+if exist "%EDGE64%" ( start "" "%EDGE64%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
 start "" "%URL%"
 "@
         } else {
@@ -455,10 +456,11 @@ set "CHROME=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
 set "EDGE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
-if exist "%CHROME%" ( start "" "%CHROME%" --app=%URL% & exit /b )
-if exist "%CHROME86%" ( start "" "%CHROME86%" --app=%URL% & exit /b )
-if exist "%EDGE%" ( start "" "%EDGE%" --app=%URL% & exit /b )
-if exist "%EDGE64%" ( start "" "%EDGE64%" --app=%URL% & exit /b )
+set "PROFILE=%LOCALAPPDATA%\SeedWaveDesktopProfile"
+if exist "%CHROME%" ( start "" "%CHROME%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
+if exist "%CHROME86%" ( start "" "%CHROME86%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
+if exist "%EDGE%" ( start "" "%EDGE%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
+if exist "%EDGE64%" ( start "" "%EDGE64%" --app=%URL% --user-data-dir="%PROFILE%" --window-size=1120,700 --window-position=220,120 & exit /b )
 start "" "%URL%"
 "@
         }
