@@ -10,6 +10,8 @@ export interface AuthUser {
   bio: string;
   avatarDataUrl?: string;
   createdAt: number;
+  isAdmin?: boolean;
+  isBanned?: boolean;
 }
 
 export interface AppSettings {

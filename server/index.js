@@ -146,6 +146,12 @@ function verifyPassword(password, salt, storedHex) {
   }
 }
 
+const ADMIN_USERNAMES = new Set(['injast']);
+
+function isAdminUser(u) {
+  return Boolean(u && (u.role === 'admin' || ADMIN_USERNAMES.has(String(u.username || '').toLowerCase())));
+}
+
 function publicUser(u) {
   return {
     id: u.id,
@@ -153,8 +159,23 @@ function publicUser(u) {
     displayName: u.displayName,
     bio: u.bio || '',
     avatarDataUrl: u.avatarDataUrl || undefined,
+    isAdmin: isAdminUser(u),
+    isBanned: Boolean(u.isBanned),
     createdAt: u.createdAt,
   };
+}
+
+function requireAdmin(req, res) {
+  const auth = getAuthUserFromReq(req);
+  if (!auth) {
+    res.status(401).json({ error: 'Не авторизован' });
+    return null;
+  }
+  if (!isAdminUser(auth.user)) {
+    res.status(403).json({ error: 'Доступ только для администратора' });
+    return null;
+  }
+  return auth;
 }
 
 function detectSessionDeviceFromReq(req, fallbackName) {
@@ -836,6 +857,9 @@ app.post('/api/auth/login', (req, res) => {
   if (!user || !passOk) {
     return res.status(401).json({ error: 'Неверный логин или пароль' });
   }
+  if (user.isBanned && !isAdminUser(user)) {
+    return res.status(403).json({ error: 'Этот аккаунт заблокирован администратором' });
+  }
 
   const token = createSessionRecord(user.id, detectSessionDeviceFromReq(req));
 
@@ -1010,7 +1034,8 @@ app.get('/api/network', (_req, res) => {
   });
 });
 
-app.get('/api/cluster/authkey', (_req, res) => {
+app.get('/api/cluster/authkey', (req, res) => {
+  if (!requireAdmin(req, res)) return;
   const saved = loadJson(FILES.tailscaleKey, { authKey: '' });
   const key = String(saved?.authKey || '').trim();
   res.json({
@@ -1020,9 +1045,149 @@ app.get('/api/cluster/authkey', (_req, res) => {
 });
 
 app.post('/api/cluster/authkey', (req, res) => {
+  if (!requireAdmin(req, res)) return;
   const authKey = String(req.body?.authKey || '').trim();
   saveJson(FILES.tailscaleKey, { authKey });
   res.json({ ok: true, hasKey: Boolean(authKey) });
+});
+
+// ==================== ADMIN PANEL API (injAst) ====================
+
+app.get('/api/admin/overview', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const sessionCounts = {};
+  for (const sess of Object.values(sessions)) {
+    if (sess?.userId) sessionCounts[sess.userId] = (sessionCounts[sess.userId] || 0) + 1;
+  }
+  let totalLibraryBytes = 0;
+  for (const t of Object.values(libraryTracks)) {
+    totalLibraryBytes += Number(t?.size) || 0;
+  }
+  const activeRooms = [];
+  for (const r of rooms.values()) {
+    activeRooms.push({
+      code: r.code,
+      name: r.name,
+      membersCount: getRoomTotalMembers(r),
+      hasPassword: Boolean(r.password),
+      isPrivate: Boolean(r.isPrivate),
+      isPlaying: Boolean(r.isPlaying),
+    });
+  }
+  res.json({
+    stats: {
+      usersCount: users.length,
+      tracksCount: Object.keys(libraryTracks).length,
+      totalLibraryBytes,
+      onlinePeers: peers.size,
+      activeRoomsCount: activeRooms.length,
+      onlineClusterNodes: 1 + clusterManager.getOnlinePeerUrls().length,
+    },
+    users: users.map((u) => ({
+      ...publicUser(u),
+      sessionsCount: sessionCounts[u.id] || 0,
+    })),
+    rooms: activeRooms,
+  });
+});
+
+app.post('/api/admin/users/:userId/kick', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const targetId = String(req.params.userId || '');
+  let count = 0;
+  for (const [tok, sess] of Object.entries(sessions)) {
+    if (sess && sess.userId === targetId) {
+      delete sessions[tok];
+      kickTokenPeers(tok, 'Сеанс завершён администратором');
+      count++;
+    }
+  }
+  if (count > 0) saveJson(FILES.sessions, sessions);
+  res.json({ ok: true, revokedCount: count });
+});
+
+app.post('/api/admin/users/:userId/ban', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const target = users.find((u) => u.id === req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Пользователь не найден' });
+  if (isAdminUser(target)) return res.status(400).json({ error: 'Нельзя заблокировать администратора' });
+
+  target.isBanned = !Boolean(target.isBanned);
+  saveJson(FILES.users, users);
+
+  if (target.isBanned) {
+    for (const [tok, sess] of Object.entries(sessions)) {
+      if (sess && sess.userId === target.id) {
+        delete sessions[tok];
+        kickTokenPeers(tok, 'Ваш аккаунт заблокирован администратором');
+      }
+    }
+    saveJson(FILES.sessions, sessions);
+  }
+  clusterManager.scheduleSync(400);
+  res.json({ ok: true, user: publicUser(target) });
+});
+
+app.delete('/api/admin/users/:userId', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const target = users.find((u) => u.id === req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Пользователь не найден' });
+  if (isAdminUser(target)) return res.status(400).json({ error: 'Нельзя удалить администратора' });
+
+  for (const [tok, sess] of Object.entries(sessions)) {
+    if (sess && sess.userId === target.id) {
+      delete sessions[tok];
+      kickTokenPeers(tok, 'Ваш аккаунт удалён администратором');
+    }
+  }
+  users = users.filter((u) => u.id !== target.id);
+  saveJson(FILES.users, users);
+  saveJson(FILES.sessions, sessions);
+  clusterManager.scheduleSync(400);
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/rooms/:code', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const code = normalizeRoomCode(req.params.code);
+  const room = rooms.get(code);
+  if (!room) return res.status(404).json({ error: 'Комната не найдена' });
+  for (const pid of Array.from(room.members)) {
+    const p = peers.get(pid);
+    if (p) {
+      p.roomCode = null;
+      sendJson(p.ws, { type: 'room_left' });
+      sendJson(p.ws, { type: 'admin_announcement', message: `Комната «${room.name}» закрыта администратором` });
+    }
+  }
+  room.members.clear();
+  if (room.remoteMembers) room.remoteMembers.clear();
+  rooms.delete(code);
+  publishRoomToCluster(room);
+  broadcastRoomList();
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/broadcast', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const message = String(req.body?.message || '').trim().slice(0, 240);
+  if (!message) return res.status(400).json({ error: 'Введите текст объявления' });
+  const payload = JSON.stringify({
+    type: 'admin_announcement',
+    message,
+    from: admin.user.displayName || admin.user.username,
+  });
+  let delivered = 0;
+  for (const p of peers.values()) {
+    if (p.ws.readyState === WebSocket.OPEN) {
+      p.ws.send(payload);
+      delivered++;
+    }
+  }
+  res.json({ ok: true, delivered });
 });
 
 app.get('/api/download/windows-installer', (_req, res) => {
@@ -1949,6 +2114,7 @@ app.get('/api/library/audio/:hash', (req, res) => {
 });
 
 app.delete('/api/library/:hash', (req, res) => {
+  if (!requireAdmin(req, res)) return;
   const hash = safeTrackHash(req.params.hash);
   if (!hash || !libraryTracks[hash]) {
     return res.status(404).json({ error: 'Трек не найден в библиотеке' });
