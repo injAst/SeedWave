@@ -1354,6 +1354,10 @@ export default function App() {
     }
     ensureAudioGraph();
     if (audio.paused) {
+      if (!audio.src || audio.error) {
+        await playTrack(currentTrackRef.current, { startAt: audio.currentTime || 0, autoPlay: true });
+        return;
+      }
       try {
         await audio.play();
         setIsPlaying(true);
@@ -1365,7 +1369,8 @@ export default function App() {
           });
         }
       } catch {
-        showToast('Нажми Play ещё раз для запуска аудио');
+        // Auto-recover if network switch (Wi-Fi <-> 4G) invalidated the audio buffer — never ask user to click Play twice!
+        await playTrack(currentTrackRef.current, { startAt: audio.currentTime || 0, autoPlay: true });
       }
     } else {
       audio.pause();
@@ -1700,9 +1705,7 @@ export default function App() {
     return () => engine.destroy();
   }, []);
 
-  // Proactive serialized preloading (current + 1 ahead + 1 behind on mobile/TV; +2 ahead on PC)
-  // Waits 2.2s after track change so current playback starts instantaneously, then caches one-by-one
-  // without saturating mobile data — giving 0ms instant next/prev switching and instant seeking!
+  // Fast proactive preloading: current + 2 ahead + 2 behind immediately at full speed!
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || tracks.length === 0) return;
@@ -1721,58 +1724,64 @@ export default function App() {
       if (room.currentTrackHash) {
         pushUnique(tracks.find((t) => t.hash === room.currentTrackHash));
       }
-      for (const qHash of room.queue.slice(0, isConsumerDevice ? 1 : 2)) {
+      for (const qHash of room.queue.slice(0, 2)) {
         pushUnique(tracks.find((t) => t.hash === qHash));
       }
     }
 
-    // 1. Current track (so seeking inside the current track is instant even after HTTP streaming)
+    // 1. Current track first (instant seeking!)
     if (currentTrack) pushUnique(currentTrack);
 
-    // 2. Ahead (1 on mobile/TV, 2 on PC) + Behind (1 previous track)
+    // 2. 2 ahead + 2 behind (matches the 2-back / 2-ahead ephemeral buffer window!)
     if (!currentTrack) {
       pushUnique(waveQueue[0] || tracks[0]);
-      if (!isConsumerDevice) pushUnique(waveQueue[1]);
+      pushUnique(waveQueue[1]);
     } else if (isWaveActive) {
       pushUnique(waveQueue[0]);
+      pushUnique(waveQueue[1]);
       const hist = waveHistoryRef.current;
       if (hist.index >= 1 && hist.stack[hist.index - 1]) {
         pushUnique(tracks.find((t) => t.hash === hist.stack[hist.index - 1]));
       }
-      if (!isConsumerDevice) pushUnique(waveQueue[1]);
+      if (hist.index >= 2 && hist.stack[hist.index - 2]) {
+        pushUnique(tracks.find((t) => t.hash === hist.stack[hist.index - 2]));
+      }
     } else {
       const list = activeQueue && activeQueue.length > 0 ? activeQueue : tracks;
       const idx = list.findIndex((t) => t.hash === currentTrack.hash);
       if (idx >= 0 && list.length > 1) {
         pushUnique(list[(idx + 1) % list.length]);
+        if (list.length > 2) pushUnique(list[(idx + 2) % list.length]);
         pushUnique(list[(idx - 1 + list.length) % list.length]);
-        if (!isConsumerDevice && list.length > 2) {
-          pushUnique(list[(idx + 2) % list.length]);
-        }
+        if (list.length > 2) pushUnique(list[(idx - 2 + list.length) % list.length]);
       }
     }
 
+    // Launch immediately at full speed (current + next in parallel, then remaining 2-back/2-ahead)
+    const missing = targets.filter((t) => !engine.hasLocalTrack(t.hash));
+    for (const t of missing.slice(0, 2)) {
+      engine.preloadTrackSilently(t);
+    }
     let cancelled = false;
-    const timer = window.setTimeout(() => {
+    if (missing.length > 2) {
       (async () => {
-        for (const t of targets) {
+        for (const t of missing.slice(2)) {
           if (cancelled) break;
           if (!engine.hasLocalTrack(t.hash)) {
             try {
               await engine.ensureTrackPlayable(t, true);
             } catch {
-              // ignore silent preload failure
+              // ignore
             }
           }
         }
       })();
-    }, isConsumerDevice ? 2200 : 400);
+    }
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [tracks.length, currentTrack?.hash, isWaveActive, waveCharacter, activeQueue, room?.currentTrackHash, settings.prefetchNextTrack, settings.ephemeralCache, isConsumerDevice]);
+  }, [tracks.length, currentTrack?.hash, isWaveActive, waveCharacter, activeQueue, room?.currentTrackHash, settings.prefetchNextTrack, settings.ephemeralCache]);
 
   // Ephemeral sliding-window pruning: ONLY runs when currentTrack changes or setting is toggled (never on swarm_update!)
   useEffect(() => {
