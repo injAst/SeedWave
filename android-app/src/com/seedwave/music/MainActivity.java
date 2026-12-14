@@ -257,9 +257,7 @@ public class MainActivity extends Activity {
             i.putExtra("progressPct", lastProgressPct);
             i.putExtra("elapsedLabel", lastElapsedLabel);
             i.putExtra("remainLabel", lastRemainLabel);
-            i.putExtra("coverB64", lastCoverB64);
-            i.putExtra("prevCoverB64", lastPrevCoverB64);
-            i.putExtra("nextCoverB64", lastNextCoverB64);
+            IslandService.sharedCoverB64 = lastCoverB64 != null ? lastCoverB64 : "";
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(i);
             } else {
@@ -458,7 +456,10 @@ public class MainActivity extends Activity {
             lastProgressPct = progressPct;
             lastElapsedLabel = (elapsedLabel != null && !elapsedLabel.isEmpty()) ? elapsedLabel : "0:00";
             lastRemainLabel = (remainLabel != null && !remainLabel.isEmpty()) ? remainLabel : "-0:00";
-            if (coverB64 != null) lastCoverB64 = coverB64;
+            if (coverB64 != null) {
+                lastCoverB64 = coverB64;
+                IslandService.sharedCoverB64 = coverB64;
+            }
             if (prevCoverB64 != null) lastPrevCoverB64 = prevCoverB64;
             if (nextCoverB64 != null) lastNextCoverB64 = nextCoverB64;
             hasTrackLoaded = (title != null && !title.isEmpty());

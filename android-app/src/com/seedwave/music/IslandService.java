@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -27,6 +28,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -40,18 +42,14 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Authentic iPhone 15/16 Pro Dynamic Island for SeedWave Android:
- * - State 0 (Compact): Pitch-black OLED capsule wrapping around the front camera:
- *   [Rounded Mini Cover] --- [Camera Space] --- [Live 6-bar Colored Waveform]
- * - State 1 (Expanded): Smooth spring-animated iOS Dynamic Island music card:
- *   [Cover + Title/Artist + Live Waveform]
- *   [0:23  ==========---------  -4:08]
- *   [Dislike]   [Prev]   [Play/Pause]   [Next]   [Like]
- * - Gestures:
- *   - Single Tap on compact pill -> Open SeedWave app
- *   - Long Press / Hold (300ms) -> Expand / Collapse Dynamic Island (with haptic)
- *   - Swipe Left / Right -> Next / Previous track
- *   - Swipe Up on expanded card -> Collapse back to compact pill
+ * Authentic iPhone 15/16 Pro Dynamic Island for SeedWave Android — Adaptive to ALL phone resolutions:
+ * - Zero Binder IPC limit for album covers (shared in-process static field -> covers ALWAYS render!).
+ * - State 0 (STATE_HIDDEN): Completely hidden when idle; invisible top-center edge grabber lets you
+ *   swipe DOWN from the top-center of the screen at any time to reveal the Dynamic Island!
+ * - State 1 (STATE_COMPACT): Pitch-black OLED capsule [Mini Cover] -- [Camera] -- [Live Colored Wave].
+ *   Auto-hides after 5s of idle. Swipe down -> Expand; Swipe left/right -> Next/Prev; Tap -> Open app.
+ * - State 2 (STATE_EXPANDED): Full iPhone Dynamic Island music card scaled proportionally to screen width.
+ *   Auto-hides after 10s of idle. Swipe up or tap outside -> Hide.
  */
 public class IslandService extends Service {
     public static final String ACTION_SHOW = "com.seedwave.music.ISLAND_SHOW";
@@ -59,13 +57,18 @@ public class IslandService extends Service {
     public static final String ACTION_UPDATE = "com.seedwave.music.ISLAND_UPDATE";
     public static final String ACTION_STOP = "com.seedwave.music.ISLAND_STOP";
 
+    // In-process cover cache (avoids Android Intent Binder size limit so album covers ALWAYS display!)
+    public static volatile String sharedCoverB64 = "";
+
     private static final String CHANNEL_ID = "seedwave_island_channel";
     private static final int NOTIF_ID = 1007;
 
-    private static final int STATE_COMPACT = 0;  // Iconic iPhone black pill around front camera
-    private static final int STATE_EXPANDED = 1; // Full iPhone Dynamic Island music card
+    private static final int STATE_HIDDEN = 0;   // Idle: hidden, opens on swipe-down from top-center
+    private static final int STATE_COMPACT = 1;  // Iconic iPhone black pill around front camera
+    private static final int STATE_EXPANDED = 2; // Full iPhone Dynamic Island music card
 
-    private static final long AUTO_COLLAPSE_MS = 10000;
+    private static final long AUTO_HIDE_COMPACT_MS = 5000;
+    private static final long AUTO_HIDE_EXPANDED_MS = 10000;
     private static final long LONG_PRESS_MS = 300;
     private static final long WAVE_FRAME_MS = 65;
 
@@ -75,13 +78,16 @@ public class IslandService extends Service {
 
     private FrameLayout rootContainer;
 
-    // State 0: Compact iPhone Dynamic Island capsule (with generous transparent touch hitbox)
+    // State 0: Invisible top-center swipe-down trigger strip when idle
+    private FrameLayout hiddenGrabber;
+
+    // State 1: Compact iPhone Dynamic Island capsule (adaptive width)
     private FrameLayout compactHitbox;
     private LinearLayout compactPill;
     private ImageView compactCoverImg;
     private LiveWaveView compactWaveView;
 
-    // State 1: Expanded iPhone Dynamic Island card
+    // State 2: Expanded iPhone Dynamic Island card (adaptive width)
     private LinearLayout expandedCard;
     private ImageView expCoverImg;
     private TextView txtExpTitle;
@@ -93,11 +99,15 @@ public class IslandService extends Service {
     private SFIconButton btnPlayPause;
     private SFIconButton btnLike;
 
+    // Adaptive pixel dimensions computed from current screen resolution
+    private int compactW, compactH, compactCoverSize;
+    private int expandedW, expCoverSize;
+    private int grabberW;
+
     private String currentTitle = "SeedWave";
     private String currentArtist = "Музыка";
     private String currentElapsedLabel = "0:00";
     private String currentRemainLabel = "-0:00";
-    private String currentCoverB64 = "";
     private String renderedCoverKey = "";
     private int currentAccentColor = Color.parseColor("#FF7A2F");
     private int currentProgressPct = 0;
@@ -108,11 +118,11 @@ public class IslandService extends Service {
     private boolean isAdded = false;
     private float wavePhase = 0f;
 
-    private final Runnable autoCollapseRunnable = new Runnable() {
+    private final Runnable autoHideRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isAdded && islandState == STATE_EXPANDED) {
-                setIslandState(STATE_COMPACT);
+            if (isAdded && islandState != STATE_HIDDEN) {
+                setIslandState(STATE_HIDDEN);
             }
         }
     };
@@ -121,6 +131,10 @@ public class IslandService extends Service {
         @Override
         public void run() {
             if (!isAdded) return;
+            if (islandState == STATE_HIDDEN) {
+                handler.postDelayed(this, 400);
+                return;
+            }
             wavePhase += currentPlaying ? 0.34f : 0.05f;
             if (compactWaveView != null && islandState == STATE_COMPACT) {
                 compactWaveView.tick(wavePhase, currentPlaying, currentAccentColor);
@@ -137,8 +151,62 @@ public class IslandService extends Service {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         handler = new Handler(Looper.getMainLooper());
+        computeAdaptiveMetrics();
         createNotificationChannel();
         startForeground(NOTIF_ID, buildNotification());
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        computeAdaptiveMetrics();
+        applyAdaptiveSizes();
+    }
+
+    private void computeAdaptiveMetrics() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = Math.min(dm.widthPixels, dm.heightPixels);
+        if (screenW <= 0) screenW = dp(360);
+
+        compactW = Math.min(dp(196), Math.max(dp(148), (int) (screenW * 0.45f)));
+        compactH = Math.min(dp(38), Math.max(dp(32), (int) (screenW * 0.092f)));
+        compactCoverSize = Math.max(dp(20), compactH - dp(12));
+
+        expandedW = Math.min(dp(380), Math.max(dp(296), (int) (screenW * 0.92f)));
+        expCoverSize = Math.min(dp(60), Math.max(dp(46), (int) (expandedW * 0.16f)));
+
+        grabberW = Math.min(dp(180), Math.max(dp(130), (int) (screenW * 0.44f)));
+    }
+
+    private void applyAdaptiveSizes() {
+        if (hiddenGrabber != null) {
+            hiddenGrabber.setLayoutParams(new FrameLayout.LayoutParams(grabberW, dp(36)));
+        }
+        if (compactHitbox != null) {
+            compactHitbox.setLayoutParams(new FrameLayout.LayoutParams(compactW + dp(36), compactH + dp(28)));
+        }
+        if (compactPill != null) {
+            FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(compactW, compactH);
+            pillLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            pillLp.topMargin = dp(2);
+            compactPill.setLayoutParams(pillLp);
+        }
+        if (compactCoverImg != null) {
+            compactCoverImg.setLayoutParams(new LinearLayout.LayoutParams(compactCoverSize, compactCoverSize));
+        }
+        if (expandedCard != null) {
+            FrameLayout.LayoutParams expLp = new FrameLayout.LayoutParams(expandedW, FrameLayout.LayoutParams.WRAP_CONTENT);
+            expLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            expLp.topMargin = dp(6);
+            expandedCard.setLayoutParams(expLp);
+        }
+        if (expCoverImg != null) {
+            LinearLayout.LayoutParams ecLp = new LinearLayout.LayoutParams(expCoverSize, expCoverSize);
+            ecLp.setMargins(0, 0, dp(14), 0);
+            expCoverImg.setLayoutParams(ecLp);
+        }
+        renderedCoverKey = "";
+        updateCoverUi();
     }
 
     private void createNotificationChannel() {
@@ -179,10 +247,56 @@ public class IslandService extends Service {
         GradientDrawable d = new GradientDrawable();
         d.setColor(Color.parseColor("#FF000000"));
         d.setCornerRadius(dp(radiusDp));
-        d.setStroke(dp(1), Color.parseColor("#1FFFFFFF"));
+        d.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
         return d;
     }
 
+    // Gesture handler for the invisible top-center grabber (STATE_HIDDEN):
+    // Swipe DOWN from top-center -> reveals the Dynamic Island!
+    private View.OnTouchListener createHiddenGrabberTouchListener() {
+        return new View.OnTouchListener() {
+            private float downX, downY;
+            private boolean triggered = false;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = ev.getRawX();
+                        downY = ev.getRawY();
+                        triggered = false;
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = ev.getRawX() - downX;
+                        float dy = ev.getRawY() - downY;
+                        if (!triggered && dy > dp(16) && dy > Math.abs(dx) * 0.8f) {
+                            triggered = true;
+                            if (rootContainer != null) {
+                                rootContainer.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            }
+                            setIslandState(dy > dp(58) ? STATE_EXPANDED : STATE_COMPACT);
+                        } else if (!triggered && Math.abs(dx) > dp(28) && Math.abs(dx) > Math.abs(dy)) {
+                            triggered = true;
+                            MainActivity.dispatchMediaCommand(dx < 0 ? "next" : "prev");
+                            setIslandState(STATE_COMPACT);
+                        }
+                        return true;
+                    }
+
+                    case MotionEvent.ACTION_UP:
+                        if (!triggered) {
+                            // Light tap on top-center camera zone also gently reveals the compact island
+                            setIslandState(STATE_COMPACT);
+                        }
+                        return true;
+                }
+                return false;
+            }
+        };
+    }
+
+    // Gesture handler for Compact & Expanded Dynamic Island
     private View.OnTouchListener createIslandTouchListener(final boolean isExpandedSurface) {
         return new View.OnTouchListener() {
             private float downX, downY;
@@ -210,10 +324,9 @@ public class IslandService extends Service {
                         downY = ev.getRawY();
                         longPressFired = false;
                         swiped = false;
-                        scheduleAutoCollapse();
+                        scheduleAutoHide();
                         handler.removeCallbacks(holdRunnable);
                         handler.postDelayed(holdRunnable, LONG_PRESS_MS);
-                        // Subtle iOS press squish feedback on compact pill
                         if (!isExpandedSurface && compactPill != null) {
                             compactPill.animate().scaleX(1.05f).scaleY(1.06f).setDuration(110).start();
                         }
@@ -228,20 +341,22 @@ public class IslandService extends Service {
                             if (rootContainer != null) {
                                 rootContainer.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                             }
-                            if (dx < 0) {
-                                MainActivity.dispatchMediaCommand("next");
-                            } else {
-                                MainActivity.dispatchMediaCommand("prev");
-                            }
+                            MainActivity.dispatchMediaCommand(dx < 0 ? "next" : "prev");
                             pulseIsland();
-                            scheduleAutoCollapse();
-                        } else if (!swiped && isExpandedSurface && dy < -dp(34) && Math.abs(dy) > Math.abs(dx)) {
-                            // Swipe up on expanded Dynamic Island collapses back to compact pill
+                            scheduleAutoHide();
+                        } else if (!swiped && !isExpandedSurface && dy > dp(24) && dy > Math.abs(dx)) {
+                            // Swipe down on compact pill -> expand to full iPhone player!
                             swiped = true;
                             handler.removeCallbacks(holdRunnable);
-                            setIslandState(STATE_COMPACT);
-                        } else if (Math.abs(dy) > dp(28)) {
+                            if (rootContainer != null) {
+                                rootContainer.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            }
+                            setIslandState(STATE_EXPANDED);
+                        } else if (!swiped && dy < -dp(26) && Math.abs(dy) > Math.abs(dx)) {
+                            // Swipe up -> hide smoothly!
+                            swiped = true;
                             handler.removeCallbacks(holdRunnable);
+                            setIslandState(STATE_HIDDEN);
                         }
                         return true;
                     }
@@ -282,33 +397,41 @@ public class IslandService extends Service {
     private void ensureViewCreated() {
         if (rootContainer != null) return;
 
+        computeAdaptiveMetrics();
+        View.OnTouchListener hiddenTouch = createHiddenGrabberTouchListener();
         View.OnTouchListener compactTouch = createIslandTouchListener(false);
         View.OnTouchListener expandedTouch = createIslandTouchListener(true);
 
         rootContainer = new FrameLayout(this);
 
-        // ===== STATE 0: AUTHENTIC IPHONE COMPACT DYNAMIC ISLAND =====
-        // Generous transparent hitbox (210x64dp) so tapping/holding/swiping near the camera ALWAYS works!
+        // ===== STATE 0: INVISIBLE TOP-CENTER SWIPE-DOWN GRABBER (IDLE) =====
+        hiddenGrabber = new FrameLayout(this);
+        hiddenGrabber.setLayoutParams(new FrameLayout.LayoutParams(grabberW, dp(36)));
+        hiddenGrabber.setBackgroundColor(Color.TRANSPARENT);
+        hiddenGrabber.setOnTouchListener(hiddenTouch);
+        rootContainer.addView(hiddenGrabber);
+
+        // ===== STATE 1: AUTHENTIC IPHONE COMPACT DYNAMIC ISLAND =====
         compactHitbox = new FrameLayout(this);
-        compactHitbox.setLayoutParams(new FrameLayout.LayoutParams(dp(210), dp(64)));
+        compactHitbox.setLayoutParams(new FrameLayout.LayoutParams(compactW + dp(36), compactH + dp(28)));
         compactHitbox.setBackgroundColor(Color.TRANSPARENT);
         compactHitbox.setOnTouchListener(compactTouch);
 
         compactPill = new LinearLayout(this);
         compactPill.setOrientation(LinearLayout.HORIZONTAL);
         compactPill.setGravity(Gravity.CENTER_VERTICAL);
-        compactPill.setPadding(dp(8), dp(6), dp(10), dp(6));
-        compactPill.setBackground(iosBlackSurface(20));
+        compactPill.setPadding(dp(8), dp(5), dp(10), dp(5));
+        compactPill.setBackground(iosBlackSurface(22));
         if (Build.VERSION.SDK_INT >= 21) compactPill.setElevation(dp(12));
 
-        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(dp(174), dp(36));
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(compactW, compactH);
         pillLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         pillLp.topMargin = dp(2);
         compactPill.setLayoutParams(pillLp);
 
-        // Left: Crisp iOS mini rounded-square album cover (22x22dp)
+        // Left: Crisp iOS mini rounded-square album cover
         compactCoverImg = new ImageView(this);
-        compactCoverImg.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+        compactCoverImg.setLayoutParams(new LinearLayout.LayoutParams(compactCoverSize, compactCoverSize));
         compactCoverImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
         compactPill.addView(compactCoverImg);
 
@@ -325,25 +448,25 @@ public class IslandService extends Service {
         compactHitbox.addView(compactPill);
         rootContainer.addView(compactHitbox);
 
-        // ===== STATE 1: AUTHENTIC IPHONE EXPANDED DYNAMIC ISLAND MUSIC PLAYER =====
+        // ===== STATE 2: AUTHENTIC IPHONE EXPANDED DYNAMIC ISLAND MUSIC PLAYER =====
         expandedCard = new LinearLayout(this);
         expandedCard.setOrientation(LinearLayout.VERTICAL);
-        expandedCard.setPadding(dp(20), dp(18), dp(20), dp(18));
-        expandedCard.setBackground(iosBlackSurface(38));
+        expandedCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+        expandedCard.setBackground(iosBlackSurface(36));
         if (Build.VERSION.SDK_INT >= 21) expandedCard.setElevation(dp(22));
-        FrameLayout.LayoutParams expLp = new FrameLayout.LayoutParams(dp(350), FrameLayout.LayoutParams.WRAP_CONTENT);
+        FrameLayout.LayoutParams expLp = new FrameLayout.LayoutParams(expandedW, FrameLayout.LayoutParams.WRAP_CONTENT);
         expLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         expLp.topMargin = dp(6);
         expandedCard.setLayoutParams(expLp);
 
-        // 1. Top Header Row: [56x56 Rounded Cover] [Title + Artist] [Live Waveform]
+        // 1. Top Header Row: [Rounded Cover] [Title + Artist] [Live Waveform]
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
         headerRow.setOnTouchListener(expandedTouch);
 
         expCoverImg = new ImageView(this);
-        LinearLayout.LayoutParams ecLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        LinearLayout.LayoutParams ecLp = new LinearLayout.LayoutParams(expCoverSize, expCoverSize);
         ecLp.setMargins(0, 0, dp(14), 0);
         expCoverImg.setLayoutParams(ecLp);
         expCoverImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -355,14 +478,14 @@ public class IslandService extends Service {
 
         txtExpTitle = new TextView(this);
         txtExpTitle.setTextColor(Color.WHITE);
-        txtExpTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        txtExpTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         txtExpTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         txtExpTitle.setSingleLine(true);
         txtExpTitle.setEllipsize(TextUtils.TruncateAt.END);
 
         txtExpArtist = new TextView(this);
         txtExpArtist.setTextColor(Color.parseColor("#98989F"));
-        txtExpArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        txtExpArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         txtExpArtist.setSingleLine(true);
         txtExpArtist.setEllipsize(TextUtils.TruncateAt.END);
         txtExpArtist.setPadding(0, dp(2), 0, 0);
@@ -372,7 +495,7 @@ public class IslandService extends Service {
         headerRow.addView(metaCol);
 
         expWaveView = new LiveWaveView(this, 6);
-        LinearLayout.LayoutParams ewLp = new LinearLayout.LayoutParams(dp(32), dp(22));
+        LinearLayout.LayoutParams ewLp = new LinearLayout.LayoutParams(dp(30), dp(22));
         ewLp.setMargins(dp(10), 0, 0, 0);
         expWaveView.setLayoutParams(ewLp);
         headerRow.addView(expWaveView);
@@ -387,7 +510,7 @@ public class IslandService extends Service {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        prLp.setMargins(0, dp(16), 0, dp(12));
+        prLp.setMargins(0, dp(14), 0, dp(10));
         progRow.setLayoutParams(prLp);
 
         txtExpElapsed = new TextView(this);
@@ -411,7 +534,7 @@ public class IslandService extends Service {
 
         expandedCard.addView(progRow);
 
-        // 3. Bottom iPhone Media Controls Row: [Dislike]  [Prev]  [Play/Pause]  [Next]  [Like]
+        // 3. Bottom iPhone Media Controls Row: [Dislike] [Prev] [Play/Pause] [Next] [Like]
         LinearLayout ctrlRow = new LinearLayout(this);
         ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
         ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -421,55 +544,55 @@ public class IslandService extends Service {
         ));
 
         SFIconButton btnDislike = new SFIconButton(this, SFIconButton.ICON_DISLIKE, Color.parseColor("#8E8E93"));
-        btnDislike.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1f));
+        btnDislike.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1f));
         btnDislike.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                scheduleAutoCollapse();
+                scheduleAutoHide();
                 MainActivity.dispatchMediaCommand("dislike");
             }
         });
         ctrlRow.addView(btnDislike);
 
         SFIconButton btnPrev = new SFIconButton(this, SFIconButton.ICON_PREV, Color.WHITE);
-        btnPrev.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1f));
+        btnPrev.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1f));
         btnPrev.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                scheduleAutoCollapse();
+                scheduleAutoHide();
                 MainActivity.dispatchMediaCommand("prev");
             }
         });
         ctrlRow.addView(btnPrev);
 
         btnPlayPause = new SFIconButton(this, SFIconButton.ICON_PLAY, Color.WHITE);
-        btnPlayPause.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1.2f));
+        btnPlayPause.setLayoutParams(new LinearLayout.LayoutParams(0, dp(46), 1.2f));
         btnPlayPause.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                scheduleAutoCollapse();
+                scheduleAutoHide();
                 MainActivity.dispatchMediaCommand("toggle");
             }
         });
         ctrlRow.addView(btnPlayPause);
 
         SFIconButton btnNext = new SFIconButton(this, SFIconButton.ICON_NEXT, Color.WHITE);
-        btnNext.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1f));
+        btnNext.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1f));
         btnNext.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                scheduleAutoCollapse();
+                scheduleAutoHide();
                 MainActivity.dispatchMediaCommand("next");
             }
         });
         ctrlRow.addView(btnNext);
 
         btnLike = new SFIconButton(this, SFIconButton.ICON_HEART, Color.parseColor("#8E8E93"));
-        btnLike.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1f));
+        btnLike.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1f));
         btnLike.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                scheduleAutoCollapse();
+                scheduleAutoHide();
                 MainActivity.dispatchMediaCommand("like");
             }
         });
@@ -498,12 +621,12 @@ public class IslandService extends Service {
         params.x = 0;
         params.y = dp(6);
 
-        // Tap outside expanded Dynamic Island collapses it back to compact capsule (just like iOS!)
+        // Tap outside expanded Dynamic Island hides it smoothly back to idle
         rootContainer.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE && islandState == STATE_EXPANDED) {
-                    setIslandState(STATE_COMPACT);
+                    setIslandState(STATE_HIDDEN);
                     return true;
                 }
                 return false;
@@ -517,7 +640,9 @@ public class IslandService extends Service {
             int comma = b64.indexOf(',');
             String raw = comma >= 0 ? b64.substring(comma + 1) : b64;
             byte[] bytes = Base64.decode(raw, Base64.DEFAULT);
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
         } catch (Exception e) {
             return null;
         }
@@ -574,62 +699,64 @@ public class IslandService extends Service {
     }
 
     private void updateCoverUi() {
-        String key = currentCoverB64 != null
-            ? (currentCoverB64.length() + ":" + (currentCoverB64.length() > 40 ? currentCoverB64.substring(0, 40) : currentCoverB64))
-            : "";
+        String coverB64 = sharedCoverB64 != null ? sharedCoverB64 : "";
+        String key = coverB64.length() + ":" + (coverB64.length() > 48 ? coverB64.substring(0, 48) : coverB64);
         if (!key.equals(renderedCoverKey)) {
             renderedCoverKey = key;
-            Bitmap bmp = decodeBase64Bitmap(currentCoverB64);
+            Bitmap bmp = decodeBase64Bitmap(coverB64);
             currentAccentColor = extractVibrantAccent(bmp);
             if (compactCoverImg != null) {
-                compactCoverImg.setImageBitmap(makeRoundedCover(bmp, dp(22), dp(6)));
+                compactCoverImg.setImageBitmap(makeRoundedCover(bmp, compactCoverSize, dp(6)));
             }
             if (expCoverImg != null) {
-                expCoverImg.setImageBitmap(makeRoundedCover(bmp, dp(56), dp(14)));
+                expCoverImg.setImageBitmap(makeRoundedCover(bmp, expCoverSize, dp(14)));
             }
         }
     }
 
-    private void scheduleAutoCollapse() {
-        handler.removeCallbacks(autoCollapseRunnable);
-        if (islandState == STATE_EXPANDED) {
-            handler.postDelayed(autoCollapseRunnable, AUTO_COLLAPSE_MS);
-        }
+    private void scheduleAutoHide() {
+        handler.removeCallbacks(autoHideRunnable);
+        if (islandState == STATE_HIDDEN) return;
+        long delay = (islandState == STATE_EXPANDED) ? AUTO_HIDE_EXPANDED_MS : AUTO_HIDE_COMPACT_MS;
+        handler.postDelayed(autoHideRunnable, delay);
     }
 
     private void setIslandState(int nextState) {
         islandState = nextState;
+        if (hiddenGrabber != null) hiddenGrabber.setVisibility(nextState == STATE_HIDDEN ? View.VISIBLE : View.GONE);
         if (compactHitbox != null) compactHitbox.setVisibility(nextState == STATE_COMPACT ? View.VISIBLE : View.GONE);
         if (expandedCard != null) expandedCard.setVisibility(nextState == STATE_EXPANDED ? View.VISIBLE : View.GONE);
 
         if (params != null) {
             params.x = 0;
-            params.y = (nextState == STATE_COMPACT) ? dp(6) : dp(10);
+            params.y = (nextState == STATE_HIDDEN) ? 0 : (nextState == STATE_COMPACT ? dp(6) : dp(10));
         }
 
         updateUiText();
         if (isAdded && wm != null && rootContainer != null) {
             try {
                 wm.updateViewLayout(rootContainer, params);
-                View activeView = (nextState == STATE_EXPANDED) ? expandedCard : compactPill;
+                View activeView = (nextState == STATE_EXPANDED)
+                    ? expandedCard
+                    : (nextState == STATE_COMPACT ? compactPill : null);
                 if (activeView != null) {
-                    activeView.setPivotX(activeView.getWidth() > 0 ? activeView.getWidth() / 2f : dp(90));
+                    activeView.setPivotX(activeView.getWidth() > 0 ? activeView.getWidth() / 2f : compactW / 2f);
                     activeView.setPivotY(0f);
-                    activeView.setScaleX(nextState == STATE_EXPANDED ? 0.55f : 1.18f);
-                    activeView.setScaleY(nextState == STATE_EXPANDED ? 0.45f : 1.12f);
-                    activeView.setAlpha(0.85f);
+                    activeView.setScaleX(nextState == STATE_EXPANDED ? 0.58f : 0.72f);
+                    activeView.setScaleY(nextState == STATE_EXPANDED ? 0.48f : 0.55f);
+                    activeView.setAlpha(0.75f);
                     activeView.animate()
                         .scaleX(1f)
                         .scaleY(1f)
                         .alpha(1f)
-                        .setDuration(260)
+                        .setDuration(250)
                         .setInterpolator(new OvershootInterpolator(1.15f))
                         .start();
                 }
             } catch (Exception ignored) {
             }
         }
-        scheduleAutoCollapse();
+        scheduleAutoHide();
     }
 
     private void openMainApp() {
@@ -654,11 +781,11 @@ public class IslandService extends Service {
             } catch (Exception ignored) {
             }
         }
-        pulseIsland();
+        scheduleAutoHide();
     }
 
     private void hideOverlay() {
-        handler.removeCallbacks(autoCollapseRunnable);
+        handler.removeCallbacks(autoHideRunnable);
         handler.removeCallbacks(waveAnimRunnable);
         if (isAdded && wm != null && rootContainer != null) {
             try {
@@ -704,7 +831,6 @@ public class IslandService extends Service {
             if (intent.hasExtra("progressPct")) currentProgressPct = intent.getIntExtra("progressPct", 0);
             if (intent.hasExtra("elapsedLabel")) currentElapsedLabel = intent.getStringExtra("elapsedLabel");
             if (intent.hasExtra("remainLabel")) currentRemainLabel = intent.getStringExtra("remainLabel");
-            if (intent.hasExtra("coverB64")) currentCoverB64 = intent.getStringExtra("coverB64");
 
             if (ACTION_SHOW.equals(act)) {
                 showOverlay();
@@ -713,7 +839,11 @@ public class IslandService extends Service {
             } else if (ACTION_UPDATE.equals(act)) {
                 updateUiText();
                 if (isAdded && currentTitle != null && !currentTitle.equals(prevTitle)) {
-                    pulseIsland();
+                    if (islandState == STATE_HIDDEN) {
+                        setIslandState(STATE_COMPACT);
+                    } else {
+                        pulseIsland();
+                    }
                 }
             } else if (ACTION_STOP.equals(act)) {
                 hideOverlay();
