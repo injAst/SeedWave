@@ -325,9 +325,10 @@ public class IslandService extends Service {
             if (h > dp(16) && h < dp(72)) statusBarH = h;
         }
 
-        // 2. Detect physical camera cutout bounds on Android 11+ (aligns island seamlessly with camera!)
+        // 2. Detect physical camera cutout bounds on Android 11+ (exact diameter & center!)
         int cutoutTop = -1;
         int cutoutBottom = -1;
+        int cutoutWidth = -1;
         int cutoutCenterXOffset = 0;
         if (Build.VERSION.SDK_INT >= 30 && wm != null) {
             try {
@@ -346,6 +347,7 @@ public class IslandService extends Service {
                     if (best != null) {
                         cutoutTop = best.top;
                         cutoutBottom = best.bottom;
+                        cutoutWidth = best.width();
                         int cx = (best.left + best.right) / 2;
                         int off = cx - (fullW / 2);
                         // If camera is near center (punch-hole/notch), snap dead-center; if corner camera, align neatly to it
@@ -356,18 +358,23 @@ public class IslandService extends Service {
             }
         }
 
-        int cutoutH = (cutoutTop >= 0 && cutoutBottom > cutoutTop) ? (cutoutBottom - cutoutTop) : dp(24);
+        int cutoutH = (cutoutTop >= 0 && cutoutBottom > cutoutTop) ? (cutoutBottom - cutoutTop) : dp(22);
+        // Real circular punch-hole diameter is the smaller of bounding width/height (since top often starts at 0)
+        int cameraDiameter = (cutoutWidth > 0)
+            ? Math.max(dp(18), Math.min(dp(30), Math.min(cutoutWidth, cutoutH)))
+            : dp(22);
+        // Camera lens vertical center sits slightly lower inside top-anchored bounding rect when cutoutTop == 0
         int cutoutCenterY = (cutoutTop >= 0 && cutoutBottom > cutoutTop)
-            ? (cutoutTop + cutoutBottom) / 2
+            ? (cutoutTop == 0 ? (cutoutBottom - cameraDiameter / 2) : (cutoutTop + cutoutBottom) / 2)
             : Math.max(dp(18), statusBarH / 2);
 
-        // 3. Size & position each state to blend seamlessly into this phone's status bar & camera bezel
-        dotSize = Math.max(dp(30), Math.min(dp(40), cutoutH + dp(10)));
-        dotY = Math.max(dp(2), cutoutCenterY - dotSize / 2);
+        // 3. Collapsed circle is just slightly larger than the physical camera lens (+8dp) so it frames it cleanly!
+        dotSize = Math.max(dp(26), Math.min(dp(38), cameraDiameter + dp(8)));
+        dotY = Math.max(dp(1), cutoutCenterY - dotSize / 2);
         dotOffsetX = cutoutCenterXOffset;
 
         compactW = Math.min(dp(196), Math.max(dp(148), (int) (screenW * 0.45f)));
-        compactH = Math.max(dp(32), Math.min(dp(38), cutoutH + dp(10)));
+        compactH = Math.max(dp(32), Math.min(dp(38), cameraDiameter + dp(12)));
         compactY = Math.max(dp(2), cutoutCenterY - compactH / 2);
         compactCoverSize = Math.max(dp(20), compactH - dp(12));
 
@@ -999,8 +1006,8 @@ public class IslandService extends Service {
         backP.setColor(Color.BLACK);
         canvas.drawOval(new RectF(0, 0, sizePx, sizePx), backP);
 
-        float ringW = Math.max(3f, sizePx * 0.065f);
-        float inset = ringW + 2f;
+        float ringW = Math.max(3f, sizePx * 0.08f);
+        float inset = ringW * 0.65f;
         RectF innerRect = new RectF(inset, inset, sizePx - inset, sizePx - inset);
         if (src != null) {
             Bitmap inner = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
