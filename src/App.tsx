@@ -1301,11 +1301,15 @@ export default function App() {
           }
 
           if (autoPlay) {
+            const isRoomInitialSync = Boolean(opts?.fromRoomSync && opts?.roomSyncTarget);
+            if (isRoomInitialSync) {
+              // Start muted during initial decoder spin-up + seek so there is ZERO audible intro snippet/cut!
+              audio.muted = true;
+            }
             audio
               .play()
               .then(() => {
                 setIsPlaying(true);
-                // Re-snap right after decoder spin-up so mobile/PC startup delay (~150-300ms) is completely eliminated!
                 const postPlayTarget = computeRoomTargetPos();
                 if (postPlayTarget !== null && Math.abs(audio.currentTime - postPlayTarget) > 0.05) {
                   try {
@@ -1314,9 +1318,17 @@ export default function App() {
                     // ignore
                   }
                 }
+                if (isRoomInitialSync) {
+                  window.setTimeout(() => {
+                    if (audioRef.current) audioRef.current.muted = false;
+                  }, 60);
+                }
               })
-              .catch(() => {});
+              .catch(() => {
+                if (isRoomInitialSync) audio.muted = false;
+              });
           } else {
+            audio.muted = false;
             audio.pause();
             setIsPlaying(false);
           }
@@ -1586,7 +1598,8 @@ export default function App() {
           });
         } else {
           const drift = Math.abs(audio.currentTime - expectedPos);
-          if (isForceSync || drift > 0.35) {
+          // Only hard-jump on explicit manual Sync or large >650ms gap; smaller drift glides smoothly without audio cuts!
+          if (isForceSync || drift > 0.65) {
             const safeTarget = Math.min(expectedPos, targetTrack.duration || expectedPos);
             audio.playbackRate = 1.0;
             try {
@@ -1877,8 +1890,8 @@ export default function App() {
       if (expectedPos > (cur.duration || 9999)) return;
 
       const drift = expectedPos - audio.currentTime;
-      if (Math.abs(drift) > 0.35) {
-        // Hard snap when > 350ms out of sync
+      if (Math.abs(drift) > 0.65) {
+        // Hard snap only when > 650ms out of sync (prevents audible cuts during normal playback)
         try {
           audio.currentTime = Math.min(expectedPos, cur.duration || expectedPos);
         } catch {
@@ -1886,8 +1899,8 @@ export default function App() {
         }
         audio.playbackRate = 1.0;
       } else if (Math.abs(drift) > 0.035) {
-        // Tight proportional glide (35ms–350ms): locks devices within ~35ms imperceptibly!
-        const rateDelta = Math.max(-0.07, Math.min(0.07, drift * 0.28));
+        // Imperceptible smooth glide (35ms–650ms): locks devices cleanly with ZERO audio jumps!
+        const rateDelta = Math.max(-0.06, Math.min(0.06, drift * 0.25));
         audio.playbackRate = Number((1.0 + rateDelta).toFixed(3));
       } else if (audio.playbackRate !== 1.0) {
         audio.playbackRate = 1.0;
