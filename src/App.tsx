@@ -1329,8 +1329,8 @@ export default function App() {
           }
         };
 
-        // Use progressive MSE streaming for remote P2P tracks (starts in ~0.5s while rest downloads in parallel!)
-        if (!engine.hasLocalTrack(track.hash) && !opts?.startAt) {
+        // Use instant HTTP Range / progressive streaming for remote tracks (never block on full 10MB download!)
+        if (!engine.hasLocalTrack(track.hash) && (isConsumerDevice || !opts?.startAt)) {
           await engine.streamTrackInRoom(track, (url, isProg) => {
             applyPlayback(url, isProg);
           });
@@ -1734,7 +1734,10 @@ export default function App() {
       }
     }
 
-    for (const t of ahead.slice(0, 2)) {
+    // On mobile/TV, tracks with server-seed already stream instantaneously via HTTP Range —
+    // avoid saturating slow 4G/5G mobile data with 20MB background preloads!
+    for (const t of ahead.slice(0, isConsumerDevice ? 1 : 2)) {
+      if (isConsumerDevice && t.seeders.includes('server-seed')) continue;
       if (!engine.hasLocalTrack(t.hash)) {
         engine.preloadTrackSilently(t);
       }

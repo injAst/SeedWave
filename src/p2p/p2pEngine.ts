@@ -755,12 +755,14 @@ export class P2PEngine {
 
     const remoteSeeders = track.seeders.filter((id) => id !== this.peerId && id !== 'server-seed');
     const hasServerSeed = track.seeders.includes('server-seed');
+    const isConsumer = this.deviceType === 'mobile' || this.deviceType === 'tv';
 
-    // If no other browser peers are seeding, stream natively from the persistent server over HTTP Range
-    if (remoteSeeders.length === 0 && hasServerSeed) {
+    // On mobile/TV (or when no browser peers are seeding), stream directly via native HTTP Range!
+    // Avoids slow mobile CGNAT WebRTC timeouts AND avoids double-downloading the same file in parallel.
+    if (hasServerSeed && (isConsumer || remoteSeeders.length === 0)) {
       const serverStreamUrl = `/api/library/audio/${encodeURIComponent(track.hash)}`;
       onStreamUrlReady(serverStreamUrl, true);
-      if (!this.inFlightDownloads.has(track.hash)) {
+      if (!isConsumer && !this.inFlightDownloads.has(track.hash)) {
         this.downloadFromServer(track, true).catch(() => {});
       }
       return;
@@ -1076,11 +1078,12 @@ export class P2PEngine {
 
     const remoteSeeders = track.seeders.filter((id) => id !== this.peerId && id !== 'server-seed');
     const hasServerSeed = track.seeders.includes('server-seed');
+    const isConsumer = this.deviceType === 'mobile' || this.deviceType === 'tv';
 
+    if (hasServerSeed && (isConsumer || remoteSeeders.length === 0)) {
+      return this.downloadFromServer(track, silent);
+    }
     if (remoteSeeders.length === 0) {
-      if (hasServerSeed) {
-        return this.downloadFromServer(track, silent);
-      }
       throw new Error('Нет активных сидов для этого трека');
     }
 
