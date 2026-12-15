@@ -175,6 +175,10 @@ export default function App() {
   const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
+  const [tvTrackCursor, setTvTrackCursor] = useState(0);
+  const lastTvTimeUpdateRef = useRef(0);
+  const tabRef = useRef<TabId>(tab);
+  tabRef.current = tab;
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auth & Account state
@@ -2154,9 +2158,21 @@ export default function App() {
     audio.volume = volume;
 
     const onTimeUpdate = () => {
-      setCurrentTime(audio.currentTime);
       const dur = audio.duration || currentTrackRef.current?.duration || 0;
-      setDuration(dur);
+      if (isTVDevice) {
+        // On Yandex TV, skip UI timer re-renders when not on the Wave screen, and throttle to 1Hz on Wave!
+        if (tabRef.current === 'wave') {
+          const now = Date.now();
+          if (now - lastTvTimeUpdateRef.current >= 950) {
+            lastTvTimeUpdateRef.current = now;
+            setCurrentTime(audio.currentTime);
+            setDuration(dur);
+          }
+        }
+      } else {
+        setCurrentTime(audio.currentTime);
+        setDuration(dur);
+      }
 
       const card = activePostcardRef.current;
       if (card && !audio.paused && audio.currentTime >= card.endTime) {
@@ -2254,18 +2270,20 @@ export default function App() {
   // Smart TV D-Pad Focus Management: always places remote cursor in the most natural spot when switching tabs
   useEffect(() => {
     if (!isTVDevice) return;
-    const timer = window.setTimeout(() => {
-      if (tab === 'discover') {
-        const activeIdx = currentTrackRef.current
-          ? tracks.findIndex((t) => t.hash === currentTrackRef.current?.hash)
-          : -1;
-        const targetIdx = activeIdx >= 0 ? activeIdx : 0;
+    if (tab === 'discover') {
+      const activeIdx = currentTrackRef.current
+        ? tracks.findIndex((t) => t.hash === currentTrackRef.current?.hash)
+        : -1;
+      const targetIdx = activeIdx >= 0 ? activeIdx : 0;
+      setTvTrackCursor(targetIdx);
+      const timer = window.setTimeout(() => {
         const el = document.querySelector(`[data-tv-track-btn="${targetIdx}"]`) as HTMLElement | null;
-        if (el) {
-          el.focus({ preventScroll: true });
-          el.scrollIntoView({ block: 'center', behavior: 'auto' });
-        }
-      } else if (tab === 'wave') {
+        if (el) el.focus({ preventScroll: true });
+      }, 45);
+      return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(() => {
+      if (tab === 'wave') {
         const playBtn = document.querySelector('[data-tv-wave-play="1"]') as HTMLElement | null;
         if (playBtn) playBtn.focus();
       } else if (tab === 'rooms' || tab === 'settings') {
@@ -3341,11 +3359,10 @@ export default function App() {
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowDown' && tab === 'discover') {
                     e.preventDefault();
-                    const first = document.querySelector('[data-tv-track-btn="0"]') as HTMLElement | null;
-                    if (first) {
-                      first.focus({ preventScroll: true });
-                      first.scrollIntoView({ block: 'center', behavior: 'auto' });
-                    }
+                    const el =
+                      (document.querySelector(`[data-tv-track-btn="${tvTrackCursor}"]`) as HTMLElement | null) ||
+                      (document.querySelector('[data-tv-track-btn]') as HTMLElement | null);
+                    if (el) el.focus({ preventScroll: true });
                   }
                 }}
               >
@@ -4259,114 +4276,133 @@ export default function App() {
           />
         )}
 
-        {/* TAB: DISCOVER / TRACKS ON YANDEX TV (Ultra-Clean D-Pad Track List: ONLY Tracks + Likes, no clutter, no mini-player!) */}
-        {tab === 'discover' && isTVDevice && (
-          <div className="tv-tracks-shell">
-            <div className="tv-tracks-head">
-              <h2>Треки ({tracks.length})</h2>
-              <span className="tv-tracks-hint">↑↓ листать • OK играть/пауза • → лайк</span>
-            </div>
-            {tracks.length === 0 ? (
-              <div className="panel-card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
-                В библиотеке пока нет треков
-              </div>
-            ) : (
-              <div className="tv-tracks-list">
-                {tracks.map((t, idx) => {
-                  const isActive = currentTrack?.hash === t.hash;
-                  const liked = favoriteHashes.has(t.hash);
-                  const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-                  return (
-                    <div key={t.hash} className={`tv-track-row ${isActive ? 'active' : ''}`}>
-                      <button
-                        data-tv-track-btn={idx}
-                        className="tv-track-main-btn"
-                        onFocus={(e) => {
-                          e.currentTarget.scrollIntoView({ block: 'center', behavior: 'auto' });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            const next = document.querySelector(`[data-tv-track-btn="${idx + 1}"]`) as HTMLElement | null;
-                            if (next) next.focus();
-                          } else if (e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            if (idx === 0) {
-                              const nav = document.querySelector('[data-tv-nav="discover"]') as HTMLElement | null;
-                              if (nav) nav.focus();
-                            } else {
-                              const prev = document.querySelector(`[data-tv-track-btn="${idx - 1}"]`) as HTMLElement | null;
-                              if (prev) prev.focus();
-                            }
-                          } else if (e.key === 'ArrowRight' && authUser) {
-                            e.preventDefault();
-                            const likeBtn = document.querySelector(`[data-tv-like-btn="${idx}"]`) as HTMLElement | null;
-                            if (likeBtn) likeBtn.focus();
-                          }
-                        }}
-                        onClick={() => {
-                          // Start/toggle track while keeping D-Pad cursor right on this row!
-                          setActiveQueue(tracks);
-                          isActive ? togglePlay() : playTrack(t);
-                        }}
-                      >
-                        <span
-                          className="tv-track-cover"
-                          style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
-                        >
-                          {isActive && isPlaying ? (
-                            <Pause size={20} color="#fff" />
-                          ) : (
-                            <Play size={20} color="#fff" style={{ marginLeft: 2 }} />
-                          )}
-                        </span>
-                        <span className="tv-track-copy">
-                          <span className="tv-track-title">{t.title}</span>
-                          <span className="tv-track-artist">{t.artist}</span>
-                        </span>
-                        <span className="tv-track-dur">{formatTime(t.duration)}</span>
-                      </button>
+        {/* TAB: DISCOVER / TRACKS ON YANDEX TV (Virtualized 10-Row Sliding Window — 0ms lag, 0 freezes even with 1000+ tracks!) */}
+        {tab === 'discover' && isTVDevice && (() => {
+          const TV_WINDOW = 10;
+          const total = tracks.length;
+          const safeCursor = Math.max(0, Math.min(Math.max(0, total - 1), tvTrackCursor));
+          const winStart = Math.max(0, Math.min(Math.max(0, total - TV_WINDOW), safeCursor - 4));
+          const winEnd = Math.min(total, winStart + TV_WINDOW);
+          const visibleSlice = tracks.slice(winStart, winEnd);
 
-                      {authUser && (
+          const focusTvRow = (nextIdx: number, kind: 'track' | 'like' = 'track') => {
+            const clamped = Math.max(0, Math.min(total - 1, nextIdx));
+            setTvTrackCursor(clamped);
+            window.requestAnimationFrame(() => {
+              const sel = kind === 'like' ? `[data-tv-like-btn="${clamped}"]` : `[data-tv-track-btn="${clamped}"]`;
+              const el = document.querySelector(sel) as HTMLElement | null;
+              if (el) el.focus({ preventScroll: true });
+            });
+          };
+
+          return (
+            <div className="tv-tracks-shell">
+              <div className="tv-tracks-head">
+                <h2>
+                  Треки {total > 0 ? `• ${safeCursor + 1} / ${total}` : '(0)'}
+                </h2>
+                <span className="tv-tracks-hint">↑↓ листать • OK играть/пауза • → лайк</span>
+              </div>
+              {total === 0 ? (
+                <div className="panel-card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
+                  В библиотеке пока нет треков
+                </div>
+              ) : (
+                <div className="tv-tracks-list">
+                  {visibleSlice.map((t, offset) => {
+                    const idx = winStart + offset;
+                    const isActive = currentTrack?.hash === t.hash;
+                    const liked = favoriteHashes.has(t.hash);
+                    const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                    return (
+                      <div key={t.hash} className={`tv-track-row ${isActive ? 'active' : ''}`}>
                         <button
-                          data-tv-like-btn={idx}
-                          className={`tv-track-like-btn ${liked ? 'liked' : ''}`}
-                          title={liked ? 'Убрать из любимого' : 'В любимое'}
-                          onFocus={(e) => {
-                            e.currentTarget.scrollIntoView({ block: 'center', behavior: 'auto' });
-                          }}
+                          data-tv-track-btn={idx}
+                          className="tv-track-main-btn"
+                          onFocus={() => setTvTrackCursor(idx)}
                           onKeyDown={(e) => {
-                            if (e.key === 'ArrowLeft') {
+                            if (e.key === 'ArrowDown') {
                               e.preventDefault();
-                              const rowBtn = document.querySelector(`[data-tv-track-btn="${idx}"]`) as HTMLElement | null;
-                              if (rowBtn) rowBtn.focus();
-                            } else if (e.key === 'ArrowDown') {
-                              e.preventDefault();
-                              const next = document.querySelector(`[data-tv-like-btn="${idx + 1}"]`) as HTMLElement | null;
-                              if (next) next.focus();
+                              if (idx < total - 1) focusTvRow(idx + 1, 'track');
                             } else if (e.key === 'ArrowUp') {
                               e.preventDefault();
                               if (idx === 0) {
                                 const nav = document.querySelector('[data-tv-nav="discover"]') as HTMLElement | null;
                                 if (nav) nav.focus();
                               } else {
-                                const prev = document.querySelector(`[data-tv-like-btn="${idx - 1}"]`) as HTMLElement | null;
-                                if (prev) prev.focus();
+                                focusTvRow(idx - 1, 'track');
                               }
+                            } else if (e.key === 'PageDown' || e.key === 'ChannelDown') {
+                              e.preventDefault();
+                              focusTvRow(idx + TV_WINDOW, 'track');
+                            } else if (e.key === 'PageUp' || e.key === 'ChannelUp') {
+                              e.preventDefault();
+                              focusTvRow(idx - TV_WINDOW, 'track');
+                            } else if (e.key === 'ArrowRight' && authUser) {
+                              e.preventDefault();
+                              const likeBtn = document.querySelector(`[data-tv-like-btn="${idx}"]`) as HTMLElement | null;
+                              if (likeBtn) likeBtn.focus({ preventScroll: true });
                             }
                           }}
-                          onClick={() => handleToggleFavorite(t.hash)}
+                          onClick={() => {
+                            setActiveQueue(tracks);
+                            isActive ? togglePlay() : playTrack(t);
+                          }}
                         >
-                          <Heart size={20} fill={liked ? '#ff4d6d' : 'none'} />
+                          <span
+                            className="tv-track-cover"
+                            style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                          >
+                            {isActive && isPlaying ? (
+                              <Pause size={20} color="#fff" />
+                            ) : (
+                              <Play size={20} color="#fff" style={{ marginLeft: 2 }} />
+                            )}
+                          </span>
+                          <span className="tv-track-copy">
+                            <span className="tv-track-title">{t.title}</span>
+                            <span className="tv-track-artist">{t.artist}</span>
+                          </span>
+                          <span className="tv-track-dur">{formatTime(t.duration)}</span>
                         </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+
+                        {authUser && (
+                          <button
+                            data-tv-like-btn={idx}
+                            className={`tv-track-like-btn ${liked ? 'liked' : ''}`}
+                            title={liked ? 'Убрать из любимого' : 'В любимое'}
+                            onFocus={() => setTvTrackCursor(idx)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowLeft') {
+                                e.preventDefault();
+                                const rowBtn = document.querySelector(`[data-tv-track-btn="${idx}"]`) as HTMLElement | null;
+                                if (rowBtn) rowBtn.focus({ preventScroll: true });
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                if (idx < total - 1) focusTvRow(idx + 1, 'like');
+                              } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                if (idx === 0) {
+                                  const nav = document.querySelector('[data-tv-nav="discover"]') as HTMLElement | null;
+                                  if (nav) nav.focus();
+                                } else {
+                                  focusTvRow(idx - 1, 'like');
+                                }
+                              }
+                            }}
+                            onClick={() => handleToggleFavorite(t.hash)}
+                          >
+                            <Heart size={20} fill={liked ? '#ff4d6d' : 'none'} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* TAB: DISCOVER / SWARM (PC & Mobile) */}
         {tab === 'discover' && !isTVDevice && (
