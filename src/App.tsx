@@ -172,9 +172,31 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('wave');
   const [globalSearch, setGlobalSearch] = useState('');
   const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
+  const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
+  const [searchHistory, setSearchHistory] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('seedwave_search_history');
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.slice(0, 12) : [];
+    } catch {
+      return [];
+    }
+  });
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const recordSearchHistory = useCallback((term: string) => {
+    const clean = term.trim();
+    if (clean.length < 2) return;
+    setSearchHistory((prev) => {
+      const next = [clean, ...prev.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, 12);
+      try {
+        localStorage.setItem('seedwave_search_history', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Auth & Account state
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -2804,7 +2826,8 @@ export default function App() {
 
   const volPct = Math.round(volume * 100);
   const currentCoverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
-  const isWaveFullscreen = tab === 'wave' && !normalizedQuery;
+  const isSearchPageOpen = desktopSearchOpen || Boolean(normalizedQuery);
+  const isWaveFullscreen = tab === 'wave' && !isSearchPageOpen;
   const shellThemeClass = `${isWaveFullscreen ? 'wave-focus' : ''} ${navCollapsed ? 'nav-collapsed' : ''} ${
     tab === 'favorites' ? 'theme-fav' : tab === 'seeds' || tab === 'playlists' ? 'theme-mint' : ''
   }`;
@@ -3422,175 +3445,373 @@ export default function App() {
           </div>
         </div>
 
-        {/* Global Search Bar (on Wave tab hidden on both PC & mobile until Search icon is clicked; always handy on other mobile tabs) */}
-        {!isTVDevice && (
-        <div
-          className={`global-topbar ${
-            desktopSearchOpen || normalizedQuery
-              ? 'desktop-search-visible'
-              : tab === 'wave'
-              ? 'wave-search-hidden'
-              : 'mobile-only-search'
-          }`}
-        >
-          <div className="search-input-wrap">
-            <Search size={16} color="var(--text-muted)" />
-            <input
-              ref={desktopSearchInputRef}
-              className="search-input"
-              placeholder="Поиск треков, авторов и плейлистов..."
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setGlobalSearch('');
-                  setDesktopSearchOpen(false);
-                }
-              }}
-            />
-            {(globalSearch || desktopSearchOpen) && (
-              <button
-                className="pill-ctrl-btn"
-                style={{ width: 24, height: 24 }}
-                onClick={() => {
-                  setGlobalSearch('');
-                  setDesktopSearchOpen(false);
+        {/* DEDICATED YANDEX-STYLE FULL-PAGE SEARCH VIEW (opens from "Поиск" on any tab, including My Wave!) */}
+        {!isTVDevice && isSearchPageOpen && (
+          <div className="search-page-shell">
+            {/* Large sleek pill search bar at top */}
+            <div className="search-page-bar">
+              <Search size={18} color="rgba(255,255,255,0.55)" />
+              <input
+                ref={desktopSearchInputRef}
+                className="search-input"
+                placeholder="Поиск треков, авторов и плейлистов..."
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && globalSearch.trim()) {
+                    recordSearchHistory(globalSearch);
+                  } else if (e.key === 'Escape') {
+                    setGlobalSearch('');
+                    setDesktopSearchOpen(false);
+                  }
                 }}
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-        </div>
-        )}
-
-        {/* Global Search Results Full-Height Scrollable Overlay */}
-        {normalizedQuery && (
-          <div className="search-overlay-panel">
-            <div className="search-overlay-head">
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  Поиск: «{globalSearch}»
-                </div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 1 }}>
-                  Треков: {searchTracks.length}
-                  {searchArtists.length > 0 ? ` • Авторов: ${searchArtists.length}` : ''}
-                  {searchPlaylists.length > 0 ? ` • Плейлистов: ${searchPlaylists.length}` : ''}
-                </div>
-              </div>
-              <button
-                className="btn-secondary"
-                style={{ padding: '6px 12px', fontSize: 12, flexShrink: 0 }}
-                onClick={() => setGlobalSearch('')}
-              >
-                Закрыть
-              </button>
+              />
+              {globalSearch ? (
+                <button
+                  className="pill-ctrl-btn"
+                  style={{ width: 26, height: 26 }}
+                  onClick={() => setGlobalSearch('')}
+                  title="Очистить"
+                >
+                  <X size={15} />
+                </button>
+              ) : (
+                <button
+                  className="btn-secondary"
+                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  onClick={() => setDesktopSearchOpen(false)}
+                >
+                  Закрыть
+                </button>
+              )}
             </div>
 
-            <div className="search-overlay-body">
-              {searchArtists.length > 0 && (
-                <div>
-                  <div className="nav-section-label" style={{ paddingLeft: 0, marginBottom: 6 }}>
-                    Авторы ({searchArtists.length})
-                  </div>
-                  <div className="search-chips-strip">
-                    {searchArtists.map((a) => (
-                      <button
-                        key={a.id}
-                        className="chip active"
-                        onClick={() => {
-                          setSelectedArtistId(a.id);
-                          setTab('artists');
-                          setGlobalSearch('');
-                        }}
-                      >
-                        <UserCircle2 size={14} /> {a.name}
-                      </button>
-                    ))}
-                  </div>
+            {/* When query is empty: "Популярное" / "История" (like Yandex Music Search, without mood compilations) */}
+            {!normalizedQuery ? (
+              <div className="search-page-body">
+                <div className="search-subtabs">
+                  <button
+                    className={`chip ${searchSubTab === 'popular' ? 'active' : ''}`}
+                    onClick={() => setSearchSubTab('popular')}
+                  >
+                    Популярное
+                  </button>
+                  <button
+                    className={`chip ${searchSubTab === 'history' ? 'active' : ''}`}
+                    onClick={() => setSearchSubTab('history')}
+                  >
+                    История
+                  </button>
                 </div>
-              )}
 
-              {searchPlaylists.length > 0 && (
-                <div>
-                  <div className="nav-section-label" style={{ paddingLeft: 0, marginBottom: 6 }}>
-                    Плейлисты ({searchPlaylists.length})
-                  </div>
-                  <div className="search-chips-strip">
-                    {searchPlaylists.map((p) => (
-                      <button
-                        key={p.id}
-                        className="chip"
-                        onClick={() => {
-                          setTab('playlists');
-                          setGlobalSearch('');
-                        }}
-                      >
-                        <ListMusic size={14} /> {p.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0, marginBottom: 8 }}>
-                  Треки ({searchTracks.length})
-                </div>
-                {searchTracks.length === 0 ? (
-                  <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '14px 4px' }}>
-                    Треков не найдено
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                    {searchTracks.map((t) => {
-                      const isActive = currentTrack?.hash === t.hash;
-                      const liked = favoriteHashes.has(t.hash);
-                      const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-                      return (
-                        <div
-                          key={t.hash}
-                          className={`search-track-row ${isActive ? 'active' : ''}`}
-                          onClick={() => {
-                            (document.activeElement as HTMLElement | null)?.blur?.();
-                            setActiveQueue(searchTracks);
-                            isActive ? togglePlay() : playTrack(t);
-                          }}
-                        >
-                          <div
-                            className="search-track-cover"
-                            style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
-                          >
-                            {isActive && isPlaying ? (
-                              <Pause size={17} color="#fff" />
-                            ) : (
-                              <Play size={17} color="#fff" style={{ marginLeft: 2 }} />
-                            )}
-                          </div>
-                          <div className="search-track-meta">
-                            <div className="search-track-title">{t.title}</div>
-                            <div className="search-track-sub">
-                              {t.artist} • {formatTime(t.duration)}
-                            </div>
-                          </div>
-                          <button
-                            className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
-                            title={liked ? 'Убрать из любимого' : 'В любимое'}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleFavorite(t.hash);
-                            }}
-                            style={{ flexShrink: 0 }}
-                          >
-                            <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
-                          </button>
+                {searchSubTab === 'popular' ? (
+                  <>
+                    {/* Playlists strip (if any exist) */}
+                    {playlists.length > 0 && (
+                      <section className="collection-section">
+                        <div className="collection-sec-head">
+                          <span className="collection-sec-title">Плейлисты</span>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="collection-playlists-strip">
+                          {playlists.slice(0, 10).map((pl) => {
+                            const firstHash = pl.trackHashes[0];
+                            const firstTrack = firstHash ? tracks.find((tr) => tr.hash === firstHash) : null;
+                            const plCover =
+                              pl.coverDataUrl ||
+                              (firstTrack && settings.loadCovers ? trackCovers[firstTrack.hash] : undefined);
+                            return (
+                              <button
+                                key={pl.id}
+                                className="collection-pl-card"
+                                onClick={() => {
+                                  setDesktopSearchOpen(false);
+                                  setCollectionView('playlists');
+                                  setTab('favorites');
+                                }}
+                              >
+                                <div
+                                  className="collection-pl-cover"
+                                  style={{
+                                    background: plCover
+                                      ? `url(${plCover}) center/cover`
+                                      : firstTrack?.coverGradient || 'linear-gradient(135deg, #312e81, #1e1b4b)',
+                                  }}
+                                >
+                                  {!plCover && <ListMusic size={34} color="rgba(255,255,255,0.6)" />}
+                                </div>
+                                <div className="collection-pl-name">{pl.name}</div>
+                                <div className="collection-pl-sub">{pl.trackHashes.length} трек.</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Popular tracks 2-column grid (like "Топ-100 треков" in Yandex Music Search) */}
+                    <section className="collection-section">
+                      <div className="collection-sec-head">
+                        <div>
+                          <span className="collection-sec-title">Популярные треки</span>
+                          <span className="collection-sec-meta">Лучшее в библиотеке SeedWave</span>
+                        </div>
+                      </div>
+                      <div className="collection-likes-grid">
+                        {[...tracks]
+                          .sort((a, b) => (favoriteHashes.has(b.hash) ? 1 : 0) - (favoriteHashes.has(a.hash) ? 1 : 0) || (b.seedsCount || 0) - (a.seedsCount || 0))
+                          .slice(0, 16)
+                          .map((t) => {
+                            const isActive = currentTrack?.hash === t.hash;
+                            const liked = favoriteHashes.has(t.hash);
+                            const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                            return (
+                              <div
+                                key={t.hash}
+                                className={`collection-mini-track ${isActive ? 'active' : ''}`}
+                                onClick={() => {
+                                  (document.activeElement as HTMLElement | null)?.blur?.();
+                                  setActiveQueue(tracks);
+                                  isActive ? togglePlay() : playTrack(t);
+                                }}
+                              >
+                                <div
+                                  className="collection-mini-cover"
+                                  style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                                >
+                                  {isActive && isPlaying ? (
+                                    <Pause size={15} color="#fff" />
+                                  ) : (
+                                    <Play size={15} color="#fff" style={{ marginLeft: 1 }} />
+                                  )}
+                                </div>
+                                <div className="collection-mini-meta">
+                                  <div className="collection-mini-title">{t.title}</div>
+                                  <div className="collection-mini-artist">{t.artist}</div>
+                                </div>
+                                {authUser && (
+                                  <button
+                                    className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
+                                    style={{ width: 30, height: 30 }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleToggleFavorite(t.hash);
+                                    }}
+                                    title={liked ? 'Убрать из любимого' : 'В любимое'}
+                                  >
+                                    <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
+                                  </button>
+                                )}
+                                <span className="collection-mini-dur">{formatTime(t.duration)}</span>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </section>
+                  </>
+                ) : (
+                  <>
+                    {/* Recent search queries */}
+                    <section className="collection-section">
+                      <div className="collection-sec-head">
+                        <span className="collection-sec-title">Недавние запросы</span>
+                        {searchHistory.length > 0 && (
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => {
+                              setSearchHistory([]);
+                              try {
+                                localStorage.removeItem('seedwave_search_history');
+                              } catch {}
+                            }}
+                          >
+                            Очистить
+                          </button>
+                        )}
+                      </div>
+                      {searchHistory.length === 0 ? (
+                        <div className="collection-empty">История поиска пока пуста.</div>
+                      ) : (
+                        <div className="search-chips-strip" style={{ flexWrap: 'wrap' }}>
+                          {searchHistory.map((q) => (
+                            <button
+                              key={q}
+                              className="chip"
+                              onClick={() => setGlobalSearch(q)}
+                            >
+                              <Search size={12} /> {q}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Recently listened tracks */}
+                    {recentHashes.length > 0 && (
+                      <section className="collection-section">
+                        <div className="collection-sec-head">
+                          <span className="collection-sec-title">Недавно слушали</span>
+                        </div>
+                        <div className="collection-likes-grid">
+                          {recentHashes
+                            .map((h) => tracks.find((tr) => tr.hash === h))
+                            .filter((t): t is SwarmTrack => Boolean(t))
+                            .slice(0, 12)
+                            .map((t) => {
+                              const isActive = currentTrack?.hash === t.hash;
+                              const liked = favoriteHashes.has(t.hash);
+                              const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                              return (
+                                <div
+                                  key={t.hash}
+                                  className={`collection-mini-track ${isActive ? 'active' : ''}`}
+                                  onClick={() => {
+                                    isActive ? togglePlay() : playTrack(t);
+                                  }}
+                                >
+                                  <div
+                                    className="collection-mini-cover"
+                                    style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                                  >
+                                    {isActive && isPlaying ? (
+                                      <Pause size={15} color="#fff" />
+                                    ) : (
+                                      <Play size={15} color="#fff" style={{ marginLeft: 1 }} />
+                                    )}
+                                  </div>
+                                  <div className="collection-mini-meta">
+                                    <div className="collection-mini-title">{t.title}</div>
+                                    <div className="collection-mini-artist">{t.artist}</div>
+                                  </div>
+                                  {authUser && (
+                                    <button
+                                      className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
+                                      style={{ width: 30, height: 30 }}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleToggleFavorite(t.hash);
+                                      }}
+                                    >
+                                      <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
+                                    </button>
+                                  )}
+                                  <span className="collection-mini-dur">{formatTime(t.duration)}</span>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </section>
+                    )}
+                  </>
                 )}
               </div>
-            </div>
+            ) : (
+              /* Active live search results */
+              <div className="search-page-body">
+                {searchArtists.length > 0 && (
+                  <section className="collection-section">
+                    <div className="collection-sec-title">Авторы ({searchArtists.length})</div>
+                    <div className="search-chips-strip">
+                      {searchArtists.map((a) => (
+                        <button
+                          key={a.id}
+                          className="chip active"
+                          onClick={() => {
+                            recordSearchHistory(globalSearch);
+                            setSelectedArtistId(a.id);
+                            setCollectionView('artists');
+                            setTab('favorites');
+                            setGlobalSearch('');
+                            setDesktopSearchOpen(false);
+                          }}
+                        >
+                          <UserCircle2 size={14} /> {a.name}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {searchPlaylists.length > 0 && (
+                  <section className="collection-section">
+                    <div className="collection-sec-title">Плейлисты ({searchPlaylists.length})</div>
+                    <div className="search-chips-strip">
+                      {searchPlaylists.map((p) => (
+                        <button
+                          key={p.id}
+                          className="chip"
+                          onClick={() => {
+                            recordSearchHistory(globalSearch);
+                            setCollectionView('playlists');
+                            setTab('favorites');
+                            setGlobalSearch('');
+                            setDesktopSearchOpen(false);
+                          }}
+                        >
+                          <ListMusic size={14} /> {p.name}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                <section className="collection-section">
+                  <div className="collection-sec-title">Треки ({searchTracks.length})</div>
+                  {searchTracks.length === 0 ? (
+                    <div className="collection-empty">По запросу «{globalSearch}» ничего не найдено</div>
+                  ) : (
+                    <div className="collection-likes-grid">
+                      {searchTracks.map((t) => {
+                        const isActive = currentTrack?.hash === t.hash;
+                        const liked = favoriteHashes.has(t.hash);
+                        const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                        return (
+                          <div
+                            key={t.hash}
+                            className={`collection-mini-track ${isActive ? 'active' : ''}`}
+                            onClick={() => {
+                              recordSearchHistory(globalSearch);
+                              (document.activeElement as HTMLElement | null)?.blur?.();
+                              setActiveQueue(searchTracks);
+                              isActive ? togglePlay() : playTrack(t);
+                            }}
+                          >
+                            <div
+                              className="collection-mini-cover"
+                              style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                            >
+                              {isActive && isPlaying ? (
+                                <Pause size={15} color="#fff" />
+                              ) : (
+                                <Play size={15} color="#fff" style={{ marginLeft: 1 }} />
+                              )}
+                            </div>
+                            <div className="collection-mini-meta">
+                              <div className="collection-mini-title">{t.title}</div>
+                              <div className="collection-mini-artist">{t.artist}</div>
+                            </div>
+                            {authUser && (
+                              <button
+                                className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
+                                style={{ width: 30, height: 30 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleFavorite(t.hash);
+                                }}
+                                title={liked ? 'Убрать из любимого' : 'В любимое'}
+                              >
+                                <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
+                              </button>
+                            )}
+                            <span className="collection-mini-dur">{formatTime(t.duration)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
           </div>
         )}
 
@@ -3893,7 +4114,9 @@ export default function App() {
           })()
         )}
 
-        {tab === 'wave' && !isTVDevice && !normalizedQuery && (
+        {(!isSearchPageOpen || isTVDevice) && (
+        <>
+        {tab === 'wave' && !isTVDevice && (
           <MyWaveView
             analyser={analyserState}
             currentTrack={currentTrack}
@@ -7500,6 +7723,8 @@ export default function App() {
             )}
           </>
         )}
+        </>
+        )}
       </main>
 
       {/* RIGHT SIDEBAR (Living Turntable + Visualizer + Up Next Queue + Playlists) */}
@@ -7843,17 +8068,33 @@ export default function App() {
 
       {/* MOBILE BOTTOM NAVIGATION (5 clean balanced tabs; Playlists & Artists live inside Collection!) */}
       <nav className="mobile-nav">
-        <button className={`mobile-nav-btn ${tab === 'wave' ? 'active' : ''}`} onClick={() => setTab('wave')}>
+        <button
+          className={`mobile-nav-btn ${tab === 'wave' && !isSearchPageOpen ? 'active' : ''}`}
+          onClick={() => {
+            setGlobalSearch('');
+            setDesktopSearchOpen(false);
+            setTab('wave');
+          }}
+        >
           <SeedWaveLogo size={19} plain />
           <span>Волна</span>
         </button>
-        <button className={`mobile-nav-btn ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
+        <button
+          className={`mobile-nav-btn ${tab === 'discover' && !isSearchPageOpen ? 'active' : ''}`}
+          onClick={() => {
+            setGlobalSearch('');
+            setDesktopSearchOpen(false);
+            setTab('discover');
+          }}
+        >
           <Disc3 size={19} />
           <span>Рой</span>
         </button>
         <button
-          className={`mobile-nav-btn ${tab === 'favorites' || tab === 'playlists' || tab === 'artists' ? 'active' : ''}`}
+          className={`mobile-nav-btn ${(tab === 'favorites' || tab === 'playlists' || tab === 'artists') && !isSearchPageOpen ? 'active' : ''}`}
           onClick={() => {
+            setGlobalSearch('');
+            setDesktopSearchOpen(false);
             setCollectionView('overview');
             setTab('favorites');
           }}
@@ -7861,11 +8102,25 @@ export default function App() {
           <Heart size={19} />
           <span>Коллекция</span>
         </button>
-        <button className={`mobile-nav-btn ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
+        <button
+          className={`mobile-nav-btn ${tab === 'seeds' && !isSearchPageOpen ? 'active' : ''}`}
+          onClick={() => {
+            setGlobalSearch('');
+            setDesktopSearchOpen(false);
+            setTab('seeds');
+          }}
+        >
           <HardDrive size={19} />
           <span>Сиды</span>
         </button>
-        <button className={`mobile-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+        <button
+          className={`mobile-nav-btn ${tab === 'settings' && !isSearchPageOpen ? 'active' : ''}`}
+          onClick={() => {
+            setGlobalSearch('');
+            setDesktopSearchOpen(false);
+            setTab('settings');
+          }}
+        >
           <Settings size={19} />
           <span>Настройки</span>
         </button>

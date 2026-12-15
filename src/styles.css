@@ -429,6 +429,54 @@ html, body, #root {
   display: flex !important;
 }
 
+/* Dedicated Full-Page Yandex-Style Search View */
+.search-page-shell {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 36px;
+}
+
+.search-page-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(24, 22, 28, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.search-page-bar:focus-within {
+  border-color: rgba(255, 77, 26, 0.65);
+  box-shadow: 0 10px 34px rgba(255, 77, 26, 0.16);
+}
+
+.search-page-bar .search-input {
+  font-size: 14.5px;
+}
+
+.search-page-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.search-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Yandex-Music-Style Unified Collection Hub */
 .collection-hub {
   display: flex;
