@@ -4,7 +4,6 @@ import {
   Flame,
   Heart,
   Moon,
-  Music2,
   Pause,
   Play,
   Shuffle,
@@ -17,6 +16,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { SwarmTrack, WaveCharacter } from '../types';
+import { SeedWaveLogo } from './SeedWaveLogo';
 
 export interface WaveArtistChip {
   id: string;
@@ -502,11 +502,19 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
           <div
             ref={centerRef}
-            className={`wave-liquid-stage ${isPlaying ? 'playing' : 'paused'} ${shaking ? 'shaking' : ''}`}
-            onClick={isMobileViewport && !isTVMode ? onStartOrToggleWave : undefined}
-            title={isMobileViewport && !isTVMode ? (isPlaying ? 'Нажми для паузы' : 'Нажми, чтобы включить') : undefined}
+            className={`wave-liquid-stage ${isPlaying ? 'playing' : 'paused'} ${!currentTrack ? 'idle' : ''} ${shaking ? 'shaking' : ''}`}
+            onClick={isMobileViewport && !isTVMode ? onStartOrToggleWave : !currentTrack ? onStartOrToggleWave : undefined}
+            title={
+              !currentTrack
+                ? 'Включить Мою волну'
+                : isMobileViewport && !isTVMode
+                ? isPlaying
+                  ? 'Нажми для паузы'
+                  : 'Нажми, чтобы включить'
+                : undefined
+            }
             style={{
-              cursor: isMobileViewport && !isTVMode ? 'pointer' : 'default',
+              cursor: !currentTrack || (isMobileViewport && !isTVMode) ? 'pointer' : 'default',
               transform: `translate3d(${dragOffset}px, 0, 0) rotate(${dragOffset * 0.06}deg)`,
             }}
           >
@@ -517,46 +525,57 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             <div className="wave-sonar-ring wave-sonar-1" />
             <div className="wave-sonar-ring wave-sonar-2" />
 
-            <div
-              className="wave-cover-tilt"
-              style={{
-                transform:
-                  tilt.rx || tilt.ry
-                    ? `perspective(960px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`
-                    : undefined,
-              }}
-            >
-              <div
-                key={currentTrack?.hash || 'empty-card'}
-                className={`wave-cover-card ${slideDir === 'prev' ? 'wave-enter-prev' : 'wave-enter-next'}`}
-              >
-                {coverUrl ? (
-                  <img
-                    src={coverUrl}
-                    alt={currentTrack?.title || 'Cover'}
-                    className="wave-cover-img"
-                    draggable={false}
-                  />
-                ) : (
-                  <div
-                    className="wave-cover-img wave-cover-placeholder"
-                    style={{ background: currentTrack?.coverGradient || 'linear-gradient(135deg, #ff4d1a, #7f1d1d)' }}
-                  >
-                    <Music2 size={64} color="rgba(255,255,255,0.85)" />
-                  </div>
-                )}
-                <div className="wave-cover-sheen" />
-
-                {isPlaying && (
-                  <div className="wave-cover-eq" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                )}
+            {!currentTrack ? (
+              /* Idle / First-Launch State: Glowing SeedWave Glass Portal (no empty square!) */
+              <div className="wave-idle-portal">
+                <div className="wave-idle-ring wave-idle-ring-1" />
+                <div className="wave-idle-ring wave-idle-ring-2" />
+                <div className="wave-idle-orb">
+                  <SeedWaveLogo size={68} plain className="wave-idle-glyph" />
+                </div>
               </div>
-            </div>
+            ) : (
+              <div
+                className="wave-cover-tilt"
+                style={{
+                  transform:
+                    tilt.rx || tilt.ry
+                      ? `perspective(960px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`
+                      : undefined,
+                }}
+              >
+                <div
+                  key={currentTrack.hash}
+                  className={`wave-cover-card ${slideDir === 'prev' ? 'wave-enter-prev' : 'wave-enter-next'}`}
+                >
+                  {coverUrl ? (
+                    <img
+                      src={coverUrl}
+                      alt={currentTrack.title}
+                      className="wave-cover-img"
+                      draggable={false}
+                    />
+                  ) : (
+                    <div
+                      className="wave-cover-img wave-cover-placeholder"
+                      style={{ background: currentTrack.coverGradient || 'linear-gradient(135deg, #ff4d1a, #7f1d1d)' }}
+                    >
+                      <SeedWaveLogo size={76} plain className="wave-placeholder-glyph" />
+                    </div>
+                  )}
+                  <div className="wave-cover-sheen" />
+
+                  {isPlaying && (
+                    <div className="wave-cover-eq" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Glass Track-Progress Capsule + Desktop-only Transport Controls */}
