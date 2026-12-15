@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
+  Car,
   Compass,
   Flame,
   Heart,
+  Mic2,
   Moon,
   MoreHorizontal,
   Pause,
@@ -14,6 +16,7 @@ import {
   SkipForward,
   Sparkles,
   ThumbsDown,
+  Timer,
   UserCircle2,
   Users,
   Volume2,
@@ -59,6 +62,10 @@ interface MyWaveViewProps {
   onOpenRooms?: () => void;
   onCreateRoom?: () => void;
   onOpenHandoff?: () => void;
+  onOpenLyrics?: () => void;
+  onOpenCarMode?: () => void;
+  onCycleSleepTimer?: () => void;
+  sleepRemainingMin?: number | null;
   onStartVoice?: () => void;
 }
 
@@ -112,6 +119,10 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   onOpenRooms,
   onCreateRoom,
   onOpenHandoff,
+  onOpenLyrics,
+  onOpenCarMode,
+  onCycleSleepTimer,
+  sleepRemainingMin = null,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const centerRef = useRef<HTMLDivElement | null>(null);
@@ -765,7 +776,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                     </button>
                   ) : null}
 
-                  {canRate && (onOpenRooms || onCreateRoom || onOpenHandoff) && (
+                  {(onOpenLyrics || onOpenCarMode || onCycleSleepTimer || (canRate && (onOpenRooms || onCreateRoom || onOpenHandoff))) && (
                     <div className="wave-more-anchor">
                       <button
                         className={`wave-ctrl-btn wave-ctrl-sm ${moreOpen ? 'active' : ''}`}
@@ -779,7 +790,46 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                       </button>
                       {moreOpen && (
                         <div className="wave-more-popover" onClick={(e) => e.stopPropagation()}>
-                          {onOpenRooms && (
+                          {onOpenLyrics && currentTrack && (
+                            <button
+                              className="wave-more-item"
+                              onClick={() => {
+                                setMoreOpen(false);
+                                onOpenLyrics();
+                              }}
+                            >
+                              <Mic2 size={15} />
+                              <span>Текст песни</span>
+                            </button>
+                          )}
+                          {onCycleSleepTimer && (
+                            <button
+                              className="wave-more-item"
+                              onClick={() => {
+                                onCycleSleepTimer();
+                              }}
+                            >
+                              <Timer size={15} />
+                              <span>
+                                {sleepRemainingMin
+                                  ? `Таймер сна: ${sleepRemainingMin} мин`
+                                  : 'Таймер сна (выкл)'}
+                              </span>
+                            </button>
+                          )}
+                          {onOpenCarMode && (
+                            <button
+                              className="wave-more-item"
+                              onClick={() => {
+                                setMoreOpen(false);
+                                onOpenCarMode();
+                              }}
+                            >
+                              <Car size={15} />
+                              <span>Режим «В машине»</span>
+                            </button>
+                          )}
+                          {canRate && onOpenRooms && (
                             <button
                               className="wave-more-item"
                               onClick={() => {
@@ -791,7 +841,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                               <span>Слушать в комнате</span>
                             </button>
                           )}
-                          {onCreateRoom && (
+                          {canRate && onCreateRoom && (
                             <button
                               className="wave-more-item"
                               onClick={() => {
@@ -803,7 +853,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                               <span>Создать эфир с друзьями</span>
                             </button>
                           )}
-                          {onOpenHandoff && (
+                          {canRate && onOpenHandoff && (
                             <button
                               className="wave-more-item"
                               onClick={() => {

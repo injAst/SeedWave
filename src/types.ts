@@ -20,7 +20,21 @@ export interface AppSettings {
   prefetchNextTrack: boolean;
   autoSeedDownloaded: boolean;
   ephemeralCache: boolean;
+  crossfadeSec?: number;
+  eqPreset?: 'flat' | 'bass' | 'vocal' | 'electronic' | 'night' | 'custom';
+  eqGains?: number[];
 }
+
+export const EQ_PRESETS: Record<
+  Exclude<NonNullable<AppSettings['eqPreset']>, 'custom'>,
+  { label: string; gains: number[] }
+> = {
+  flat: { label: 'Ровный', gains: [0, 0, 0, 0, 0] },
+  bass: { label: 'Bass Boost', gains: [6, 3.5, 0, -0.5, 1] },
+  vocal: { label: 'Вокал', gains: [-2, 1.5, 4.5, 3, 0.5] },
+  electronic: { label: 'Электроника', gains: [5, 2, -1, 3, 4.5] },
+  night: { label: 'Ночной', gains: [-3.5, -1, 1.5, 0.5, -2.5] },
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   loadCovers: true,
@@ -28,6 +42,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   prefetchNextTrack: true,
   autoSeedDownloaded: true,
   ephemeralCache: false,
+  crossfadeSec: 0,
+  eqPreset: 'flat',
+  eqGains: [0, 0, 0, 0, 0],
 };
 
 export interface Artist {

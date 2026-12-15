@@ -43,6 +43,11 @@ import {
   ThumbsDown,
   Lock,
   LogIn,
+  Car,
+  Download,
+  Mic2,
+  Sliders,
+  Timer,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -50,6 +55,7 @@ import {
   AuthUser,
   DEFAULT_SETTINGS,
   DevicePlaybackState,
+  EQ_PRESETS,
   FavoriteItem,
   FloatingReaction,
   LinkedDevice,
@@ -66,13 +72,21 @@ import {
   WaveCharacter,
 } from './types';
 import { P2PEngine } from './p2p/p2pEngine';
-import { clearCoversDB, loadAllCoversFromDB, saveCoverToDB } from './p2p/storage';
+import { clearCoversDB, loadAllCoversFromDB, saveCoverToDB, saveTrackToDB } from './p2p/storage';
 import { compressImageToDataUrl, extractAmbientColors, hashCoverDataUrl } from './audio/coverUtils';
 import { analyzeFolderBundle, CollectedFile, collectDroppedFiles, fromFileList } from './audio/folderImport';
 import { buildWaveQueue, EMPTY_WAVE_SIGNALS, WaveSignals } from './audio/waveEngine';
+import {
+  formatDurationHuman,
+  ListeningStats,
+  loadListeningStats,
+  saveListeningStats,
+} from './audio/statsStore';
 import { PostcardModal } from './components/PostcardModal';
 import { AudioVisualizer } from './components/AudioVisualizer';
 import { MyWaveView } from './components/MyWaveView';
+import { LyricsPanel } from './components/LyricsPanel';
+import { CarModeOverlay } from './components/CarModeOverlay';
 import { PlaylistsView } from './components/PlaylistsView';
 import { ArtistsView } from './components/ArtistsView';
 import { PlayerWidgetModal } from './components/PlayerWidgetModal';
@@ -176,6 +190,15 @@ export default function App() {
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
   const [tvTrackCursor, setTvTrackCursor] = useState(0);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [tvLyricsOpen, setTvLyricsOpen] = useState(false);
+  const [carModeOpen, setCarModeOpen] = useState(false);
+  const [tvCinemaIdle, setTvCinemaIdle] = useState(false);
+  const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
+  const [sleepRemainingMin, setSleepRemainingMin] = useState<number | null>(null);
+  const [offlineProgress, setOfflineProgress] = useState<{ done: number; total: number } | null>(null);
+  const [listeningStats, setListeningStats] = useState<ListeningStats>(() => loadListeningStats());
+  const eqFiltersRef = useRef<BiquadFilterNode[]>([]);
   const lastTvTimeUpdateRef = useRef(0);
   const tabRef = useRef<TabId>(tab);
   tabRef.current = tab;
@@ -1283,10 +1306,29 @@ export default function App() {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       const ctx = new AudioCtx({ latencyHint: 'playback' });
       const source = ctx.createMediaElementSource(audio);
+      // 5-Band WebAudio Equalizer (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
+      const freqs = [60, 230, 910, 3600, 14000];
+      const savedGains = settingsRef.current.eqGains || [0, 0, 0, 0, 0];
+      const filters = freqs.map((f, i) => {
+        const bq = ctx.createBiquadFilter();
+        bq.type = i === 0 ? 'lowshelf' : i === freqs.length - 1 ? 'highshelf' : 'peaking';
+        bq.frequency.value = f;
+        bq.Q.value = 1.05;
+        bq.gain.value = Number(savedGains[i]) || 0;
+        return bq;
+      });
+      eqFiltersRef.current = filters;
+
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.82;
-      source.connect(analyser);
+
+      let node: AudioNode = source;
+      for (const f of filters) {
+        node.connect(f);
+        node = f;
+      }
+      node.connect(analyser);
       analyser.connect(ctx.destination);
       audioCtxRef.current = ctx;
       setAnalyserState(analyser);
@@ -2184,6 +2226,23 @@ export default function App() {
         setDuration(dur);
       }
 
+      // Smooth Crossfade Volume Envelope (when enabled & not inside a synced Listening Room)
+      const cfSec = Number(settingsRef.current.crossfadeSec || 0);
+      if (cfSec > 0 && !roomRef.current && !audio.paused && dur > cfSec * 2 + 4) {
+        const t = audio.currentTime;
+        const fadeInDur = Math.max(1, cfSec * 0.6);
+        let factor = 1;
+        if (t < fadeInDur) {
+          factor = Math.max(0.08, t / fadeInDur);
+        } else if (dur - t < cfSec) {
+          factor = Math.max(0.08, (dur - t) / cfSec);
+        }
+        const targetVol = Math.max(0, Math.min(1, volume * factor));
+        if (Math.abs(audio.volume - targetVol) > 0.015) {
+          audio.volume = targetVol;
+        }
+      }
+
       const card = activePostcardRef.current;
       if (card && !audio.paused && audio.currentTime >= card.endTime) {
         audio.currentTime = card.startTime;
@@ -2276,6 +2335,140 @@ export default function App() {
       window.removeEventListener('keydown', onKeyVolume);
     };
   }, [playAdjacent, playNextWaveTrack, playTrack, volume]);
+
+  // Sync 5-band Equalizer gains live into WebAudio filters
+  useEffect(() => {
+    const gains = settings.eqGains || [0, 0, 0, 0, 0];
+    eqFiltersRef.current.forEach((f, i) => {
+      try {
+        f.gain.value = Number(gains[i]) || 0;
+      } catch {}
+    });
+  }, [settings.eqGains, settings.eqPreset]);
+
+  // Sleep Timer countdown with smooth 10-second fade-out before pausing
+  useEffect(() => {
+    if (!sleepEndAt) {
+      setSleepRemainingMin(null);
+      return;
+    }
+    const tick = () => {
+      const leftMs = sleepEndAt - Date.now();
+      if (leftMs <= 0) {
+        setSleepEndAt(null);
+        setSleepRemainingMin(null);
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current.volume = volume;
+        }
+        setIsPlaying(false);
+        showToast('🌙 Таймер сна: воспроизведение остановлено');
+        return;
+      }
+      setSleepRemainingMin(Math.max(1, Math.ceil(leftMs / 60000)));
+      if (leftMs < 10000 && audioRef.current && !audioRef.current.paused) {
+        audioRef.current.volume = Math.max(0.02, volume * (leftMs / 10000));
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1500);
+    return () => window.clearInterval(id);
+  }, [sleepEndAt, volume, showToast]);
+
+  const cycleSleepTimer = useCallback(() => {
+    const steps = [15, 30, 60];
+    if (!sleepEndAt) {
+      setSleepEndAt(Date.now() + steps[0] * 60000);
+      showToast('🌙 Таймер сна: 15 минут');
+      return;
+    }
+    const leftMin = Math.ceil((sleepEndAt - Date.now()) / 60000);
+    const nextStep = steps.find((m) => m > leftMin + 1);
+    if (nextStep) {
+      setSleepEndAt(Date.now() + nextStep * 60000);
+      showToast(`🌙 Таймер сна: ${nextStep} минут`);
+    } else {
+      setSleepEndAt(null);
+      if (audioRef.current) audioRef.current.volume = volume;
+      showToast('🌙 Таймер сна выключен');
+    }
+  }, [sleepEndAt, volume, showToast]);
+
+  // Listening Stats Tracker (records listened seconds every 5s while playing, persisted in localStorage)
+  useEffect(() => {
+    if (!isPlaying || !currentTrack) return;
+    const id = window.setInterval(() => {
+      const tr = currentTrackRef.current;
+      if (!tr || audioRef.current?.paused) return;
+      setListeningStats((prev) => {
+        const artistKey = (tr.artist || 'Неизвестный').trim();
+        const next: ListeningStats = {
+          totalSeconds: prev.totalSeconds + 5,
+          trackSeconds: { ...prev.trackSeconds, [tr.hash]: (prev.trackSeconds[tr.hash] || 0) + 5 },
+          artistSeconds: { ...prev.artistSeconds, [artistKey]: (prev.artistSeconds[artistKey] || 0) + 5 },
+        };
+        saveListeningStats(next);
+        return next;
+      });
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [isPlaying, currentTrack?.hash]);
+
+  // Yandex TV Cinema Mode: auto-hide top bar & buttons after 15s of remote inactivity on Wave screen
+  useEffect(() => {
+    if (!isTVDevice || tab !== 'wave' || !isPlaying) {
+      setTvCinemaIdle(false);
+      return;
+    }
+    let timer = window.setTimeout(() => setTvCinemaIdle(true), 15000);
+    const wake = () => {
+      setTvCinemaIdle(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setTvCinemaIdle(true), 15000);
+    };
+    window.addEventListener('keydown', wake);
+    window.addEventListener('click', wake);
+    window.addEventListener('mousemove', wake, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', wake);
+      window.removeEventListener('click', wake);
+      window.removeEventListener('mousemove', wake);
+    };
+  }, [isTVDevice, tab, isPlaying]);
+
+  // Offline Download Helper (saves tracks permanently to IndexedDB so they play without internet!)
+  const downloadTracksOffline = useCallback(
+    async (list: SwarmTrack[], label: string) => {
+      if (offlineProgress) {
+        showToast('Загрузка офлайн уже идёт...');
+        return;
+      }
+      const missing = list.filter((t) => !engineRef.current?.hasLocalTrack(t.hash));
+      if (missing.length === 0) {
+        showToast(`✅ «${label}» уже полностью сохранён офлайн!`);
+        return;
+      }
+      setOfflineProgress({ done: 0, total: missing.length });
+      let saved = 0;
+      for (const tr of missing) {
+        try {
+          const resp = await fetch(`/api/tracks/${encodeURIComponent(tr.hash)}/audio`);
+          if (resp.ok) {
+            const buffer = await resp.arrayBuffer();
+            if (buffer.byteLength > 0) {
+              await saveTrackToDB({ meta: tr, buffer });
+              saved++;
+            }
+          }
+        } catch {}
+        setOfflineProgress({ done: saved, total: missing.length });
+      }
+      setOfflineProgress(null);
+      showToast(`✅ Сохранено офлайн: ${saved} из ${missing.length} трек.`);
+    },
+    [offlineProgress, showToast]
+  );
 
   // Smart TV D-Pad Focus Management: always places remote cursor in the most natural spot when switching tabs
   useEffect(() => {
@@ -3326,8 +3519,8 @@ export default function App() {
 
       {/* MAIN AREA */}
       <main className="main-area">
-        {/* ULTRA-CLEAN MINIMALIST TOP BAR FOR YANDEX TV */}
-        {isTVDevice && (
+        {/* ULTRA-CLEAN MINIMALIST TOP BAR FOR YANDEX TV (auto-hides in Cinema Mode after 15s idle) */}
+        {isTVDevice && !tvCinemaIdle && (
           <div
             style={{
               display: 'flex',
@@ -3409,8 +3602,22 @@ export default function App() {
               )}
             </div>
 
-            {/* Corner controls: Voice + Profile + Settings */}
+            {/* Corner controls: Lyrics Karaoke + Voice + Profile + Settings */}
             <div className="row" style={{ gap: 6 }}>
+              <button
+                className={tvLyricsOpen ? 'btn-primary' : 'btn-secondary'}
+                style={{
+                  padding: '6px 11px',
+                  fontSize: 'clamp(12px, 1.9vh, 14px)',
+                }}
+                onClick={() => {
+                  setTvLyricsOpen((v) => !v);
+                  if (tab !== 'wave') setTab('wave');
+                }}
+                title="Текст песни / Караоке"
+              >
+                🎤 Текст
+              </button>
               <button
                 className="btn-secondary"
                 style={{
@@ -4032,7 +4239,8 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Responsive D-Pad Remote Controls */}
+                      {/* Responsive D-Pad Remote Controls (auto-hidden in TV Cinema Mode after 15s idle) */}
+                      {!tvCinemaIdle && (
                       <div className="row" style={{ gap: 'clamp(10px, 1.8vw, 18px)', alignItems: 'center' }}>
                         {authUser && (
                           <button
@@ -4124,10 +4332,17 @@ export default function App() {
                           </button>
                         )}
                       </div>
+                      )}
 
+                      {tvLyricsOpen && (
+                        <LyricsPanel track={currentTrack} currentTime={currentTime} mode="tv" />
+                      )}
+
+                      {!tvCinemaIdle && !tvLyricsOpen && (
                       <div style={{ marginTop: 'clamp(12px, 2.4vh, 22px)', fontSize: 'clamp(11px, 1.7vh, 13px)', color: 'rgba(255,255,255,0.48)' }}>
                         Пульт Яндекса: ◀ ▶ навигация • OK пауза/выбор • CH+/CH− трек • Назад на экран
                       </div>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -4269,6 +4484,10 @@ export default function App() {
               setTab('rooms');
             }}
             onOpenHandoff={() => setTab('handoff')}
+            onOpenLyrics={() => setLyricsOpen(true)}
+            onOpenCarMode={() => setCarModeOpen(true)}
+            onCycleSleepTimer={cycleSleepTimer}
+            sleepRemainingMin={sleepRemainingMin}
             onDislike={() => {
               if (currentTrack) {
                 engineRef.current?.addDislike(currentTrack.hash);
@@ -4647,17 +4866,31 @@ export default function App() {
                         <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
                       </button>
                       {favoriteTracks.length > 0 && (
-                        <button
-                          className="btn-secondary"
-                          style={{ padding: '6px 12px', fontSize: 12 }}
-                          onClick={() => {
-                            setActiveQueue(favoriteTracks);
-                            setShuffle(false);
-                            playTrack(favoriteTracks[0]);
-                          }}
-                        >
-                          <Play size={13} /> Слушать
-                        </button>
+                        <div className="row" style={{ gap: 8 }}>
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            onClick={() => downloadTracksOffline(favoriteTracks, 'Мне нравится')}
+                            disabled={Boolean(offlineProgress)}
+                            title="Сохранить любимые треки в память для прослушивания без интернета"
+                          >
+                            <Download size={13} />{' '}
+                            {offlineProgress
+                              ? `${offlineProgress.done}/${offlineProgress.total}`
+                              : 'Офлайн'}
+                          </button>
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            onClick={() => {
+                              setActiveQueue(favoriteTracks);
+                              setShuffle(false);
+                              playTrack(favoriteTracks[0]);
+                            }}
+                          >
+                            <Play size={13} /> Слушать
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -4708,6 +4941,73 @@ export default function App() {
                     )}
                   </section>
                 )}
+
+                {/* 1.5 Мои итоги 2026 (Listening Stats card like Yandex Music) */}
+                {listeningStats.totalSeconds >= 10 && (() => {
+                  const topTracks = Object.entries(listeningStats.trackSeconds)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([h, sec]) => ({ track: tracks.find((tr) => tr.hash === h), sec }))
+                    .filter((x): x is { track: SwarmTrack; sec: number } => Boolean(x.track))
+                    .slice(0, 4);
+                  const topArtists = Object.entries(listeningStats.artistSeconds)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 5);
+                  return (
+                    <section className="collection-section stats-recap-card">
+                      <div className="collection-sec-head">
+                        <div className="row" style={{ gap: 10 }}>
+                          <span className="stats-year-badge">2026</span>
+                          <div>
+                            <span className="collection-sec-title">Мои итоги</span>
+                            <span className="collection-sec-meta">
+                              Прослушано: {formatDurationHuman(listeningStats.totalSeconds)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {topTracks.length > 0 && (
+                        <div className="collection-likes-grid">
+                          {topTracks.map(({ track: t, sec }) => {
+                            const isActive = currentTrack?.hash === t.hash;
+                            const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                            return (
+                              <div
+                                key={t.hash}
+                                className={`collection-mini-track ${isActive ? 'active' : ''}`}
+                                onClick={() => (isActive ? togglePlay() : playTrack(t))}
+                              >
+                                <div
+                                  className="collection-mini-cover"
+                                  style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                                >
+                                  {isActive && isPlaying ? <Pause size={15} color="#fff" /> : <Play size={15} color="#fff" style={{ marginLeft: 1 }} />}
+                                </div>
+                                <div className="collection-mini-meta">
+                                  <div className="collection-mini-title">{t.title}</div>
+                                  <div className="collection-mini-artist">{t.artist}</div>
+                                </div>
+                                <span className="collection-mini-dur">{formatDurationHuman(sec)}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {topArtists.length > 0 && (
+                        <div className="stats-top-artists">
+                          {topArtists.map(([name, sec], idx) => (
+                            <div key={name} className="stats-artist-pill">
+                              <span className="stats-rank">#{idx + 1}</span>
+                              <span className="stats-artist-name">{name}</span>
+                              <span className="stats-artist-time">{formatDurationHuman(sec)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
 
                 {/* 2. Исполнители (circular avatars strip like Yandex Music) */}
                 {artists.length > 0 && (
@@ -5598,18 +5898,136 @@ export default function App() {
               </div>
             </div>
 
-            {authUser && !isTVDevice && (
+            {!isTVDevice && (
               <div className="panel-card" style={{ marginBottom: 14 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Дополнительные инструменты
+                  Звук, таймер и инструменты
                 </div>
-                <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-                  <button className="btn-secondary" onClick={() => setTab('handoff')}>
-                    <ArrowRightLeft size={15} /> Handoff (передача на устройства)
+
+                {/* Sleep Timer */}
+                <div className="setting-row" style={{ marginBottom: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                      <Timer size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
+                      Таймер сна
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      {sleepRemainingMin
+                        ? `Музыка плавно выключится через ${sleepRemainingMin} мин`
+                        : 'Автоматически выключить музыку с плавным затуханием'}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {[0, 15, 30, 60].map((m) => (
+                      <button
+                        key={m}
+                        className={`chip ${(m === 0 && !sleepEndAt) || (m > 0 && sleepRemainingMin && Math.abs(sleepRemainingMin - m) <= 2) ? 'active' : ''}`}
+                        onClick={() => {
+                          if (m === 0) {
+                            setSleepEndAt(null);
+                            if (audioRef.current) audioRef.current.volume = volume;
+                            showToast('🌙 Таймер сна выключен');
+                          } else {
+                            setSleepEndAt(Date.now() + m * 60000);
+                            showToast(`🌙 Таймер сна: ${m} мин`);
+                          }
+                        }}
+                      >
+                        {m === 0 ? 'Выкл' : `${m}м`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Crossfade */}
+                <div className="setting-row" style={{ marginBottom: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>Плавные переходы (Crossfade)</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      Мягкое затухание в конце и плавный вход следующего трека
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {[0, 2, 4, 6].map((sec) => (
+                      <button
+                        key={sec}
+                        className={`chip ${(settings.crossfadeSec || 0) === sec ? 'active' : ''}`}
+                        onClick={() => updateSetting('crossfadeSec', sec)}
+                      >
+                        {sec === 0 ? 'Выкл' : `${sec}с`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 5-Band WebAudio Equalizer (PC) */}
+                {!isConsumerDevice && (
+                  <div className="eq-settings-box">
+                    <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                        <Sliders size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
+                        Эквалайзер (5 полос)
+                      </div>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        {(Object.keys(EQ_PRESETS) as Array<keyof typeof EQ_PRESETS>).map((key) => (
+                          <button
+                            key={key}
+                            className={`chip ${(settings.eqPreset || 'flat') === key ? 'active' : ''}`}
+                            onClick={() => {
+                              updateSetting('eqPreset', key);
+                              updateSetting('eqGains', [...EQ_PRESETS[key].gains]);
+                            }}
+                          >
+                            {EQ_PRESETS[key].label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="eq-bands-grid">
+                      {['60 Гц', '230 Гц', '910 Гц', '3.6 кГц', '14 кГц'].map((label, idx) => {
+                        const val = (settings.eqGains || [0, 0, 0, 0, 0])[idx] || 0;
+                        return (
+                          <div key={label} className="eq-band-col">
+                            <span className="eq-band-val">{val > 0 ? `+${val}` : val} дБ</span>
+                            <input
+                              type="range"
+                              min={-8}
+                              max={8}
+                              step={0.5}
+                              value={val}
+                              className="range-slider"
+                              onChange={(e) => {
+                                const next = [...(settings.eqGains || [0, 0, 0, 0, 0])];
+                                next[idx] = parseFloat(e.target.value);
+                                updateSetting('eqPreset', 'custom');
+                                updateSetting('eqGains', next);
+                              }}
+                            />
+                            <span className="eq-band-label">{label}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+                  <button className="btn-secondary" onClick={() => setCarModeOpen(true)}>
+                    <Car size={15} /> Режим «В машине»
                   </button>
-                  <button className="btn-secondary" onClick={() => setTab('postcards')}>
-                    <Sparkles size={15} /> Музыкальные открытки
+                  <button className="btn-secondary" onClick={() => setLyricsOpen(true)}>
+                    <Mic2 size={15} /> Текст текущего трека
                   </button>
+                  {authUser && (
+                    <>
+                      <button className="btn-secondary" onClick={() => setTab('handoff')}>
+                        <ArrowRightLeft size={15} /> Handoff
+                      </button>
+                      <button className="btn-secondary" onClick={() => setTab('postcards')}>
+                        <Sparkles size={15} /> Открытки
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -8357,6 +8775,45 @@ export default function App() {
           <span>Настройки</span>
         </button>
       </nav>
+
+      {/* SYNCED LYRICS OVERLAY (PC & Phone) */}
+      {lyricsOpen && (
+        <LyricsPanel
+          track={currentTrack}
+          currentTime={currentTime}
+          mode="overlay"
+          onSeek={handleSeek}
+          onClose={() => setLyricsOpen(false)}
+        />
+      )}
+
+      {/* HIGH-CONTRAST CAR MODE OVERLAY */}
+      {carModeOpen && (
+        <CarModeOverlay
+          track={currentTrack}
+          coverUrl={currentCoverUrl}
+          isPlaying={isPlaying}
+          isLiked={Boolean(currentTrack && favoriteHashes.has(currentTrack.hash))}
+          canRate={Boolean(authUser)}
+          onTogglePlay={() => {
+            if (!currentTrack && tracks.length > 0) playTrack(tracks[0]);
+            else togglePlay();
+          }}
+          onPrev={() => (isWaveActive ? playPrevWaveTrack() : playAdjacent(-1))}
+          onNext={() => (isWaveActive ? playNextWaveTrack() : playAdjacent(1))}
+          onToggleLike={() => {
+            if (currentTrack) handleToggleFavorite(currentTrack.hash);
+          }}
+          onDislike={() => {
+            if (currentTrack) {
+              engineRef.current?.addDislike(currentTrack.hash);
+              isWaveActive ? playNextWaveTrack() : playAdjacent(1);
+              showToast('👎 Скрыто из потока');
+            }
+          }}
+          onClose={() => setCarModeOpen(false)}
+        />
+      )}
 
       {/* UNIFIED 3D COVER-FLOW + WIDGET PLAYER */}
       {playerOpen && (

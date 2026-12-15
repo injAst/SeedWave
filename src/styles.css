@@ -4317,3 +4317,375 @@ body.tv-mode .swarm-grid {
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
   gap: 16px;
 }
+
+/* ── Synced Lyrics Modal (PC & Phone) & TV Karaoke Pane ────────────────── */
+.lyrics-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  background: rgba(6, 5, 9, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.lyrics-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 82dvh;
+  border-radius: 24px;
+  background: rgba(18, 16, 23, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.lyrics-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lyrics-track-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lyrics-track-artist {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.56);
+  margin-top: 2px;
+}
+
+.lyrics-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 20px 36px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lyrics-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lyric-line-btn {
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+  text-align: left;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.36);
+  cursor: pointer;
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.lyric-line-btn:hover {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.lyric-line-btn.past {
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.lyric-line-btn.active {
+  color: #ffffff;
+  font-size: 21px;
+  text-shadow: 0 0 22px rgba(255, 107, 43, 0.55);
+}
+
+.lyrics-plain {
+  white-space: pre-wrap;
+  font-size: 15.5px;
+  line-height: 1.65;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.lyrics-empty {
+  text-align: center;
+  padding: 40px 14px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.tv-lyrics-pane {
+  margin-top: 14px;
+  max-height: 36vh;
+  overflow: hidden;
+  border-radius: 16px;
+  background: rgba(10, 9, 14, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 14px 18px;
+}
+
+.tv-lyrics-scroll {
+  max-height: calc(36vh - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scrollbar-width: none;
+}
+
+.tv-lyric-line {
+  font-size: clamp(16px, 2.8vh, 24px);
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.38);
+  line-height: 1.32;
+}
+
+.tv-lyric-line.past {
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.tv-lyric-line.active {
+  color: #ffffff;
+  font-size: clamp(20px, 3.5vh, 30px);
+}
+
+.tv-lyric-line.plain {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.tv-lyrics-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 15px;
+}
+
+/* ── High-Contrast Car Mode Overlay ────────────────────────────────────── */
+.car-mode-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 360;
+  background: #070709;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px 20px calc(22px + env(safe-area-inset-bottom, 0px));
+  color: #fff;
+}
+
+.car-mode-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.car-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.car-mode-exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.car-mode-track {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.car-mode-cover {
+  width: min(36vw, 150px);
+  height: min(36vw, 150px);
+  border-radius: 22px;
+  object-fit: cover;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+}
+
+.car-mode-title {
+  font-size: clamp(24px, 6vw, 34px);
+  font-weight: 800;
+  line-height: 1.15;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.car-mode-artist {
+  font-size: clamp(16px, 4vw, 22px);
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.car-mode-controls {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1fr;
+  gap: 14px;
+  width: 100%;
+  max-width: 540px;
+  margin: 0 auto;
+}
+
+.car-btn {
+  height: clamp(92px, 18vh, 134px);
+  border-radius: 28px;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.car-btn-play {
+  background: linear-gradient(135deg, #ff5d28, #ff3d00);
+  border-color: rgba(255, 160, 110, 0.5);
+}
+
+.car-mode-rate {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  width: 100%;
+  max-width: 540px;
+  margin: 0 auto;
+}
+
+.car-rate-btn {
+  height: 64px;
+  border-radius: 20px;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.car-rate-btn.liked {
+  background: rgba(255, 77, 109, 0.24);
+  border-color: rgba(255, 77, 109, 0.65);
+  color: #ff4d6d;
+}
+
+/* ── 5-Band Equalizer & Listening Stats Recap ──────────────────────────── */
+.eq-settings-box {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.eq-bands-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.eq-band-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.eq-band-val {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ff8a4c;
+  font-variant-numeric: tabular-nums;
+}
+
+.eq-band-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.stats-recap-card {
+  padding: 16px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(255, 77, 26, 0.12), rgba(124, 58, 237, 0.1));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.stats-year-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ff4d1a, #f59e0b);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.stats-top-artists {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stats-artist-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12.5px;
+}
+
+.stats-rank {
+  color: #ff8a4c;
+  font-weight: 800;
+}
+
+.stats-artist-name {
+  font-weight: 700;
+  color: #fff;
+}
+
+.stats-artist-time {
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 11.5px;
+}

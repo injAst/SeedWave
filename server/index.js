@@ -1184,6 +1184,92 @@ function getOnlineUserStatusMap() {
   return map;
 }
 
+// ── Synced Lyrics Proxy & Disk Cache (LRCLIB open API) ─────────────────────
+const LYRICS_CACHE_FILE = path.join(DATA_DIR, 'lyrics_cache.json');
+let lyricsCache = {};
+try {
+  if (fs.existsSync(LYRICS_CACHE_FILE)) {
+    lyricsCache = JSON.parse(fs.readFileSync(LYRICS_CACHE_FILE, 'utf8')) || {};
+  }
+} catch {
+  lyricsCache = {};
+}
+
+function saveLyricsCache() {
+  try {
+    fs.writeFileSync(LYRICS_CACHE_FILE, JSON.stringify(lyricsCache), 'utf8');
+  } catch {}
+}
+
+function parseLrc(lrcText) {
+  if (!lrcText || typeof lrcText !== 'string') return [];
+  const lines = [];
+  for (const raw of lrcText.split(/\r?\n/)) {
+    const m = raw.match(/^\s*\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/);
+    if (!m) continue;
+    const min = parseInt(m[1], 10) || 0;
+    const sec = parseInt(m[2], 10) || 0;
+    const msStr = (m[3] || '0').padEnd(3, '0').slice(0, 3);
+    const ms = parseInt(msStr, 10) || 0;
+    const text = (m[4] || '').trim();
+    if (text) lines.push({ time: min * 60 + sec + ms / 1000, text });
+  }
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+app.get('/api/lyrics', async (req, res) => {
+  const artist = String(req.query.artist || '').trim();
+  const title = String(req.query.title || '').trim();
+  if (!title) return res.json({ synced: [], plain: null });
+
+  const cleanTitle = title.replace(/\s*[\(\[].*?[\)\]]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const cacheKey = `${artist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
+  if (lyricsCache[cacheKey]) {
+    return res.json(lyricsCache[cacheKey]);
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let data = null;
+
+    // 1. Exact match via LRCLIB
+    const u1 = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(cleanTitle)}`;
+    const r1 = await fetch(u1, { signal: controller.signal, headers: { 'User-Agent': 'SeedWave/2.0' } }).catch(() => null);
+    if (r1 && r1.ok) {
+      data = await r1.json().catch(() => null);
+    }
+
+    // 2. Fallback fuzzy search via LRCLIB
+    if (!data || (!data.syncedLyrics && !data.plainLyrics)) {
+      const q = `${artist} ${cleanTitle}`.trim();
+      const u2 = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`;
+      const r2 = await fetch(u2, { signal: controller.signal, headers: { 'User-Agent': 'SeedWave/2.0' } }).catch(() => null);
+      if (r2 && r2.ok) {
+        const arr = await r2.json().catch(() => []);
+        if (Array.isArray(arr) && arr.length > 0) {
+          data = arr.find((x) => x && x.syncedLyrics) || arr.find((x) => x && x.plainLyrics) || null;
+        }
+      }
+    }
+    clearTimeout(timer);
+
+    const result = {
+      synced: data?.syncedLyrics ? parseLrc(data.syncedLyrics) : [],
+      plain: data?.plainLyrics ? String(data.plainLyrics).trim() : null,
+    };
+
+    // Cache hits (and avoid hammering for misses during same session)
+    if (result.synced.length > 0 || result.plain) {
+      lyricsCache[cacheKey] = result;
+      saveLyricsCache();
+    }
+    return res.json(result);
+  } catch {
+    return res.json({ synced: [], plain: null });
+  }
+});
+
 app.get('/api/users', (_req, res) => {
   const onlineMap = getOnlineUserStatusMap();
   const list = users
