@@ -2977,195 +2977,221 @@ export default function App() {
         </div>
       )}
 
-      {/* LEFT SIDEBAR (hidden on Yandex TV for ultra-clean full-screen UI) */}
-      {!isTVDevice && (
-      <aside className="sidebar">
-        <div className="brand">
-          <SeedWaveLogo size={40} />
-          <div>
-            <h1>
-              Seed<span className="brand-accent">Wave</span>
-            </h1>
-            <div className="brand-sub">P2P Музыка v2.0</div>
-          </div>
-        </div>
-
-        {/* Account Profile Card / Sign-in Button */}
-        <button className="account-sidebar-btn" onClick={() => setAuthModalOpen(true)}>
-          <div
-            className="account-avatar-sm"
-            style={{
-              background: authUser?.avatarDataUrl ? `url(${authUser.avatarDataUrl}) center/cover` : 'var(--gradient)',
-            }}
-          >
-            {!authUser?.avatarDataUrl &&
-              (authUser ? (
-                <span>{authUser.displayName.slice(0, 1).toUpperCase()}</span>
-              ) : (
-                <LogIn size={15} color="#fff" />
-              ))}
-          </div>
-          <div className="track-info" style={{ textAlign: 'left' }}>
-            <div className="track-title" style={{ fontSize: 13 }}>
-              {authUser ? authUser.displayName : 'Войти в аккаунт'}
-            </div>
-            <div className="track-meta" style={{ fontSize: 10.5 }}>
-              {authUser ? `@${authUser.username}` : 'Синхронизация ПК ↔ Телефон'}
-            </div>
-          </div>
-        </button>
-
-        <div className="nav-section-label">Музыка</div>
-        <nav className="nav-list">
-          <button className={`nav-item ${tab === 'wave' ? 'active' : ''}`} onClick={() => setTab('wave')}>
-            <Waves size={17} />
-            <span>Моя волна</span>
-            {isWaveActive && <span className="nav-badge">ON</span>}
-          </button>
-          <button className={`nav-item ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
-            <Disc3 size={17} />
-            <span>Рой</span>
-          </button>
-          {authUser && (
-            <>
-              <button className={`nav-item ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
-                <Heart size={17} />
-                <span>Любимое</span>
-              </button>
-              <button className={`nav-item ${tab === 'playlists' ? 'active' : ''}`} onClick={() => setTab('playlists')}>
-                <ListMusic size={17} />
-                <span>Плейлисты</span>
-              </button>
-            </>
-          )}
-          <button className={`nav-item ${tab === 'artists' ? 'active' : ''}`} onClick={() => setTab('artists')}>
-            <UserCircle2 size={17} />
-            <span>Авторы</span>
-          </button>
-        </nav>
-
-        <div className="nav-section-label">{authUser ? 'P2P и Связка' : 'Система'}</div>
-        <nav className="nav-list">
-          {authUser && (
-            <>
-              <button
-                className={`nav-item ${tab === 'people' ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedUserProfile(null);
-                  setTab('people');
-                }}
-              >
-                <UserCircle2 size={17} />
-                <span>Люди</span>
-              </button>
-              <button className={`nav-item ${tab === 'rooms' ? 'active' : ''}`} onClick={() => setTab('rooms')}>
-                <Users size={17} />
-                <span>Комнаты</span>
-                {room && <span className="nav-badge">LIVE</span>}
-              </button>
-              <button className={`nav-item ${tab === 'handoff' ? 'active' : ''}`} onClick={() => setTab('handoff')}>
-                <ArrowRightLeft size={17} />
-                <span>Handoff</span>
-              </button>
-              <button className={`nav-item ${tab === 'postcards' ? 'active' : ''}`} onClick={() => setTab('postcards')}>
-                <Sparkles size={17} />
-                <span>Открытки</span>
-              </button>
-            </>
-          )}
-          {isTVDevice && (
-            <button
-              className="nav-item"
-              style={{
-                background: 'rgba(255, 77, 26, 0.16)',
-                border: '1px solid rgba(255, 77, 26, 0.45)',
-                color: '#fff',
-                marginBottom: 4,
-              }}
-              onClick={triggerTVVoice}
-            >
-              <span>🎙️</span>
-              <span>Голос (ТВ)</span>
-            </button>
-          )}
-          {!isTVDevice && (
-            <button className={`nav-item ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
-              <HardDrive size={17} />
-              <span>Мои сиды</span>
-              <span className="nav-badge">{effectiveSeededCount}</span>
-            </button>
-          )}
-          <button
-            className={`nav-item ${tab === 'settings' ? 'active' : ''}`}
-            onClick={() => setTab('settings')}
-            style={
-              updateAvailable
-                ? {
-                    boxShadow: '0 0 16px rgba(255, 77, 26, 0.35)',
-                    borderColor: 'rgba(255, 120, 60, 0.55)',
-                  }
-                : undefined
-            }
-          >
-            <Settings size={17} />
-            <span>Настройки</span>
-            {updateAvailable && (
-              <span
-                className="nav-badge"
-                style={{
-                  background: 'linear-gradient(135deg, #ff4d1a, #f59e0b)',
-                  color: '#fff',
-                  fontWeight: 700,
-                  boxShadow: '0 0 10px rgba(255, 77, 26, 0.7)',
-                }}
-              >
-                NEW
-              </span>
-            )}
-          </button>
-          {authUser?.isAdmin && !isTVDevice && (
-            <button
-              className={`nav-item ${tab === 'admin' ? 'active' : ''}`}
-              onClick={() => setTab('admin')}
-              style={{ color: tab === 'admin' ? '#fff' : '#fbbf24' }}
-            >
-              <span>👑</span>
-              <span>Админ-панель</span>
-            </button>
-          )}
-        </nav>
-
-        {!isTVDevice && (
-        <div className="p2p-status-card">
-          <div className="p2p-status-head">
-            <span className={`dot ${telemetry.wsConnected ? '' : 'offline'}`} />
-            <span>{telemetry.wsConnected ? 'P2P Рой активен' : 'Подключение...'}</span>
-          </div>
-          <div className="p2p-stats-grid">
-            <div className="p2p-stat">
-              <span className="p2p-stat-label">Пиры</span>
-              <span className="p2p-stat-val">{telemetry.onlinePeers}</span>
-            </div>
-            <div className="p2p-stat">
-              <span className="p2p-stat-label">WebRTC</span>
-              <span className="p2p-stat-val">{telemetry.activeRtcPeers}</span>
-            </div>
-            <div className="p2p-stat">
-              <span className="p2p-stat-label">↓ Загрузка</span>
-              <span className="p2p-stat-val">{formatBytes(telemetry.downloadBps)}/с</span>
-            </div>
-            <div className="p2p-stat">
-              <span className="p2p-stat-label">↑ Раздача</span>
-              <span className="p2p-stat-val">{formatBytes(telemetry.uploadBps)}/с</span>
-            </div>
-          </div>
-        </div>
-        )}
-      </aside>
-      )}
-
-      {/* MAIN AREA */}
+      {/* MAIN AREA — Sidebar-free full-canvas architecture with integrated floating navigation */}
       <main className="main-area">
+        {/* INTEGRATED FLOATING DESKTOP TOP BAR (replaces bulky left sidebar; hidden on mobile & TV) */}
+        {!isTVDevice && (
+          <header className="desktop-dock-bar">
+            {/* Left: Pure Brand Mark (no version text) + subtle live P2P status dot */}
+            <button
+              className="dock-brand-btn"
+              onClick={() => {
+                setGlobalSearch('');
+                setTab('wave');
+              }}
+              title={
+                telemetry.wsConnected
+                  ? `P2P Рой активен • Пиры: ${telemetry.onlinePeers} • WebRTC: ${telemetry.activeRtcPeers} • ↓ ${formatBytes(telemetry.downloadBps)}/с ↑ ${formatBytes(telemetry.uploadBps)}/с`
+                  : 'Подключение к P2P рою...'
+              }
+            >
+              <SeedWaveLogo size={32} />
+              <span className="dock-brand-name">
+                Seed<span className="brand-accent">Wave</span>
+              </span>
+              <span className={`dock-p2p-dot ${telemetry.wsConnected ? 'online' : 'offline'}`} />
+            </button>
+
+            {/* Center: Integrated Floating Navigation Pills */}
+            <nav className="dock-nav-pills" aria-label="Основная навигация">
+              <button
+                className={`dock-pill ${tab === 'wave' && !normalizedQuery ? 'active' : ''}`}
+                onClick={() => {
+                  setGlobalSearch('');
+                  setTab('wave');
+                }}
+              >
+                <Waves size={15} />
+                <span>Волна</span>
+              </button>
+              <button
+                className={`dock-pill ${tab === 'discover' && !normalizedQuery ? 'active' : ''}`}
+                onClick={() => {
+                  setGlobalSearch('');
+                  setTab('discover');
+                }}
+              >
+                <Disc3 size={15} />
+                <span>Рой</span>
+              </button>
+              {authUser && (
+                <>
+                  <button
+                    className={`dock-pill ${tab === 'favorites' && !normalizedQuery ? 'active' : ''}`}
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setTab('favorites');
+                    }}
+                  >
+                    <Heart size={15} />
+                    <span>Любимое</span>
+                  </button>
+                  <button
+                    className={`dock-pill ${tab === 'playlists' && !normalizedQuery ? 'active' : ''}`}
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setTab('playlists');
+                    }}
+                  >
+                    <ListMusic size={15} />
+                    <span>Плейлисты</span>
+                  </button>
+                </>
+              )}
+              <button
+                className={`dock-pill ${tab === 'artists' && !normalizedQuery ? 'active' : ''}`}
+                onClick={() => {
+                  setGlobalSearch('');
+                  setTab('artists');
+                }}
+              >
+                <UserCircle2 size={15} />
+                <span>Авторы</span>
+              </button>
+            </nav>
+
+            {/* Right: Integrated Search + Compact Utility Controls + Account */}
+            <div className="dock-right-cluster">
+              <div className="dock-search-wrap">
+                <Search size={14} color="var(--text-muted)" />
+                <input
+                  className="search-input"
+                  placeholder="Поиск..."
+                  value={globalSearch}
+                  onChange={(e) => setGlobalSearch(e.target.value)}
+                />
+                {globalSearch && (
+                  <button className="pill-ctrl-btn" style={{ width: 20, height: 20 }} onClick={() => setGlobalSearch('')}>
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+
+              {authUser && (
+                <>
+                  <button
+                    className={`dock-icon-btn ${tab === 'people' ? 'active' : ''}`}
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setSelectedUserProfile(null);
+                      setTab('people');
+                    }}
+                    title="Люди"
+                  >
+                    <UserCircle2 size={16} />
+                  </button>
+                  <button
+                    className={`dock-icon-btn ${tab === 'rooms' ? 'active' : ''}`}
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setTab('rooms');
+                    }}
+                    title={room ? 'Комнаты (LIVE)' : 'Комнаты'}
+                  >
+                    <Users size={16} />
+                    {room && <span className="dock-live-dot" />}
+                  </button>
+                  <button
+                    className={`dock-icon-btn ${tab === 'handoff' ? 'active' : ''}`}
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setTab('handoff');
+                    }}
+                    title="Handoff"
+                  >
+                    <ArrowRightLeft size={16} />
+                  </button>
+                  <button
+                    className={`dock-icon-btn ${tab === 'postcards' ? 'active' : ''}`}
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setTab('postcards');
+                    }}
+                    title="Открытки"
+                  >
+                    <Sparkles size={16} />
+                  </button>
+                </>
+              )}
+
+              <button
+                className={`dock-seeds-btn ${tab === 'seeds' ? 'active' : ''}`}
+                onClick={() => {
+                  setGlobalSearch('');
+                  setTab('seeds');
+                }}
+                title="Мои сиды"
+              >
+                <HardDrive size={15} />
+                <span>{effectiveSeededCount}</span>
+              </button>
+
+              {authUser?.isAdmin && (
+                <button
+                  className={`dock-icon-btn ${tab === 'admin' ? 'active' : ''}`}
+                  onClick={() => {
+                    setGlobalSearch('');
+                    setTab('admin');
+                  }}
+                  title="Админ-панель"
+                  style={{ color: tab === 'admin' ? '#fff' : '#fbbf24' }}
+                >
+                  <span style={{ fontSize: 14, lineHeight: 1 }}>👑</span>
+                </button>
+              )}
+
+              <button
+                className={`dock-icon-btn ${tab === 'settings' ? 'active' : ''}`}
+                onClick={() => {
+                  setGlobalSearch('');
+                  setTab('settings');
+                }}
+                title={updateAvailable ? 'Настройки • Доступно обновление' : 'Настройки'}
+                style={
+                  updateAvailable
+                    ? {
+                        boxShadow: '0 0 14px rgba(255, 77, 26, 0.45)',
+                        borderColor: 'rgba(255, 120, 60, 0.65)',
+                      }
+                    : undefined
+                }
+              >
+                <Settings size={16} />
+                {updateAvailable && <span className="dock-live-dot" />}
+              </button>
+
+              <button
+                className="dock-account-btn"
+                onClick={() => setAuthModalOpen(true)}
+                title={authUser ? `${authUser.displayName} (@${authUser.username})` : 'Войти в аккаунт'}
+                style={
+                  authUser?.avatarDataUrl
+                    ? { background: `url(${authUser.avatarDataUrl}) center/cover`, borderColor: 'var(--accent)' }
+                    : authUser
+                    ? { background: 'var(--gradient)', borderColor: 'transparent' }
+                    : undefined
+                }
+              >
+                {!authUser?.avatarDataUrl &&
+                  (authUser ? (
+                    <span>{authUser.displayName.slice(0, 1).toUpperCase()}</span>
+                  ) : (
+                    <LogIn size={15} color="#fff" />
+                  ))}
+              </button>
+            </div>
+          </header>
+        )}
         {/* ULTRA-CLEAN MINIMALIST TOP BAR FOR YANDEX TV */}
         {isTVDevice && (
           <div
@@ -3329,9 +3355,9 @@ export default function App() {
           </div>
         </div>
 
-        {/* Global Search Bar (TV has integrated search in its minimalist top bar) */}
+        {/* Global Search Bar (shown on mobile; desktop & TV have search integrated into the top bar) */}
         {!isTVDevice && (
-        <div className="global-topbar">
+        <div className="global-topbar mobile-only-search">
           <div className="search-input-wrap">
             <Search size={16} color="var(--text-muted)" />
             <input
