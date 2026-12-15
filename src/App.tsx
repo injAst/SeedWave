@@ -2644,11 +2644,23 @@ export default function App() {
     [favoriteTracks]
   );
 
+  const isLocalPcServer =
+    typeof window !== 'undefined' &&
+    !isConsumerDevice &&
+    /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+
   const mySeededTracks = useMemo(() => {
     const engine = engineRef.current;
     if (!engine) return [];
+    if (isLocalPcServer) {
+      return tracks.filter((t) => engine.hasLocalTrack(t.hash) || t.seeders.includes('server-seed'));
+    }
     return tracks.filter((t) => engine.hasLocalTrack(t.hash));
-  }, [tracks, telemetry.seededCount]);
+  }, [tracks, telemetry.seededCount, isLocalPcServer]);
+
+  const effectiveSeededCount = isLocalPcServer
+    ? Math.max(mySeededTracks.length, clusterStatus?.localTracksCount || 0)
+    : telemetry.seededCount;
 
   const selectedPcTrack = useMemo(
     () => tracks.find((t) => t.hash === pcTrackHash) || tracks[0] || null,
@@ -2951,26 +2963,22 @@ export default function App() {
           <button className={`nav-item ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
             <Disc3 size={17} />
             <span>Рой</span>
-            <span className="nav-badge">{tracks.length}</span>
           </button>
           {authUser && (
             <>
               <button className={`nav-item ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
                 <Heart size={17} />
                 <span>Любимое</span>
-                <span className="nav-badge">{favoriteTracks.length}</span>
               </button>
               <button className={`nav-item ${tab === 'playlists' ? 'active' : ''}`} onClick={() => setTab('playlists')}>
                 <ListMusic size={17} />
                 <span>Плейлисты</span>
-                <span className="nav-badge">{playlists.length}</span>
               </button>
             </>
           )}
           <button className={`nav-item ${tab === 'artists' ? 'active' : ''}`} onClick={() => setTab('artists')}>
             <UserCircle2 size={17} />
             <span>Авторы</span>
-            <span className="nav-badge">{artists.length}</span>
           </button>
         </nav>
 
@@ -2996,7 +3004,6 @@ export default function App() {
               <button className={`nav-item ${tab === 'handoff' ? 'active' : ''}`} onClick={() => setTab('handoff')}>
                 <ArrowRightLeft size={17} />
                 <span>Handoff</span>
-                <span className="nav-badge">{devices.length}</span>
               </button>
               <button className={`nav-item ${tab === 'postcards' ? 'active' : ''}`} onClick={() => setTab('postcards')}>
                 <Sparkles size={17} />
@@ -3023,7 +3030,7 @@ export default function App() {
             <button className={`nav-item ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
               <HardDrive size={17} />
               <span>Мои сиды</span>
-              <span className="nav-badge">{telemetry.seededCount}</span>
+              <span className="nav-badge">{effectiveSeededCount}</span>
             </button>
           )}
           <button
