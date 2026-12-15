@@ -4241,6 +4241,24 @@ export default function App() {
             onToggleLike={() => {
               if (currentTrack) handleToggleFavorite(currentTrack.hash);
             }}
+            onOpenRooms={() => setTab('rooms')}
+            onCreateRoom={() => {
+              if (!room && authUser) {
+                const defaultName = `Эфир ${authUser.displayName}`;
+                engineRef.current?.createRoom({
+                  name: defaultName,
+                  password: '',
+                  isPrivate: false,
+                  onlyHostControls: false,
+                  currentTrackHash: currentTrack?.hash || null,
+                  isPlaying,
+                  position: audioRef.current?.currentTime || 0,
+                });
+                showToast(`📻 Эфир «${defaultName}» создан`);
+              }
+              setTab('rooms');
+            }}
+            onOpenHandoff={() => setTab('handoff')}
             onDislike={() => {
               if (currentTrack) {
                 engineRef.current?.addDislike(currentTrack.hash);

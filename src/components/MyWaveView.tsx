@@ -1,17 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRightLeft,
   Compass,
   Flame,
   Heart,
   Moon,
+  MoreHorizontal,
   Pause,
   Play,
+  Radio,
   Shuffle,
   SkipBack,
   SkipForward,
   Sparkles,
   ThumbsDown,
   UserCircle2,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -52,6 +56,9 @@ interface MyWaveViewProps {
   onChangeVolume?: (v: number) => void;
   onToggleLike?: () => void;
   onDislike?: () => void;
+  onOpenRooms?: () => void;
+  onCreateRoom?: () => void;
+  onOpenHandoff?: () => void;
   onStartVoice?: () => void;
 }
 
@@ -102,6 +109,9 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   onChangeVolume,
   onToggleLike,
   onDislike,
+  onOpenRooms,
+  onCreateRoom,
+  onOpenHandoff,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const centerRef = useRef<HTMLDivElement | null>(null);
@@ -112,6 +122,10 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [dragOffset, setDragOffset] = useState(0);
   const [shaking, setShaking] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [scrubSec, setScrubSec] = useState<number | null>(null);
+  const capsuleRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef(false);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
   const [wheelCenter, setWheelCenter] = useState(1.6);
   const [mobileArcOpen, setMobileArcOpen] = useState(true);
@@ -132,6 +146,52 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   useEffect(() => {
     if (volume > 0) prevVolRef.current = volume;
   }, [volume]);
+
+  // Close 3-dot popover when clicking anywhere outside
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDocClick = () => setMoreOpen(false);
+    window.addEventListener('click', onDocClick);
+    return () => window.removeEventListener('click', onDocClick);
+  }, [moreOpen]);
+
+  const calcScrubSec = (clientX: number): number | null => {
+    const el = capsuleRef.current;
+    if (!el || !duration) return null;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    return ratio * duration;
+  };
+
+  const handleCapsulePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (!onSeek || !duration) return;
+    isScrubbingRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    const sec = calcScrubSec(e.clientX);
+    if (sec !== null) setScrubSec(sec);
+  };
+
+  const handleCapsulePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    e.stopPropagation();
+    const sec = calcScrubSec(e.clientX);
+    if (sec !== null) setScrubSec(sec);
+  };
+
+  const handleCapsulePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    e.stopPropagation();
+    isScrubbingRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+    const sec = calcScrubSec(e.clientX);
+    setScrubSec(null);
+    if (sec !== null && onSeek) onSeek(sec);
+  };
 
   // Build rich curved preset wheel items (Core moods + Shake + Library Artists)
   const wheelItems = useMemo<PresetWheelItem[]>(() => {
@@ -411,7 +471,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   };
 
   const showDesktopTransport = !isMobileViewport || isTVMode;
-  const pct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const displayTime = scrubSec !== null ? scrubSec : currentTime;
+  const pct = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
 
   const auraVars = {
     ['--wave-c1' as any]: ambientColors?.[0] || 'rgba(255, 88, 34, 0.62)',
@@ -660,20 +721,22 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   ) : null}
 
                   <div
-                    className="wave-track-capsule"
-                    onClick={(e) => {
-                      if (!onSeek || !duration) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                      onSeek(ratio * duration);
-                    }}
-                    title={currentTrack ? 'Нажми в любом месте, чтобы перемотать' : undefined}
+                    ref={capsuleRef}
+                    className={`wave-track-capsule ${scrubSec !== null ? 'scrubbing' : ''}`}
+                    onPointerDown={handleCapsulePointerDown}
+                    onPointerMove={handleCapsulePointerMove}
+                    onPointerUp={handleCapsulePointerUp}
+                    onPointerCancel={handleCapsulePointerUp}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onTouchMove={(e) => e.stopPropagation()}
+                    onTouchEnd={(e) => e.stopPropagation()}
+                    title={currentTrack ? 'Потяни влево или вправо, чтобы перемотать' : undefined}
                   >
                     <div className="wave-capsule-fill" style={{ width: `${pct}%` }} />
                     <div className="wave-capsule-content">
                       {currentTrack ? (
                         <>
-                          <span className="wave-capsule-time">{fmtSec(currentTime)}</span>
+                          <span className="wave-capsule-time">{fmtSec(displayTime)}</span>
                           <span
                             key={currentTrack.hash}
                             className={`wave-capsule-label ${slideDir === 'prev' ? 'wave-text-prev' : 'wave-text-next'}`}
@@ -701,6 +764,61 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                       <Heart size={16} fill={isLiked ? '#ff4d6d' : 'none'} />
                     </button>
                   ) : null}
+
+                  {canRate && (onOpenRooms || onCreateRoom || onOpenHandoff) && (
+                    <div className="wave-more-anchor">
+                      <button
+                        className={`wave-ctrl-btn wave-ctrl-sm ${moreOpen ? 'active' : ''}`}
+                        title="Ещё"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMoreOpen((v) => !v);
+                        }}
+                      >
+                        <MoreHorizontal size={17} />
+                      </button>
+                      {moreOpen && (
+                        <div className="wave-more-popover" onClick={(e) => e.stopPropagation()}>
+                          {onOpenRooms && (
+                            <button
+                              className="wave-more-item"
+                              onClick={() => {
+                                setMoreOpen(false);
+                                onOpenRooms();
+                              }}
+                            >
+                              <Users size={15} />
+                              <span>Слушать в комнате</span>
+                            </button>
+                          )}
+                          {onCreateRoom && (
+                            <button
+                              className="wave-more-item"
+                              onClick={() => {
+                                setMoreOpen(false);
+                                onCreateRoom();
+                              }}
+                            >
+                              <Radio size={15} />
+                              <span>Создать эфир с друзьями</span>
+                            </button>
+                          )}
+                          {onOpenHandoff && (
+                            <button
+                              className="wave-more-item"
+                              onClick={() => {
+                                setMoreOpen(false);
+                                onOpenHandoff();
+                              }}
+                            >
+                              <ArrowRightLeft size={15} />
+                              <span>Handoff (передача на устройства)</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {showDesktopTransport && (
