@@ -3227,18 +3227,26 @@ export default function App() {
             )}
           </nav>
 
-          {/* Bottom Minimal Account + Live P2P Indicator (like Yandex Music bottom profile) */}
+          {/* Bottom Minimal Account + Luminous Status Ring around Avatar (green=online/playing, amber=idle, gray=offline) */}
           <button
             className="ym-account-row"
             onClick={() => setAuthModalOpen(true)}
             title={
-              telemetry.wsConnected
-                ? `${authUser ? authUser.displayName : 'Войти'} • P2P Рой: ${telemetry.onlinePeers} пир., WebRTC: ${telemetry.activeRtcPeers}`
-                : 'Подключение к P2P...'
+              !telemetry.wsConnected
+                ? 'Оффлайн • Подключение к P2P...'
+                : isPlaying
+                ? `${authUser ? authUser.displayName : 'Гость'} • Онлайн (слушает) • Пиры: ${telemetry.onlinePeers}`
+                : `${authUser ? authUser.displayName : 'Гость'} • Не активен (пауза) • Пиры: ${telemetry.onlinePeers}`
             }
           >
             <div
-              className="ym-avatar"
+              className={`ym-avatar ${
+                !telemetry.wsConnected
+                  ? 'avatar-ring-offline'
+                  : isPlaying
+                  ? 'avatar-ring-online'
+                  : 'avatar-ring-idle'
+              }`}
               style={{
                 background: authUser?.avatarDataUrl ? `url(${authUser.avatarDataUrl}) center/cover` : 'var(--gradient)',
               }}
@@ -3249,7 +3257,6 @@ export default function App() {
                 ) : (
                   <LogIn size={14} color="#fff" />
                 ))}
-              <span className={`ym-p2p-dot ${telemetry.wsConnected ? 'online' : 'offline'}`} />
             </div>
             {!navCollapsed && (
               <div className="ym-account-meta">
@@ -3402,12 +3409,18 @@ export default function App() {
               <Search size={15} />
             </button>
             <button
-              className="icon-btn"
+              className={`icon-btn ${
+                !telemetry.wsConnected
+                  ? 'avatar-ring-offline'
+                  : isPlaying
+                  ? 'avatar-ring-online'
+                  : 'avatar-ring-idle'
+              }`}
               onClick={() => setAuthModalOpen(true)}
               title={authUser ? authUser.displayName : 'Войти / Регистрация'}
               style={
                 authUser?.avatarDataUrl
-                  ? { background: `url(${authUser.avatarDataUrl}) center/cover`, borderColor: 'var(--accent)' }
+                  ? { background: `url(${authUser.avatarDataUrl}) center/cover`, borderColor: 'transparent' }
                   : authUser
                   ? { background: 'var(--gradient)', borderColor: 'transparent', fontWeight: 800, fontSize: 12 }
                   : undefined

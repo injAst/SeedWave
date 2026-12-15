@@ -377,24 +377,28 @@ html, body, #root {
   font-weight: 800;
   color: #fff;
   flex-shrink: 0;
+  transition: box-shadow 0.3s ease;
 }
 
-.ym-p2p-dot {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 2px solid #0b090c;
+/* Luminous Activity Ring around Avatar (Online / Idle / Offline) */
+.avatar-ring-online {
+  box-shadow:
+    0 0 0 2px #0b090c,
+    0 0 0 4px #22c55e,
+    0 0 14px rgba(34, 197, 94, 0.55) !important;
 }
 
-.ym-p2p-dot.online {
-  background: #22c55e;
+.avatar-ring-idle {
+  box-shadow:
+    0 0 0 2px #0b090c,
+    0 0 0 4px #f59e0b,
+    0 0 12px rgba(245, 158, 11, 0.45) !important;
 }
 
-.ym-p2p-dot.offline {
-  background: #f59e0b;
+.avatar-ring-offline {
+  box-shadow:
+    0 0 0 2px #0b090c,
+    0 0 0 4px rgba(148, 163, 184, 0.42) !important;
 }
 
 .ym-account-meta {
@@ -1521,7 +1525,7 @@ html, body, #root {
 .cf-nav-btn.right { right: 14px; }
 .hero-vis-footer { position: relative; margin-top: -16px; z-index: 2; }
 
-/* GPU-Accelerated Living Vinyl & Ambient Aura My Wave (60 FPS on phones, zero Canvas lag) */
+/* GPU-Accelerated Ambient Aura My Wave (60 FPS on PC, Phone & TV — zero heavy per-frame blur!) */
 .wave-aura-backdrop {
   position: fixed;
   inset: 0;
@@ -1529,6 +1533,7 @@ html, body, #root {
   pointer-events: none;
   overflow: hidden;
   background: #0b090c;
+  contain: strict;
 }
 
 .wave-aura-cover {
@@ -1536,10 +1541,10 @@ html, body, #root {
   inset: -14%;
   background-size: cover;
   background-position: center;
-  filter: blur(54px) saturate(1.45) brightness(0.42);
-  transform: scale(1.12) translateZ(0);
-  transition: background-image 0.7s ease, opacity 0.6s ease;
-  will-change: transform;
+  filter: blur(32px) saturate(1.4) brightness(0.42);
+  transform: scale(1.14) translateZ(0);
+  transition: opacity 0.55s ease;
+  will-change: opacity;
 }
 
 .wave-aura-fallback {
@@ -1549,7 +1554,6 @@ html, body, #root {
 .wave-aura-blob {
   position: absolute;
   border-radius: 50%;
-  filter: blur(72px);
   opacity: 0.34;
   will-change: transform;
   transform: translateZ(0);
@@ -1947,11 +1951,11 @@ html, body, #root {
 
 .wave-nebula-cloud {
   position: absolute;
+  border-radius: 50%;
   pointer-events: none;
-  filter: blur(52px);
-  opacity: 0.48;
+  opacity: 0.52;
   will-change: transform;
-  transition: opacity 0.45s ease, background 1.2s ease;
+  transition: opacity 0.45s ease;
 }
 
 .wave-liquid-stage.playing .wave-nebula-cloud {
@@ -3999,8 +4003,29 @@ body.tv-mode .mobile-nav {
   display: none !important;
 }
 
+/* PC & TV List Virtualization: instant rendering for 400+ track libraries */
+.track-card,
+.collection-mini-track,
+.search-track-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 62px;
+}
+
 body.tv-mode .app-shell {
   grid-template-columns: 1fr !important;
+}
+
+/* Yandex TV / Android TV Low-RAM Hardware Acceleration Profile */
+body.tv-mode *,
+body.tv-mode *::before,
+body.tv-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation-duration: 0.01ms !important;
+}
+
+body.tv-mode .main-area {
+  contain: layout style;
 }
 
 body.tv-mode .main-area {
