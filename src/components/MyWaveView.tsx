@@ -87,6 +87,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [dragOffset, setDragOffset] = useState(0);
   const [shaking, setShaking] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
+  const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
   const [isMobileViewport, setIsMobileViewport] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 768
   );
@@ -171,9 +172,24 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
     // Swipe RIGHT-TO-LEFT (dx < 0) -> Next track, Swipe LEFT-TO-RIGHT (dx > 0) -> Previous track
     if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
-      if (dx < 0) onNextWave();
-      else onPrevWave();
+      if (dx < 0) {
+        setSlideDir('next');
+        onNextWave();
+      } else {
+        setSlideDir('prev');
+        onPrevWave();
+      }
     }
+  };
+
+  const handleNextClick = () => {
+    setSlideDir('next');
+    onNextWave();
+  };
+
+  const handlePrevClick = () => {
+    setSlideDir('prev');
+    onPrevWave();
   };
 
   const triggerShake = (e: React.MouseEvent) => {
@@ -261,205 +277,214 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           </div>
         </div>
 
-        {/* Centerpiece: Organic Morphing Liquid Plasma Cloud + Floating Glass Cover Card (60 FPS GPU CSS!) */}
-        <div
-          ref={centerRef}
-          className={`wave-liquid-stage ${isPlaying ? 'playing' : 'paused'} ${shaking ? 'shaking' : ''}`}
-          onClick={onStartOrToggleWave}
-          title={isPlaying ? 'Нажми для паузы (Пробел)' : 'Нажми, чтобы включить (Пробел)'}
-          style={{
-            transform: `translate3d(${dragOffset}px, 0, 0) rotate(${dragOffset * 0.06}deg)`,
-          }}
-        >
-          {/* Organic morphing liquid cloud layers behind the artwork */}
-          <div className="wave-nebula-cloud wave-nebula-1" />
-          <div className="wave-nebula-cloud wave-nebula-2" />
-          <div className="wave-nebula-cloud wave-nebula-3" />
-
-          {/* Gentle expanding sonar rings when playing */}
-          <div className="wave-sonar-ring wave-sonar-1" />
-          <div className="wave-sonar-ring wave-sonar-2" />
-
-          {/* 3D Tiltable Floating Rounded Glass Artwork */}
+        {/* Centered Hero Cluster: Larger Floating Cover + Snug Capsule & Controls right underneath */}
+        <div className="wave-hero-cluster">
           <div
-            className="wave-cover-tilt"
+            ref={centerRef}
+            className={`wave-liquid-stage ${isPlaying ? 'playing' : 'paused'} ${shaking ? 'shaking' : ''}`}
+            onClick={onStartOrToggleWave}
+            title={isPlaying ? 'Нажми для паузы (Пробел)' : 'Нажми, чтобы включить (Пробел)'}
             style={{
-              transform:
-                tilt.rx || tilt.ry
-                  ? `perspective(960px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`
-                  : undefined,
+              transform: `translate3d(${dragOffset}px, 0, 0) rotate(${dragOffset * 0.06}deg)`,
             }}
           >
-            <div className="wave-cover-card">
-              {coverUrl ? (
-                <img
-                  key={currentTrack?.hash || coverUrl}
-                  src={coverUrl}
-                  alt={currentTrack?.title || 'Cover'}
-                  className="wave-cover-img wave-cover-fade"
-                  draggable={false}
-                />
-              ) : (
-                <div
-                  key={currentTrack?.hash || 'empty'}
-                  className="wave-cover-img wave-cover-placeholder wave-cover-fade"
-                  style={{ background: currentTrack?.coverGradient || 'linear-gradient(135deg, #ff4d1a, #7f1d1d)' }}
-                >
-                  <Music2 size={58} color="rgba(255,255,255,0.85)" />
-                </div>
-              )}
-              <div className="wave-cover-sheen" />
+            {/* Organic morphing liquid cloud layers behind the artwork */}
+            <div className="wave-nebula-cloud wave-nebula-1" />
+            <div className="wave-nebula-cloud wave-nebula-2" />
+            <div className="wave-nebula-cloud wave-nebula-3" />
 
-              {/* Subtle living 4-bar equalizer badge when playing */}
-              {isPlaying && (
-                <div className="wave-cover-eq" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+            {/* Gentle expanding sonar rings when playing */}
+            <div className="wave-sonar-ring wave-sonar-1" />
+            <div className="wave-sonar-ring wave-sonar-2" />
 
-        {/* Bottom Glass Track-Progress Capsule + Desktop-only Transport Controls */}
-        <div
-          className="wave-bottom-info"
-          style={{
-            transform: `translate3d(${dragOffset * 0.4}px, 0, 0)`,
-            width: '100%',
-            maxWidth: 560,
-            padding: '0 14px 8px',
-          }}
-        >
-          {!waveHasTracks && isWaveActive ? (
-            <div className="wave-empty-hint">
-              Все доступные незнакомые треки уже прослушаны или скрыты
-            </div>
-          ) : (
-            <>
-              {/* Row 1: [Vertical Volume (Desktop)] [Dislike] — [Glass Progress Capsule: Artist — Title] — [Like] */}
-              <div className="wave-capsule-row" onClick={(e) => e.stopPropagation()}>
-                {!isMobileViewport && !isTVMode && onChangeVolume && (
+            {/* 3D Tiltable Floating Rounded Glass Artwork with directional track-switch animation */}
+            <div
+              className="wave-cover-tilt"
+              style={{
+                transform:
+                  tilt.rx || tilt.ry
+                    ? `perspective(960px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`
+                    : undefined,
+              }}
+            >
+              <div
+                key={currentTrack?.hash || 'empty-card'}
+                className={`wave-cover-card ${slideDir === 'prev' ? 'wave-enter-prev' : 'wave-enter-next'}`}
+              >
+                {coverUrl ? (
+                  <img
+                    src={coverUrl}
+                    alt={currentTrack?.title || 'Cover'}
+                    className="wave-cover-img"
+                    draggable={false}
+                  />
+                ) : (
                   <div
-                    className="wave-vol-anchor"
-                    onMouseEnter={() => setVolOpen(true)}
-                    onMouseLeave={() => setVolOpen(false)}
+                    className="wave-cover-img wave-cover-placeholder"
+                    style={{ background: currentTrack?.coverGradient || 'linear-gradient(135deg, #ff4d1a, #7f1d1d)' }}
                   >
-                    <button
-                      className="wave-ctrl-btn wave-ctrl-sm"
-                      title={volume === 0 ? 'Включить звук' : 'Громкость'}
-                      onClick={() => onChangeVolume(volume === 0 ? prevVolRef.current || 0.8 : 0)}
-                    >
-                      {volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                    </button>
-                    {volOpen && (
-                      <div className="wave-vol-popover-v">
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={volume}
-                          onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
-                          className="wave-vol-slider-v"
-                          aria-label="Громкость"
-                        />
-                      </div>
-                    )}
+                    <Music2 size={64} color="rgba(255,255,255,0.85)" />
                   </div>
                 )}
+                <div className="wave-cover-sheen" />
 
-                {currentTrack && canRate && onDislike ? (
-                  <button
-                    className="wave-ctrl-btn wave-ctrl-sm"
-                    title="Не моё"
-                    onClick={onDislike}
-                  >
-                    <ThumbsDown size={16} />
-                  </button>
-                ) : null}
-
-                {/* Glass Track Progress Capsule (click anywhere to seek!) */}
-                <div
-                  className="wave-track-capsule"
-                  onClick={(e) => {
-                    if (!onSeek || !duration) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                    onSeek(ratio * duration);
-                  }}
-                  title={currentTrack ? 'Нажми в любом месте, чтобы перемотать' : undefined}
-                >
-                  <div className="wave-capsule-fill" style={{ width: `${pct}%` }} />
-                  <div className="wave-capsule-content">
-                    {currentTrack ? (
-                      <>
-                        <span className="wave-capsule-time">{fmtSec(currentTime)}</span>
-                        <span className="wave-capsule-label">
-                          <span className="wave-capsule-artist">{currentTrack.artist}</span>
-                          <span className="wave-capsule-sep"> — </span>
-                          <span className="wave-capsule-title">{currentTrack.title}</span>
-                        </span>
-                        <span className="wave-capsule-time">{fmtSec(duration)}</span>
-                      </>
-                    ) : (
-                      <span className="wave-capsule-label">
-                        <span className="wave-capsule-title">Коснись экрана, чтобы поймать поток</span>
-                      </span>
-                    )}
+                {/* Subtle living 4-bar equalizer badge when playing */}
+                {isPlaying && (
+                  <div className="wave-cover-eq" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
                   </div>
-                </div>
-
-                {currentTrack && canRate && onToggleLike ? (
-                  <button
-                    className={`wave-ctrl-btn wave-ctrl-sm ${isLiked ? 'liked' : ''}`}
-                    title={isLiked ? 'Убрать из любимого (L)' : 'В любимое (L)'}
-                    onClick={onToggleLike}
-                  >
-                    <Heart size={16} fill={isLiked ? '#ff4d6d' : 'none'} />
-                  </button>
-                ) : null}
+                )}
               </div>
+            </div>
+          </div>
 
-              {/* Row 2: Desktop / TV Transport Buttons (hidden on phone — tap anywhere to play/pause, swipe to skip!) */}
-              {showDesktopTransport ? (
-                <div className="wave-controls-bar" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    className="wave-ctrl-btn"
-                    title="Предыдущий трек (←)"
-                    onClick={onPrevWave}
-                  >
-                    <SkipBack size={20} />
-                  </button>
+          {/* Bottom Glass Track-Progress Capsule + Desktop-only Transport Controls (pulled snugly under cover) */}
+          <div
+            className="wave-bottom-info"
+            style={{
+              transform: `translate3d(${dragOffset * 0.4}px, 0, 0)`,
+              width: '100%',
+              maxWidth: 560,
+              padding: '0 14px',
+            }}
+          >
+            {!waveHasTracks && isWaveActive ? (
+              <div className="wave-empty-hint">
+                Все доступные незнакомые треки уже прослушаны или скрыты
+              </div>
+            ) : (
+              <>
+                {/* Row 1: [Vertical Volume (Desktop)] [Dislike] — [Glass Progress Capsule: Artist — Title] — [Like] */}
+                <div className="wave-capsule-row" onClick={(e) => e.stopPropagation()}>
+                  {!isMobileViewport && !isTVMode && onChangeVolume && (
+                    <div
+                      className="wave-vol-anchor"
+                      onMouseEnter={() => setVolOpen(true)}
+                      onMouseLeave={() => setVolOpen(false)}
+                    >
+                      <button
+                        className="wave-ctrl-btn wave-ctrl-sm"
+                        title={volume === 0 ? 'Включить звук' : 'Громкость'}
+                        onClick={() => onChangeVolume(volume === 0 ? prevVolRef.current || 0.8 : 0)}
+                      >
+                        {volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                      </button>
+                      {volOpen && (
+                        <div className="wave-vol-popover-v">
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.02}
+                            value={volume}
+                            onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
+                            className="wave-vol-slider-v"
+                            aria-label="Громкость"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  <button
-                    className="wave-ctrl-btn wave-ctrl-play"
-                    title={isPlaying ? 'Пауза (Пробел)' : 'Играть (Пробел)'}
-                    onClick={onStartOrToggleWave}
-                    aria-label={isPlaying ? 'Пауза' : 'Играть'}
-                  >
-                    {isPlaying ? (
-                      <Pause size={24} color="#fff" fill="#fff" />
-                    ) : (
-                      <Play size={24} color="#fff" fill="#fff" style={{ marginLeft: 3 }} />
-                    )}
-                  </button>
+                  {currentTrack && canRate && onDislike ? (
+                    <button
+                      className="wave-ctrl-btn wave-ctrl-sm"
+                      title="Не моё"
+                      onClick={() => {
+                        setSlideDir('next');
+                        onDislike();
+                      }}
+                    >
+                      <ThumbsDown size={16} />
+                    </button>
+                  ) : null}
 
-                  <button
-                    className="wave-ctrl-btn"
-                    title="Следующий трек (→)"
-                    onClick={onNextWave}
+                  {/* Glass Track Progress Capsule (click anywhere to seek!) */}
+                  <div
+                    className="wave-track-capsule"
+                    onClick={(e) => {
+                      if (!onSeek || !duration) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      onSeek(ratio * duration);
+                    }}
+                    title={currentTrack ? 'Нажми в любом месте, чтобы перемотать' : undefined}
                   >
-                    <SkipForward size={20} />
-                  </button>
+                    <div className="wave-capsule-fill" style={{ width: `${pct}%` }} />
+                    <div className="wave-capsule-content">
+                      {currentTrack ? (
+                        <>
+                          <span className="wave-capsule-time">{fmtSec(currentTime)}</span>
+                          <span
+                            key={currentTrack.hash}
+                            className={`wave-capsule-label ${slideDir === 'prev' ? 'wave-text-prev' : 'wave-text-next'}`}
+                          >
+                            <span className="wave-capsule-artist">{currentTrack.artist}</span>
+                            <span className="wave-capsule-sep"> — </span>
+                            <span className="wave-capsule-title">{currentTrack.title}</span>
+                          </span>
+                          <span className="wave-capsule-time">{fmtSec(duration)}</span>
+                        </>
+                      ) : (
+                        <span className="wave-capsule-label">
+                          <span className="wave-capsule-title">Коснись экрана, чтобы поймать поток</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {currentTrack && canRate && onToggleLike ? (
+                    <button
+                      className={`wave-ctrl-btn wave-ctrl-sm ${isLiked ? 'liked' : ''}`}
+                      title={isLiked ? 'Убрать из любимого (L)' : 'В любимое (L)'}
+                      onClick={onToggleLike}
+                    >
+                      <Heart size={16} fill={isLiked ? '#ff4d6d' : 'none'} />
+                    </button>
+                  ) : null}
                 </div>
-              ) : (
-                <div className="wave-swipe-hint">тап — пауза • свайп — переключить</div>
-              )}
-            </>
-          )}
+
+                {/* Row 2: Desktop / TV Transport Buttons (hidden on phone — tap anywhere to play/pause, swipe to skip!) */}
+                {showDesktopTransport ? (
+                  <div className="wave-controls-bar" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      className="wave-ctrl-btn"
+                      title="Предыдущий трек (←)"
+                      onClick={handlePrevClick}
+                    >
+                      <SkipBack size={20} />
+                    </button>
+
+                    <button
+                      className="wave-ctrl-btn wave-ctrl-play"
+                      title={isPlaying ? 'Пауза (Пробел)' : 'Играть (Пробел)'}
+                      onClick={onStartOrToggleWave}
+                      aria-label={isPlaying ? 'Пауза' : 'Играть'}
+                    >
+                      {isPlaying ? (
+                        <Pause size={24} color="#fff" fill="#fff" />
+                      ) : (
+                        <Play size={24} color="#fff" fill="#fff" style={{ marginLeft: 3 }} />
+                      )}
+                    </button>
+
+                    <button
+                      className="wave-ctrl-btn"
+                      title="Следующий трек (→)"
+                      onClick={handleNextClick}
+                    >
+                      <SkipForward size={20} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="wave-swipe-hint">тап — пауза • свайп — переключить</div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </>
