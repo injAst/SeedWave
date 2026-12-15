@@ -2311,7 +2311,7 @@ html, body, #root {
   flex-shrink: 0;
 }
 
-/* Vertical Glass Volume Popover (no digits/percentages) */
+/* Vertical Glass Volume Popover (no digits/percentages + invisible hover bridge so it never disappears!) */
 .wave-vol-popover-v {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -2329,6 +2329,15 @@ html, body, #root {
   align-items: center;
   justify-content: center;
   z-index: 40;
+}
+
+.wave-vol-popover-v::after {
+  content: '';
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: 100%;
+  height: 16px;
 }
 
 .wave-vol-slider-v {

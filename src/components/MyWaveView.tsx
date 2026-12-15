@@ -107,6 +107,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const centerRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const prevVolRef = useRef<number>(volume > 0 ? volume : 0.85);
+  const volCloseTimerRef = useRef<number | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
   const [shaking, setShaking] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
@@ -529,8 +530,20 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   {!isMobileViewport && !isTVMode && onChangeVolume && (
                     <div
                       className="wave-vol-anchor"
-                      onMouseEnter={() => setVolOpen(true)}
-                      onMouseLeave={() => setVolOpen(false)}
+                      onMouseEnter={() => {
+                        if (volCloseTimerRef.current) {
+                          window.clearTimeout(volCloseTimerRef.current);
+                          volCloseTimerRef.current = null;
+                        }
+                        setVolOpen(true);
+                      }}
+                      onMouseLeave={() => {
+                        if (volCloseTimerRef.current) window.clearTimeout(volCloseTimerRef.current);
+                        volCloseTimerRef.current = window.setTimeout(() => {
+                          setVolOpen(false);
+                          volCloseTimerRef.current = null;
+                        }, 180);
+                      }}
                     >
                       <button
                         className="wave-ctrl-btn wave-ctrl-sm"
