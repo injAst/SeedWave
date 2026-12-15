@@ -2744,7 +2744,7 @@ export default function App() {
 
   const volPct = Math.round(volume * 100);
   const currentCoverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
-  const isWaveFullscreen = tab === 'wave';
+  const isWaveFullscreen = tab === 'wave' && !normalizedQuery;
   const shellThemeClass = `${isWaveFullscreen ? 'wave-focus' : ''} ${
     tab === 'favorites' ? 'theme-fav' : tab === 'seeds' || tab === 'playlists' ? 'theme-mint' : ''
   }`;
@@ -3349,63 +3349,132 @@ export default function App() {
         </div>
         )}
 
-        {/* Global Search Results Overlay */}
+        {/* Global Search Results Full-Height Scrollable Overlay */}
         {normalizedQuery && (
-          <div className="panel-card" style={{ marginBottom: 20 }}>
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <h3>Результаты поиска: «{globalSearch}»</h3>
-              <button className="btn-secondary" style={{ padding: '5px 11px', fontSize: 12 }} onClick={() => setGlobalSearch('')}>
+          <div className="search-overlay-panel">
+            <div className="search-overlay-head">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  Поиск: «{globalSearch}»
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 1 }}>
+                  Треков: {searchTracks.length}
+                  {searchArtists.length > 0 ? ` • Авторов: ${searchArtists.length}` : ''}
+                  {searchPlaylists.length > 0 ? ` • Плейлистов: ${searchPlaylists.length}` : ''}
+                </div>
+              </div>
+              <button
+                className="btn-secondary"
+                style={{ padding: '6px 12px', fontSize: 12, flexShrink: 0 }}
+                onClick={() => setGlobalSearch('')}
+              >
                 Закрыть
               </button>
             </div>
-            {searchArtists.length > 0 && (
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>Авторы ({searchArtists.length})</div>
-                <div className="row" style={{ flexWrap: 'wrap', marginTop: 6 }}>
-                  {searchArtists.map((a) => (
-                    <button
-                      key={a.id}
-                      className="chip active"
-                      onClick={() => {
-                        setSelectedArtistId(a.id);
-                        setTab('artists');
-                        setGlobalSearch('');
-                      }}
-                    >
-                      <UserCircle2 size={14} /> {a.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {searchPlaylists.length > 0 && (
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>Плейлисты ({searchPlaylists.length})</div>
-                <div className="row" style={{ flexWrap: 'wrap', marginTop: 6 }}>
-                  {searchPlaylists.map((p) => (
-                    <button
-                      key={p.id}
-                      className="chip"
-                      onClick={() => {
-                        setTab('playlists');
-                        setGlobalSearch('');
-                      }}
-                    >
-                      <ListMusic size={14} /> {p.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div>
-              <div className="nav-section-label" style={{ paddingLeft: 0 }}>Треки ({searchTracks.length})</div>
-              {searchTracks.length === 0 ? (
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>Треков не найдено</div>
-              ) : (
-                <div className="track-list" style={{ marginTop: 6 }}>
-                  {searchTracks.map(renderTrackRow)}
+
+            <div className="search-overlay-body">
+              {searchArtists.length > 0 && (
+                <div>
+                  <div className="nav-section-label" style={{ paddingLeft: 0, marginBottom: 6 }}>
+                    Авторы ({searchArtists.length})
+                  </div>
+                  <div className="search-chips-strip">
+                    {searchArtists.map((a) => (
+                      <button
+                        key={a.id}
+                        className="chip active"
+                        onClick={() => {
+                          setSelectedArtistId(a.id);
+                          setTab('artists');
+                          setGlobalSearch('');
+                        }}
+                      >
+                        <UserCircle2 size={14} /> {a.name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
+
+              {searchPlaylists.length > 0 && (
+                <div>
+                  <div className="nav-section-label" style={{ paddingLeft: 0, marginBottom: 6 }}>
+                    Плейлисты ({searchPlaylists.length})
+                  </div>
+                  <div className="search-chips-strip">
+                    {searchPlaylists.map((p) => (
+                      <button
+                        key={p.id}
+                        className="chip"
+                        onClick={() => {
+                          setTab('playlists');
+                          setGlobalSearch('');
+                        }}
+                      >
+                        <ListMusic size={14} /> {p.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0, marginBottom: 8 }}>
+                  Треки ({searchTracks.length})
+                </div>
+                {searchTracks.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '14px 4px' }}>
+                    Треков не найдено
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    {searchTracks.map((t) => {
+                      const isActive = currentTrack?.hash === t.hash;
+                      const liked = favoriteHashes.has(t.hash);
+                      const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                      return (
+                        <div
+                          key={t.hash}
+                          className={`search-track-row ${isActive ? 'active' : ''}`}
+                          onClick={() => {
+                            (document.activeElement as HTMLElement | null)?.blur?.();
+                            setActiveQueue(searchTracks);
+                            isActive ? togglePlay() : playTrack(t);
+                          }}
+                        >
+                          <div
+                            className="search-track-cover"
+                            style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                          >
+                            {isActive && isPlaying ? (
+                              <Pause size={17} color="#fff" />
+                            ) : (
+                              <Play size={17} color="#fff" style={{ marginLeft: 2 }} />
+                            )}
+                          </div>
+                          <div className="search-track-meta">
+                            <div className="search-track-title">{t.title}</div>
+                            <div className="search-track-sub">
+                              {t.artist} • {formatTime(t.duration)}
+                            </div>
+                          </div>
+                          <button
+                            className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
+                            title={liked ? 'Убрать из любимого' : 'В любимое'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleFavorite(t.hash);
+                            }}
+                            style={{ flexShrink: 0 }}
+                          >
+                            <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -3709,7 +3778,7 @@ export default function App() {
           })()
         )}
 
-        {tab === 'wave' && !isTVDevice && (
+        {tab === 'wave' && !isTVDevice && !normalizedQuery && (
           <MyWaveView
             analyser={analyserState}
             currentTrack={currentTrack}
