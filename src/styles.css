@@ -1772,25 +1772,86 @@ html, body, #root {
   text-align: center;
 }
 
-/* Mobile Curved Bottom Dome Carousel (Yandex Music Mobile style) */
-.wave-mobile-domes {
-  width: calc(100% + 26px);
-  margin: 0 -13px -10px;
-  padding: 22px 14px 4px;
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-  overflow-x: auto;
-  overflow-y: visible;
-  -webkit-overflow-scrolling: touch;
-  touch-action: pan-x;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
+/* Mobile Swipeable Curved Semicircle Arch (⌒) */
+.wave-mobile-arc-pull {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 18px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 16, 22, 0.56);
+  backdrop-filter: blur(14px);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
   flex-shrink: 0;
+  margin-bottom: 2px;
+  transition: transform 0.18s ease, background 0.18s ease;
 }
 
-.wave-mobile-domes::-webkit-scrollbar {
-  display: none;
+.wave-arc-grabber {
+  width: 34px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.34);
+  display: block;
+}
+
+.wave-mobile-arc-sheet {
+  position: relative;
+  width: calc(100% + 26px);
+  margin: 0 -13px -10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: max-height 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.wave-mobile-arc-sheet.open {
+  max-height: 150px;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.wave-mobile-arc-sheet.closed {
+  max-height: 0;
+  opacity: 0;
+  transform: translate3d(0, 44px, 0);
+  pointer-events: none;
+}
+
+.wave-mobile-arc-handle {
+  background: transparent;
+  border: none;
+  padding: 4px 24px 8px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wave-mobile-arc-stage {
+  position: relative;
+  width: 100%;
+  height: 122px;
+  overflow: visible;
+  touch-action: none;
+}
+
+.wave-mobile-arc-card {
+  position: absolute !important;
+  left: 50%;
+  top: 22px;
+  width: 118px;
+  height: 98px;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, border-color 0.2s ease;
+  will-change: transform, opacity;
 }
 
 .wave-dome-card {
@@ -1799,7 +1860,7 @@ html, body, #root {
   height: 92px;
   padding: 26px 8px 10px;
   border-radius: 58px 58px 0 0 / 34px 34px 0 0;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-bottom: none;
   color: #fff;
   display: flex;
@@ -1808,13 +1869,11 @@ html, body, #root {
   justify-content: flex-end;
   text-align: center;
   cursor: pointer;
-  scroll-snap-align: center;
-  transition: transform 0.2s ease, border-color 0.2s ease;
 }
 
 .wave-dome-card.active {
-  transform: translateY(-4px);
-  border-color: rgba(255, 255, 255, 0.45);
+  border-color: rgba(255, 255, 255, 0.52);
+  box-shadow: 0 -6px 26px rgba(255, 255, 255, 0.12);
 }
 
 .wave-dome-badge {

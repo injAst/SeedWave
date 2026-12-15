@@ -106,6 +106,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const centerRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const arcTouchRef = useRef<{ x: number; y: number; startCenter: number; moved: boolean } | null>(null);
   const prevVolRef = useRef<number>(volume > 0 ? volume : 0.85);
   const volCloseTimerRef = useRef<number | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
@@ -113,6 +114,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [volOpen, setVolOpen] = useState(false);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
   const [wheelCenter, setWheelCenter] = useState(1.6);
+  const [mobileArcOpen, setMobileArcOpen] = useState(true);
+  const [mobileArcCenter, setMobileArcCenter] = useState(0);
   const [isMobileViewport, setIsMobileViewport] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 768
   );
@@ -205,10 +208,11 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     return [...base, ...artistItems];
   }, [waveArtists]);
 
-  // Keep wheelCenter within bounds when item count changes
+  // Keep wheelCenter and mobileArcCenter within bounds when item count changes
   useEffect(() => {
     const maxIdx = Math.max(0, wheelItems.length - 1);
     setWheelCenter((prev) => Math.max(0, Math.min(maxIdx, prev)));
+    setMobileArcCenter((prev) => Math.max(0, Math.min(maxIdx, prev)));
   }, [wheelItems.length]);
 
   // Ultra-lightweight bass energy driver (desktop only with real WebAudio analyser; updates 1 CSS var at ~24fps, zero Canvas!)
@@ -278,7 +282,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     touchStartRef.current = null;
     setDragOffset(0);
 
-    // Swipe RIGHT-TO-LEFT (dx < 0) -> Next track, Swipe LEFT-TO-RIGHT (dx > 0) -> Previous track
+    // Horizontal swipe -> Next/Prev track; Vertical swipe -> Show/Hide curved preset arch on mobile!
     if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
       if (dx < 0) {
         setSlideDir('next');
@@ -287,7 +291,51 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         setSlideDir('prev');
         onPrevWave();
       }
+    } else if (isMobileViewport && !isTVMode && Math.abs(dy) > 42 && Math.abs(dy) > Math.abs(dx)) {
+      if (dy < 0) setMobileArcOpen(true);
+      else setMobileArcOpen(false);
     }
+  };
+
+  const handleArcTouchStart = (e: React.TouchEvent) => {
+    e.stopPropagation();
+    arcTouchRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      startCenter: mobileArcCenter,
+      moved: false,
+    };
+  };
+
+  const handleArcTouchMove = (e: React.TouchEvent) => {
+    e.stopPropagation();
+    const st = arcTouchRef.current;
+    if (!st) return;
+    const dx = e.touches[0].clientX - st.x;
+    const dy = e.touches[0].clientY - st.y;
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) st.moved = true;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      const maxIdx = Math.max(0, wheelItems.length - 1);
+      const nextCenter = Math.max(0, Math.min(maxIdx, st.startCenter - dx / 115));
+      setMobileArcCenter(nextCenter);
+    }
+  };
+
+  const handleArcTouchEnd = (e: React.TouchEvent) => {
+    e.stopPropagation();
+    const st = arcTouchRef.current;
+    if (!st) return;
+    const dx = e.changedTouches[0].clientX - st.x;
+    const dy = e.changedTouches[0].clientY - st.y;
+    arcTouchRef.current = null;
+
+    if (dy > 38 && Math.abs(dy) > Math.abs(dx)) {
+      setMobileArcOpen(false);
+      return;
+    }
+    // Snap cleanly to nearest preset index on horizontal release
+    const maxIdx = Math.max(0, wheelItems.length - 1);
+    setMobileArcCenter((prev) => Math.max(0, Math.min(maxIdx, Math.round(prev))));
   };
 
   const handleNextClick = () => {
@@ -310,6 +358,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const handleSelectWheelItem = (item: PresetWheelItem, idx: number, e: React.MouseEvent) => {
     e.stopPropagation();
     setWheelCenter(idx);
+    setMobileArcCenter(idx);
     if (item.kind === 'shake') {
       if (!onShakeWave) return;
       setShaking(true);
@@ -664,38 +713,77 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           </div>
         </div>
 
-        {/* MOBILE: Horizontal Curved Dome Carousel at bottom (scrollable with finger, isolated from track swipe!) */}
+        {/* MOBILE: Swipe-Up / Swipe-Down Curved Semicircle Arch (⌒) */}
         {isMobileViewport && !isTVMode && (
-          <div
-            className="wave-mobile-domes"
-            onTouchStart={(e) => e.stopPropagation()}
-            onTouchMove={(e) => e.stopPropagation()}
-            onTouchEnd={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {wheelItems.map((item, idx) => {
-              const active = isItemActive(item);
-              return (
-                <button
-                  key={item.key}
-                  className={`wave-dome-card ${active ? 'active' : ''}`}
-                  style={{ background: item.domeBg }}
-                  onClick={(e) => handleSelectWheelItem(item, idx, e)}
-                >
-                  <span
-                    className={`wave-dome-badge ${item.kind === 'artist' ? 'is-artist' : ''}`}
-                    style={{
-                      background: item.kind === 'artist' ? 'rgba(20,18,24,0.85)' : item.accent,
-                    }}
-                  >
-                    {renderPresetIcon(item, 18)}
-                  </span>
-                  {item.sub && <span className="wave-dome-sub">{item.sub}</span>}
-                  <span className="wave-dome-label">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <>
+            {!mobileArcOpen && (
+              <button
+                className="wave-mobile-arc-pull"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMobileArcOpen(true);
+                }}
+              >
+                <span className="wave-arc-grabber" />
+                <span>Режимы волны</span>
+              </button>
+            )}
+
+            <div
+              className={`wave-mobile-arc-sheet ${mobileArcOpen ? 'open' : 'closed'}`}
+              onTouchStart={handleArcTouchStart}
+              onTouchMove={handleArcTouchMove}
+              onTouchEnd={handleArcTouchEnd}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                className="wave-mobile-arc-handle"
+                onClick={() => setMobileArcOpen(false)}
+                aria-label="Скрыть режимы"
+              >
+                <span className="wave-arc-grabber" />
+              </button>
+
+              <div className="wave-mobile-arc-stage">
+                {wheelItems.map((item, idx) => {
+                  const d = idx - mobileArcCenter;
+                  if (Math.abs(d) > 2.6) return null;
+                  const x = d * 118;
+                  // Semicircle arch curving gently downward on left & right edges
+                  const y = d * d * 24;
+                  const rot = d * 7;
+                  const scale = Math.max(0.76, 1 - Math.abs(d) * 0.11);
+                  const opacity = Math.max(0.22, 1 - Math.abs(d) * 0.3);
+                  const active = isItemActive(item);
+
+                  return (
+                    <button
+                      key={item.key}
+                      className={`wave-dome-card wave-mobile-arc-card ${active ? 'active' : ''}`}
+                      style={{
+                        background: item.domeBg,
+                        transform: `translate3d(calc(-50% + ${x}px), ${y}px, 0) rotate(${rot}deg) scale(${scale})`,
+                        opacity,
+                        zIndex: 10 - Math.round(Math.abs(d) * 3),
+                      }}
+                      onClick={(e) => handleSelectWheelItem(item, idx, e)}
+                    >
+                      <span
+                        className={`wave-dome-badge ${item.kind === 'artist' ? 'is-artist' : ''}`}
+                        style={{
+                          background: item.kind === 'artist' ? 'rgba(20,18,24,0.85)' : item.accent,
+                        }}
+                      >
+                        {renderPresetIcon(item, 18)}
+                      </span>
+                      {item.sub && <span className="wave-dome-sub">{item.sub}</span>}
+                      <span className="wave-dome-label">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
         )}
       </div>
     </>
