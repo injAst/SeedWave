@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Heart, Play, SkipBack, SkipForward, ThumbsDown } from 'lucide-react';
+import { Heart, Play, ThumbsDown } from 'lucide-react';
 import { SwarmTrack, WaveCharacter } from '../types';
 
 interface MyWaveViewProps {
@@ -71,6 +71,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   onDislike,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const centerTapRef = useRef<HTMLDivElement | null>(null);
   const coverImgRef = useRef<HTMLImageElement | null>(null);
   const parallaxRef = useRef<{ tx: number; ty: number; x: number; y: number }>({
     tx: 0,
@@ -198,14 +199,21 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
       const h = window.innerHeight;
       const minDim = Math.min(w, h);
 
-      // Smoothly ease parallax offset
+      // Smoothly ease parallax offset (applied to particles, aurora & inner cover lens — sphere stays 100% locked to Play button!)
       const pState = parallaxRef.current;
       pState.x += (pState.tx - pState.x) * 0.07;
       pState.y += (pState.ty - pState.y) * 0.07;
 
       const isDesktop = w > 860;
-      const cx = (isDesktop ? w * 0.56 : w * 0.5) + pState.x;
-      const cy = h * 0.48 + pState.y;
+      let cx = isDesktop ? w * 0.56 : w * 0.5;
+      let cy = h * 0.45;
+      if (centerTapRef.current) {
+        const rect = centerTapRef.current.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          cx = rect.left + rect.width / 2;
+          cy = rect.top + rect.height / 2;
+        }
+      }
 
       ctx.clearRect(0, 0, w, h);
       phase += isPlaying ? 0.028 : 0.009;
@@ -516,28 +524,43 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           </div>
         </div>
 
-        {/* Center invisible tap zone over the 3D sphere */}
+        {/* Center tap zone — mathematically locked 0px dead-center to the 3D sphere */}
         <div
+          ref={centerTapRef}
           className="wave-center-tap"
           onClick={onStartOrToggleWave}
-          style={{ transform: `translateX(${dragOffset}px)` }}
+          style={{
+            transform: `translateX(${dragOffset}px)`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
           title={isPlaying ? 'Нажми для паузы' : 'Нажми, чтобы включить'}
         >
           {!isPlaying && (
-            <button className="wave-orb-center-btn" aria-label="Play">
-              <Play size={36} color="#fff" style={{ marginLeft: 4 }} />
+            <button
+              className="wave-orb-center-btn"
+              aria-label="Play"
+              style={{
+                margin: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Play size={34} color="#fff" style={{ marginLeft: 3 }} />
             </button>
           )}
         </div>
 
-        {/* Clean frameless synergy track info + integrated progress & minimal controls (replaces heavy mini-player) */}
+        {/* Clean frameless synergy row: [Dislike] — Track Title / Artist — [Like] + slim glowing seek bar */}
         <div
           className="wave-bottom-info"
           style={{
             transform: `translateX(${dragOffset * 0.6}px)`,
             width: '100%',
-            maxWidth: 420,
-            padding: '0 16px 10px',
+            maxWidth: 460,
+            padding: '0 16px 14px',
           }}
         >
           {!waveHasTracks && isWaveActive ? (
@@ -546,156 +569,148 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             </div>
           ) : (
             <>
-              <h2
-                className="wave-track-name"
+              <div
                 style={{
-                  fontSize: 'clamp(22px, 3.2vw, 30px)',
-                  maxWidth: '100%',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 14,
+                  width: '100%',
+                  marginBottom: currentTrack ? 14 : 6,
                 }}
               >
-                {currentTrack ? currentTrack.title : 'Коснись сферы, чтобы поймать поток'}
-              </h2>
-              <div className="wave-track-sub" style={{ fontSize: 15, marginBottom: 10 }}>
-                {currentTrack ? currentTrack.artist : 'Персональный P2P-эфир'}
+                {currentTrack && canRate && onDislike ? (
+                  <button
+                    className="icon-btn"
+                    title="Не моё"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDislike();
+                    }}
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      flexShrink: 0,
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      border: '1px solid rgba(255, 255, 255, 0.16)',
+                      backdropFilter: 'blur(12px)',
+                      color: 'rgba(255, 255, 255, 0.85)',
+                    }}
+                  >
+                    <ThumbsDown size={18} />
+                  </button>
+                ) : (
+                  currentTrack && <div style={{ width: 44, flexShrink: 0 }} />
+                )}
+
+                <div style={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
+                  <h2
+                    className="wave-track-name"
+                    style={{
+                      fontSize: 'clamp(21px, 3vw, 28px)',
+                      maxWidth: '100%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      margin: 0,
+                    }}
+                  >
+                    {currentTrack ? currentTrack.title : 'Коснись сферы, чтобы поймать поток'}
+                  </h2>
+                  <div
+                    className="wave-track-sub"
+                    style={{
+                      fontSize: 14.5,
+                      marginTop: 3,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {currentTrack ? currentTrack.artist : 'Персональный P2P-эфир'}
+                  </div>
+                </div>
+
+                {currentTrack && canRate && onToggleLike ? (
+                  <button
+                    className="icon-btn"
+                    title={isLiked ? 'Убрать из любимого' : 'В любимое'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleLike();
+                    }}
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      flexShrink: 0,
+                      background: isLiked ? 'rgba(255, 77, 109, 0.24)' : 'rgba(255, 255, 255, 0.08)',
+                      border: isLiked
+                        ? '1px solid rgba(255, 77, 109, 0.6)'
+                        : '1px solid rgba(255, 255, 255, 0.16)',
+                      boxShadow: isLiked ? '0 0 18px rgba(255, 77, 109, 0.35)' : 'none',
+                      backdropFilter: 'blur(12px)',
+                      color: isLiked ? '#ff4d6d' : 'rgba(255, 255, 255, 0.9)',
+                    }}
+                  >
+                    <Heart size={18} fill={isLiked ? '#ff4d6d' : 'none'} />
+                  </button>
+                ) : (
+                  currentTrack && <div style={{ width: 44, flexShrink: 0 }} />
+                )}
               </div>
 
               {currentTrack && (
-                <>
-                  {/* Ultra-slim glowing interactive seek line */}
-                  <div style={{ width: '100%', maxWidth: 340, marginBottom: 12 }}>
+                <div style={{ width: '100%', maxWidth: 340, marginBottom: 10 }}>
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!onSeek || !duration) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      onSeek(ratio * duration);
+                    }}
+                    style={{
+                      height: 16,
+                      display: 'flex',
+                      alignItems: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
                     <div
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!onSeek || !duration) return;
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                        onSeek(ratio * duration);
-                      }}
                       style={{
-                        height: 16,
-                        display: 'flex',
-                        alignItems: 'center',
-                        cursor: 'pointer',
+                        width: '100%',
+                        height: 4,
+                        borderRadius: 999,
+                        background: 'rgba(255, 255, 255, 0.16)',
+                        overflow: 'hidden',
                       }}
                     >
                       <div
                         style={{
-                          width: '100%',
-                          height: 4,
+                          width: `${duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0}%`,
+                          height: '100%',
+                          background: 'linear-gradient(90deg, #ff4d1a, #ffb347)',
                           borderRadius: 999,
-                          background: 'rgba(255, 255, 255, 0.16)',
-                          overflow: 'hidden',
+                          boxShadow: '0 0 10px rgba(255, 110, 40, 0.7)',
                         }}
-                      >
-                        <div
-                          style={{
-                            width: `${duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0}%`,
-                            height: '100%',
-                            background: 'linear-gradient(90deg, #ff4d1a, #ffb347)',
-                            borderRadius: 999,
-                            boxShadow: '0 0 10px rgba(255, 110, 40, 0.7)',
-                          }}
-                        />
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: 11,
-                        color: 'rgba(255,255,255,0.58)',
-                        marginTop: 1,
-                      }}
-                    >
-                      <span>{fmtSec(currentTime)}</span>
-                      <span>{fmtSec(duration)}</span>
+                      />
                     </div>
                   </div>
-
-                  {/* Floating frameless glass action pills */}
                   <div
-                    className="row"
                     style={{
-                      gap: 12,
-                      justifyContent: 'center',
-                      alignItems: 'center',
-                      marginBottom: 8,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 11,
+                      color: 'rgba(255,255,255,0.58)',
+                      marginTop: 1,
                     }}
                   >
-                    {canRate && onDislike && (
-                      <button
-                        className="icon-btn"
-                        title="Не моё"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDislike();
-                        }}
-                        style={{
-                          width: 40,
-                          height: 40,
-                          background: 'rgba(255,255,255,0.08)',
-                          borderColor: 'rgba(255,255,255,0.14)',
-                        }}
-                      >
-                        <ThumbsDown size={16} />
-                      </button>
-                    )}
-                    <button
-                      className="icon-btn"
-                      title="Предыдущий трек"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPrevWave();
-                      }}
-                      style={{
-                        width: 42,
-                        height: 42,
-                        background: 'rgba(255,255,255,0.08)',
-                        borderColor: 'rgba(255,255,255,0.14)',
-                      }}
-                    >
-                      <SkipBack size={18} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      title="Следующий трек"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onNextWave();
-                      }}
-                      style={{
-                        width: 42,
-                        height: 42,
-                        background: 'rgba(255,255,255,0.08)',
-                        borderColor: 'rgba(255,255,255,0.14)',
-                      }}
-                    >
-                      <SkipForward size={18} />
-                    </button>
-                    {canRate && onToggleLike && (
-                      <button
-                        className="icon-btn"
-                        title={isLiked ? 'Убрать из любимого' : 'В любимое'}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleLike();
-                        }}
-                        style={{
-                          width: 40,
-                          height: 40,
-                          background: isLiked ? 'rgba(255, 77, 109, 0.22)' : 'rgba(255,255,255,0.08)',
-                          borderColor: isLiked ? 'rgba(255, 77, 109, 0.55)' : 'rgba(255,255,255,0.14)',
-                          color: isLiked ? '#ff4d6d' : '#fff',
-                        }}
-                      >
-                        <Heart size={16} fill={isLiked ? '#ff4d6d' : 'none'} />
-                      </button>
-                    )}
+                    <span>{fmtSec(currentTime)}</span>
+                    <span>{fmtSec(duration)}</span>
                   </div>
-                </>
+                </div>
               )}
 
               <div className="wave-swipe-hint">← назад • свайп по экрану • дальше →</div>
