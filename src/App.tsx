@@ -2251,6 +2251,32 @@ export default function App() {
     };
   }, [playAdjacent, playNextWaveTrack, playTrack, volume]);
 
+  // Smart TV D-Pad Focus Management: always places remote cursor in the most natural spot when switching tabs
+  useEffect(() => {
+    if (!isTVDevice) return;
+    const timer = window.setTimeout(() => {
+      if (tab === 'discover') {
+        const activeIdx = currentTrackRef.current
+          ? tracks.findIndex((t) => t.hash === currentTrackRef.current?.hash)
+          : -1;
+        const targetIdx = activeIdx >= 0 ? activeIdx : 0;
+        const el = document.querySelector(`[data-tv-track-btn="${targetIdx}"]`) as HTMLElement | null;
+        if (el) {
+          el.focus({ preventScroll: true });
+          el.scrollIntoView({ block: 'center', behavior: 'auto' });
+        }
+      } else if (tab === 'wave') {
+        const playBtn = document.querySelector('[data-tv-wave-play="1"]') as HTMLElement | null;
+        if (playBtn) playBtn.focus();
+      } else if (tab === 'rooms' || tab === 'settings') {
+        const main = document.querySelector('.main-area');
+        const firstCtrl = main?.querySelector('.panel-card button, .panel-card input, .section-header button') as HTMLElement | null;
+        if (firstCtrl) firstCtrl.focus();
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [isTVDevice, tab]);
+
   // Desktop keyboard shortcuts (Space, Left/Right, L = Like, Ctrl+K or / = Search, Esc = Close search)
   useEffect(() => {
     if (isTVDevice) return;
@@ -3308,9 +3334,20 @@ export default function App() {
                 ▶ Экран
               </button>
               <button
+                data-tv-nav="discover"
                 className={tab === 'discover' ? 'btn-primary' : 'btn-secondary'}
                 style={{ padding: '6px 12px', fontSize: 'clamp(12px, 1.9vh, 14px)' }}
                 onClick={() => setTab('discover')}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' && tab === 'discover') {
+                    e.preventDefault();
+                    const first = document.querySelector('[data-tv-track-btn="0"]') as HTMLElement | null;
+                    if (first) {
+                      first.focus({ preventScroll: true });
+                      first.scrollIntoView({ block: 'center', behavior: 'auto' });
+                    }
+                  }
+                }}
               >
                 🎵 Треки
               </button>
@@ -4008,6 +4045,7 @@ export default function App() {
                           <SkipBack size={22} />
                         </button>
                         <button
+                          data-tv-wave-play="1"
                           className="btn-primary"
                           style={{
                             width: 'clamp(58px, 11vh, 80px)',
@@ -4085,6 +4123,7 @@ export default function App() {
                       Нажми «Включить музыку» или выбери трек во вкладке «Треки»
                     </div>
                     <button
+                      data-tv-wave-play="1"
                       className="btn-primary"
                       style={{ padding: 'clamp(10px, 2vh, 14px) 28px', fontSize: 'clamp(14px, 2.4vh, 18px)', borderRadius: 999 }}
                       onClick={() => {
@@ -4220,8 +4259,117 @@ export default function App() {
           />
         )}
 
-        {/* TAB: DISCOVER / SWARM (Clean Card Grid, no hero clutter) */}
-        {tab === 'discover' && (
+        {/* TAB: DISCOVER / TRACKS ON YANDEX TV (Ultra-Clean D-Pad Track List: ONLY Tracks + Likes, no clutter, no mini-player!) */}
+        {tab === 'discover' && isTVDevice && (
+          <div className="tv-tracks-shell">
+            <div className="tv-tracks-head">
+              <h2>Треки ({tracks.length})</h2>
+              <span className="tv-tracks-hint">↑↓ листать • OK играть/пауза • → лайк</span>
+            </div>
+            {tracks.length === 0 ? (
+              <div className="panel-card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
+                В библиотеке пока нет треков
+              </div>
+            ) : (
+              <div className="tv-tracks-list">
+                {tracks.map((t, idx) => {
+                  const isActive = currentTrack?.hash === t.hash;
+                  const liked = favoriteHashes.has(t.hash);
+                  const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                  return (
+                    <div key={t.hash} className={`tv-track-row ${isActive ? 'active' : ''}`}>
+                      <button
+                        data-tv-track-btn={idx}
+                        className="tv-track-main-btn"
+                        onFocus={(e) => {
+                          e.currentTarget.scrollIntoView({ block: 'center', behavior: 'auto' });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            const next = document.querySelector(`[data-tv-track-btn="${idx + 1}"]`) as HTMLElement | null;
+                            if (next) next.focus();
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            if (idx === 0) {
+                              const nav = document.querySelector('[data-tv-nav="discover"]') as HTMLElement | null;
+                              if (nav) nav.focus();
+                            } else {
+                              const prev = document.querySelector(`[data-tv-track-btn="${idx - 1}"]`) as HTMLElement | null;
+                              if (prev) prev.focus();
+                            }
+                          } else if (e.key === 'ArrowRight' && authUser) {
+                            e.preventDefault();
+                            const likeBtn = document.querySelector(`[data-tv-like-btn="${idx}"]`) as HTMLElement | null;
+                            if (likeBtn) likeBtn.focus();
+                          }
+                        }}
+                        onClick={() => {
+                          // Start/toggle track while keeping D-Pad cursor right on this row!
+                          setActiveQueue(tracks);
+                          isActive ? togglePlay() : playTrack(t);
+                        }}
+                      >
+                        <span
+                          className="tv-track-cover"
+                          style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                        >
+                          {isActive && isPlaying ? (
+                            <Pause size={20} color="#fff" />
+                          ) : (
+                            <Play size={20} color="#fff" style={{ marginLeft: 2 }} />
+                          )}
+                        </span>
+                        <span className="tv-track-copy">
+                          <span className="tv-track-title">{t.title}</span>
+                          <span className="tv-track-artist">{t.artist}</span>
+                        </span>
+                        <span className="tv-track-dur">{formatTime(t.duration)}</span>
+                      </button>
+
+                      {authUser && (
+                        <button
+                          data-tv-like-btn={idx}
+                          className={`tv-track-like-btn ${liked ? 'liked' : ''}`}
+                          title={liked ? 'Убрать из любимого' : 'В любимое'}
+                          onFocus={(e) => {
+                            e.currentTarget.scrollIntoView({ block: 'center', behavior: 'auto' });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowLeft') {
+                              e.preventDefault();
+                              const rowBtn = document.querySelector(`[data-tv-track-btn="${idx}"]`) as HTMLElement | null;
+                              if (rowBtn) rowBtn.focus();
+                            } else if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              const next = document.querySelector(`[data-tv-like-btn="${idx + 1}"]`) as HTMLElement | null;
+                              if (next) next.focus();
+                            } else if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              if (idx === 0) {
+                                const nav = document.querySelector('[data-tv-nav="discover"]') as HTMLElement | null;
+                                if (nav) nav.focus();
+                              } else {
+                                const prev = document.querySelector(`[data-tv-like-btn="${idx - 1}"]`) as HTMLElement | null;
+                                if (prev) prev.focus();
+                              }
+                            }
+                          }}
+                          onClick={() => handleToggleFavorite(t.hash)}
+                        >
+                          <Heart size={20} fill={liked ? '#ff4d6d' : 'none'} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB: DISCOVER / SWARM (PC & Mobile) */}
+        {tab === 'discover' && !isTVDevice && (
           <>
             <div className="section-header">
               <div>
@@ -7937,10 +8085,10 @@ export default function App() {
         </aside>
       )}
 
-      {/* FLOATING GLASS PILL MINI-PLAYER DOCK (hidden on My Wave tab and TV Settings for pure unobstructed visuals) */}
+      {/* FLOATING GLASS PILL MINI-PLAYER DOCK (hidden on My Wave tab and ALL TV tabs for clean unobstructed remote navigation) */}
       <div
         className="player-dock-outer"
-        style={tab === 'wave' || (isTVDevice && tab === 'settings') ? { display: 'none' } : undefined}
+        style={tab === 'wave' || isTVDevice ? { display: 'none' } : undefined}
       >
         <footer className="player-bar">
           <div className="player-buttons">
