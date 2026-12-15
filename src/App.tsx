@@ -69,7 +69,7 @@ import { P2PEngine } from './p2p/p2pEngine';
 import { clearCoversDB, loadAllCoversFromDB, saveCoverToDB } from './p2p/storage';
 import { compressImageToDataUrl, extractAmbientColors, hashCoverDataUrl } from './audio/coverUtils';
 import { analyzeFolderBundle, CollectedFile, collectDroppedFiles, fromFileList } from './audio/folderImport';
-import { buildWaveQueue } from './audio/waveEngine';
+import { buildWaveQueue, EMPTY_WAVE_SIGNALS, WaveSignals } from './audio/waveEngine';
 import { PostcardModal } from './components/PostcardModal';
 import { AudioVisualizer } from './components/AudioVisualizer';
 import { MyWaveView } from './components/MyWaveView';
@@ -954,6 +954,49 @@ export default function App() {
   // My Wave state + full Back/Forward history stack (up to 200 tracks)
   const [isWaveActive, setIsWaveActive] = useState(false);
   const [waveCharacter, setWaveCharacter] = useState<WaveCharacter>('mix');
+  const [waveSignals, setWaveSignals] = useState<WaveSignals>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('seedwave_wave_signals') || 'null');
+      if (saved && typeof saved === 'object') {
+        return {
+          skippedTracks: saved.skippedTracks || {},
+          artistAffinity: saved.artistAffinity || {},
+          preferredBpm: typeof saved.preferredBpm === 'number' ? saved.preferredBpm : undefined,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return EMPTY_WAVE_SIGNALS;
+  });
+  const recordWaveBehavior = useCallback((track: SwarmTrack | null, kind: 'skip' | 'complete') => {
+    if (!track) return;
+    setWaveSignals((prev) => {
+      const nextSkipped = { ...prev.skippedTracks };
+      const nextAff = { ...prev.artistAffinity };
+      const artistKey = (track.artist || '').trim().toLowerCase();
+      if (kind === 'skip') {
+        nextSkipped[track.hash] = Math.min(4, (nextSkipped[track.hash] || 0) + 1);
+        if (artistKey) nextAff[artistKey] = Math.max(-5, (nextAff[artistKey] || 0) - 1);
+        if (track.artistId) nextAff[track.artistId] = Math.max(-5, (nextAff[track.artistId] || 0) - 1);
+      } else {
+        if (nextSkipped[track.hash]) delete nextSkipped[track.hash];
+        if (artistKey) nextAff[artistKey] = Math.min(10, (nextAff[artistKey] || 0) + 1.5);
+        if (track.artistId) nextAff[track.artistId] = Math.min(10, (nextAff[track.artistId] || 0) + 1.5);
+      }
+      const next: WaveSignals = {
+        skippedTracks: nextSkipped,
+        artistAffinity: nextAff,
+        preferredBpm: kind === 'complete' && track.bpm ? track.bpm : prev.preferredBpm,
+      };
+      try {
+        localStorage.setItem('seedwave_wave_signals', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
   const [waveSessionSeed] = useState(() => Math.floor(Math.random() * 1_000_000));
   const prefetchedHashRef = useRef<string | null>(null);
   const waveHistoryRef = useRef<{ stack: string[]; index: number }>(
@@ -1097,10 +1140,11 @@ export default function App() {
           dislikedHashes: dislikedSet,
           recentHashes,
           sessionSeed: waveSessionSeed,
+          signals: waveSignals,
         },
         10
       ),
-    [tracks, currentTrack?.hash, waveCharacter, favoriteHashes, dislikedSet, recentHashes, waveSessionSeed]
+    [tracks, currentTrack?.hash, waveCharacter, favoriteHashes, dislikedSet, recentHashes, waveSessionSeed, waveSignals]
   );
 
   useEffect(() => {
@@ -1265,7 +1309,7 @@ export default function App() {
           }
           setCurrentTrack(track);
           if (!opts?.fromWaveHistory) {
-            setRecentHashes((prev) => [track.hash, ...prev.filter((h) => h !== track.hash)].slice(0, 24));
+            setRecentHashes((prev) => [track.hash, ...prev.filter((h) => h !== track.hash)].slice(0, 40));
             const hist = waveHistoryRef.current;
             if (hist.stack[hist.index] !== track.hash) {
               const nextStack = hist.stack.slice(0, hist.index + 1);
@@ -1445,6 +1489,21 @@ export default function App() {
   }, [ensureAudioGraph, playTrack, showToast]);
 
   const playNextWaveTrack = useCallback(() => {
+    // Learn from listening behavior: early skip (<25% or <22s) cools down track & artist; >=75% rewards artist & BPM!
+    const cur = currentTrackRef.current;
+    const audio = audioRef.current;
+    if (cur && audio && isWaveActiveRef.current) {
+      const dur = audio.duration || cur.duration || 0;
+      const pos = audio.currentTime || 0;
+      if (dur > 10) {
+        if (pos >= dur * 0.75) {
+          recordWaveBehavior(cur, 'complete');
+        } else if (pos > 2 && (pos < 22 || pos < dur * 0.25)) {
+          recordWaveBehavior(cur, 'skip');
+        }
+      }
+    }
+
     const hist = waveHistoryRef.current;
     // If user previously swiped back, walk forward through their exact history first
     while (hist.index < hist.stack.length - 1) {
@@ -2101,6 +2160,9 @@ export default function App() {
 
     const onEnded = () => {
       setIsPlaying(false);
+      if (currentTrackRef.current) {
+        recordWaveBehavior(currentTrackRef.current, 'complete');
+      }
       if (activePostcardRef.current) {
         audio.currentTime = activePostcardRef.current.startTime;
         audio.play().catch(() => {});

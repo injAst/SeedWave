@@ -19,9 +19,8 @@ interface MyWaveViewProps {
 }
 
 const WAVE_CHARS: Array<{ id: WaveCharacter; label: string; hint: string }> = [
-  { id: 'mix', label: 'Микс', hint: 'Всё, кроме скрытого' },
-  { id: 'favorites', label: 'Любимое', hint: 'Только с ❤️' },
-  { id: 'discovery', label: 'Незнакомое', hint: 'Новые без ❤️' },
+  { id: 'mix', label: 'Микс', hint: 'Умный микс всей библиотеки' },
+  { id: 'discovery', label: 'Незнакомое', hint: 'Новые треки без ❤️' },
 ];
 
 interface Particle {
@@ -417,9 +416,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         >
           {!waveHasTracks && isWaveActive ? (
             <div className="wave-empty-hint">
-              {waveCharacter === 'favorites'
-                ? 'В «Любимом» пока нет треков — поставь ❤️ понравившимся песням'
-                : 'Все доступные незнакомые треки уже прослушаны или скрыты'}
+              Все доступные незнакомые треки уже прослушаны или скрыты
             </div>
           ) : (
             <>
