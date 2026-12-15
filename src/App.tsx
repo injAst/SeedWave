@@ -1011,6 +1011,7 @@ export default function App() {
     });
   }, []);
   const [waveSessionSeed, setWaveSessionSeed] = useState(() => Math.floor(Math.random() * 1_000_000));
+  const [activeArtistWaveId, setActiveArtistWaveId] = useState<string | null>(null);
   const prefetchedHashRef = useRef<string | null>(null);
   const waveHistoryRef = useRef<{ stack: string[]; index: number }>(
     (() => {
@@ -4110,6 +4111,17 @@ export default function App() {
             volume={volume}
             isLiked={Boolean(currentTrack && favoriteHashes.has(currentTrack.hash))}
             canRate={Boolean(authUser)}
+            activeArtistWaveId={activeArtistWaveId}
+            waveArtists={artists.slice(0, 8).map((a) => {
+              const aTrack = tracks.find(
+                (tr) => tr.artistId === a.id || tr.artist.trim().toLowerCase() === a.name.trim().toLowerCase()
+              );
+              return {
+                id: a.id,
+                name: a.name,
+                coverUrl: a.avatarDataUrl || (aTrack && settings.loadCovers ? trackCovers[aTrack.hash] : undefined),
+              };
+            })}
             onStartVoice={isTVDevice ? triggerTVVoice : undefined}
             onStartOrToggleWave={() => {
               if (!isWaveActive || !currentTrack) playNextWaveTrack();
@@ -4117,7 +4129,24 @@ export default function App() {
             }}
             onSeek={handleSeek}
             onChangeVolume={setVolume}
+            onSelectArtistWave={(artistId, artistName) => {
+              const artistTracks = tracks.filter(
+                (tr) =>
+                  !dislikedSet.has(tr.hash) &&
+                  (tr.artistId === artistId || tr.artist.trim().toLowerCase() === artistName.trim().toLowerCase())
+              );
+              if (artistTracks.length === 0) {
+                showToast(`У исполнителя ${artistName} пока нет треков`);
+                return;
+              }
+              const shuffled = [...artistTracks].sort(() => Math.random() - 0.5);
+              setActiveArtistWaveId(artistId);
+              setActiveQueue(shuffled);
+              playTrack(shuffled[0], { keepWave: false });
+              showToast(`🎵 Волна в стиле ${artistName}`);
+            }}
             onShakeWave={() => {
+              setActiveArtistWaveId(null);
               const freshSeed = Math.floor(Math.random() * 1_000_000);
               setWaveSessionSeed(freshSeed);
               const nextPool = buildWaveQueue(
@@ -4151,8 +4180,9 @@ export default function App() {
               }
             }}
             onChangeCharacter={(c) => {
+              setActiveArtistWaveId(null);
               setWaveCharacter(c);
-              if (isWaveActive) {
+              if (isWaveActive || activeArtistWaveId) {
                 const nextPool = buildWaveQueue(
                   {
                     tracks,

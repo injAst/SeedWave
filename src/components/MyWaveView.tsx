@@ -1,17 +1,28 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Compass,
+  Flame,
   Heart,
+  Moon,
   Music2,
   Pause,
   Play,
   Shuffle,
   SkipBack,
   SkipForward,
+  Sparkles,
   ThumbsDown,
+  UserCircle2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { SwarmTrack, WaveCharacter } from '../types';
+
+export interface WaveArtistChip {
+  id: string;
+  name: string;
+  coverUrl?: string;
+}
 
 interface MyWaveViewProps {
   analyser: AnalyserNode | null;
@@ -29,8 +40,11 @@ interface MyWaveViewProps {
   volume?: number;
   isLiked?: boolean;
   canRate?: boolean;
+  waveArtists?: WaveArtistChip[];
+  activeArtistWaveId?: string | null;
   onStartOrToggleWave: () => void;
   onChangeCharacter: (c: WaveCharacter) => void;
+  onSelectArtistWave?: (artistId: string, artistName: string) => void;
   onShakeWave?: () => void;
   onNextWave: () => void;
   onPrevWave: () => void;
@@ -47,12 +61,18 @@ function fmtSec(sec: number): string {
   return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
 
-const WAVE_CHARS: Array<{ id: WaveCharacter; label: string; hint: string }> = [
-  { id: 'mix', label: 'Микс', hint: 'Умный микс всей библиотеки' },
-  { id: 'discovery', label: 'Незнакомое', hint: 'Новые треки без ❤️' },
-  { id: 'chill', label: 'Спокойнее', hint: 'Более спокойный и мягкий темп' },
-  { id: 'energetic', label: 'Бодрее', hint: 'Энергичный ритм и высокий BPM' },
-];
+interface PresetWheelItem {
+  key: string;
+  kind: 'char' | 'shake' | 'artist';
+  charId?: WaveCharacter;
+  artistId?: string;
+  label: string;
+  sub?: string;
+  accent: string;
+  domeBg: string;
+  avatarUrl?: string;
+  icon?: 'mix' | 'shake' | 'discovery' | 'chill' | 'energetic' | 'artist';
+}
 
 export const MyWaveView: React.FC<MyWaveViewProps> = ({
   analyser,
@@ -70,8 +90,11 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   volume = 0.85,
   isLiked = false,
   canRate = false,
+  waveArtists = [],
+  activeArtistWaveId = null,
   onStartOrToggleWave,
   onChangeCharacter,
+  onSelectArtistWave,
   onShakeWave,
   onNextWave,
   onPrevWave,
@@ -88,6 +111,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [shaking, setShaking] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
+  const [wheelCenter, setWheelCenter] = useState(1.6);
   const [isMobileViewport, setIsMobileViewport] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 768
   );
@@ -102,6 +126,89 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   useEffect(() => {
     if (volume > 0) prevVolRef.current = volume;
   }, [volume]);
+
+  // Build rich curved preset wheel items (Core moods + Shake + Library Artists)
+  const wheelItems = useMemo<PresetWheelItem[]>(() => {
+    const base: PresetWheelItem[] = [
+      {
+        key: 'char-mix',
+        kind: 'char',
+        charId: 'mix',
+        label: 'Умный микс',
+        sub: 'Моя волна',
+        accent: '#ff6b2b',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(255, 92, 34, 0.72), rgba(120, 26, 14, 0.25) 75%)',
+        icon: 'mix',
+      },
+      {
+        key: 'action-shake',
+        kind: 'shake',
+        label: 'Встряхнуть волну',
+        sub: 'Обновить поток',
+        accent: '#facc15',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(250, 204, 21, 0.65), rgba(120, 82, 8, 0.22) 75%)',
+        icon: 'shake',
+      },
+      {
+        key: 'char-discovery',
+        kind: 'char',
+        charId: 'discovery',
+        label: 'Незнакомое',
+        sub: 'Новые открытия',
+        accent: '#a855f7',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(168, 85, 247, 0.68), rgba(59, 20, 110, 0.25) 75%)',
+        icon: 'discovery',
+      },
+      {
+        key: 'char-chill',
+        kind: 'char',
+        charId: 'chill',
+        label: 'Спокойнее',
+        sub: 'Мягкий темп',
+        accent: '#38bdf8',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(56, 189, 248, 0.62), rgba(14, 58, 92, 0.24) 75%)',
+        icon: 'chill',
+      },
+      {
+        key: 'char-energetic',
+        kind: 'char',
+        charId: 'energetic',
+        label: 'Бодрее',
+        sub: 'Энергичный ритм',
+        accent: '#f43f5e',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(244, 63, 94, 0.7), rgba(112, 16, 40, 0.25) 75%)',
+        icon: 'energetic',
+      },
+    ];
+
+    const artistItems: PresetWheelItem[] = waveArtists.slice(0, 6).map((a, idx) => {
+      const palette = [
+        'radial-gradient(circle at 50% 18%, rgba(99, 102, 241, 0.62), rgba(30, 27, 75, 0.25) 75%)',
+        'radial-gradient(circle at 50% 18%, rgba(236, 72, 153, 0.62), rgba(95, 18, 56, 0.25) 75%)',
+        'radial-gradient(circle at 50% 18%, rgba(20, 184, 166, 0.62), rgba(12, 74, 70, 0.25) 75%)',
+        'radial-gradient(circle at 50% 18%, rgba(245, 158, 11, 0.62), rgba(92, 52, 8, 0.25) 75%)',
+      ];
+      return {
+        key: `artist-${a.id}`,
+        kind: 'artist',
+        artistId: a.id,
+        label: a.name,
+        sub: 'В стиле артиста',
+        accent: '#e2e8f0',
+        domeBg: palette[idx % palette.length],
+        avatarUrl: a.coverUrl,
+        icon: 'artist',
+      };
+    });
+
+    return [...base, ...artistItems];
+  }, [waveArtists]);
+
+  // Keep wheelCenter within bounds when item count changes
+  useEffect(() => {
+    const maxIdx = Math.max(0, wheelItems.length - 1);
+    setWheelCenter((prev) => Math.max(0, Math.min(maxIdx, prev)));
+  }, [wheelItems.length]);
 
   // Ultra-lightweight bass energy driver (desktop only with real WebAudio analyser; updates 1 CSS var at ~24fps, zero Canvas!)
   useEffect(() => {
@@ -192,18 +299,64 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     onPrevWave();
   };
 
-  const triggerShake = (e: React.MouseEvent) => {
+  const handleWheelScroll = (e: React.WheelEvent) => {
     e.stopPropagation();
-    if (!onShakeWave) return;
-    setShaking(true);
-    onShakeWave();
-    window.setTimeout(() => setShaking(false), 520);
+    const maxIdx = Math.max(0, wheelItems.length - 1);
+    const step = Math.sign(e.deltaY) * 0.65;
+    setWheelCenter((prev) => Math.max(0, Math.min(maxIdx, Number((prev + step).toFixed(2)))));
+  };
+
+  const handleSelectWheelItem = (item: PresetWheelItem, idx: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setWheelCenter(idx);
+    if (item.kind === 'shake') {
+      if (!onShakeWave) return;
+      setShaking(true);
+      setSlideDir('next');
+      onShakeWave();
+      window.setTimeout(() => setShaking(false), 520);
+    } else if (item.kind === 'char' && item.charId) {
+      setSlideDir('next');
+      onChangeCharacter(item.charId);
+    } else if (item.kind === 'artist' && item.artistId && onSelectArtistWave) {
+      setSlideDir('next');
+      onSelectArtistWave(item.artistId, item.label);
+    }
+  };
+
+  const renderPresetIcon = (item: PresetWheelItem, size = 20) => {
+    if (item.kind === 'artist') {
+      return item.avatarUrl ? (
+        <img src={item.avatarUrl} alt={item.label} className="wave-preset-avatar-img" draggable={false} />
+      ) : (
+        <UserCircle2 size={size + 2} color="rgba(255,255,255,0.85)" />
+      );
+    }
+    switch (item.icon) {
+      case 'mix':
+        return <Sparkles size={size} color="#fff" />;
+      case 'shake':
+        return <Shuffle size={size} color="#181204" />;
+      case 'discovery':
+        return <Compass size={size} color="#fff" />;
+      case 'chill':
+        return <Moon size={size} color="#fff" />;
+      case 'energetic':
+        return <Flame size={size} color="#fff" />;
+      default:
+        return <Sparkles size={size} color="#fff" />;
+    }
+  };
+
+  const isItemActive = (item: PresetWheelItem) => {
+    if (item.kind === 'artist') return activeArtistWaveId === item.artistId;
+    if (item.kind === 'char') return !activeArtistWaveId && waveCharacter === item.charId;
+    return false;
   };
 
   const showDesktopTransport = !isMobileViewport || isTVMode;
   const pct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
-  // Dynamic real dominant cover colors for the liquid aura & glowing card shadow
   const auraVars = {
     ['--wave-c1' as any]: ambientColors?.[0] || 'rgba(255, 88, 34, 0.62)',
     ['--wave-c2' as any]: ambientColors?.[1] || 'rgba(255, 178, 66, 0.48)',
@@ -237,7 +390,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
       {/* Interactive Foreground Stage */}
       <div
         ref={stageRef}
-        className="wave-overlay-shell"
+        className="wave-overlay-shell wave-split-layout"
         style={auraVars}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
@@ -245,40 +398,58 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
       >
-        {/* Top Controls tucked cleanly at the very top */}
-        <div className="wave-top-controls">
-          <div className="wave-title-soul">
+        {/* DESKTOP: Curved Semicircle Preset Wheel on the left (scroll with mouse wheel on hover!) */}
+        {!isMobileViewport && !isTVMode && (
+          <div
+            className="wave-arc-wheel"
+            onWheel={handleWheelScroll}
+            title="Крути колёсико мыши, чтобы листать режимы"
+          >
+            {wheelItems.map((item, idx) => {
+              const d = idx - wheelCenter;
+              if (Math.abs(d) > 3.6) return null;
+              const y = d * 70;
+              // Parabolic arc curving gently outward toward center, receding inward at top/bottom
+              const x = -(d * d) * 12;
+              const scale = Math.max(0.76, 1 - Math.abs(d) * 0.065);
+              const opacity = Math.max(0.14, 1 - Math.abs(d) * 0.24);
+              const active = isItemActive(item);
+
+              return (
+                <button
+                  key={item.key}
+                  className={`wave-arc-item ${active ? 'active' : ''} ${item.kind === 'shake' && shaking ? 'shaking' : ''}`}
+                  style={{
+                    transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})`,
+                    opacity,
+                  }}
+                  onClick={(e) => handleSelectWheelItem(item, idx, e)}
+                >
+                  <span
+                    className={`wave-arc-badge ${item.kind === 'artist' ? 'is-artist' : ''}`}
+                    style={{
+                      background: item.kind === 'artist' ? 'rgba(255,255,255,0.08)' : item.accent,
+                      boxShadow: active ? `0 0 22px ${item.accent}` : `0 6px 18px rgba(0,0,0,0.42)`,
+                    }}
+                  >
+                    {renderPresetIcon(item, 19)}
+                  </span>
+                  <span className="wave-arc-copy">
+                    {item.sub && <span className="wave-arc-sub">{item.sub}</span>}
+                    <span className="wave-arc-label">{item.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* MAIN CENTERPIECE: Clean Title + Larger Floating Cover + Snug Capsule & Controls */}
+        <div className="wave-hero-cluster">
+          <div className="wave-hero-heading">
             Моя <span className="serif-italic">волна</span>
           </div>
-          <div className="wave-char-pills">
-            {WAVE_CHARS.map((c) => (
-              <button
-                key={c.id}
-                className={`chip ${waveCharacter === c.id ? 'active' : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onChangeCharacter(c.id);
-                }}
-                title={c.hint}
-              >
-                {c.label}
-              </button>
-            ))}
-            {onShakeWave && (
-              <button
-                className={`chip wave-shake-btn ${shaking ? 'shaking' : ''}`}
-                onClick={triggerShake}
-                title="Встряхнуть Мою волну — мгновенно обновить поток"
-              >
-                <Shuffle size={13} />
-                <span>Встряхнуть</span>
-              </button>
-            )}
-          </div>
-        </div>
 
-        {/* Centered Hero Cluster: Larger Floating Cover + Snug Capsule & Controls right underneath */}
-        <div className="wave-hero-cluster">
           <div
             ref={centerRef}
             className={`wave-liquid-stage ${isPlaying ? 'playing' : 'paused'} ${shaking ? 'shaking' : ''}`}
@@ -289,16 +460,13 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
               transform: `translate3d(${dragOffset}px, 0, 0) rotate(${dragOffset * 0.06}deg)`,
             }}
           >
-            {/* Organic morphing liquid cloud layers behind the artwork */}
             <div className="wave-nebula-cloud wave-nebula-1" />
             <div className="wave-nebula-cloud wave-nebula-2" />
             <div className="wave-nebula-cloud wave-nebula-3" />
 
-            {/* Gentle expanding sonar rings when playing */}
             <div className="wave-sonar-ring wave-sonar-1" />
             <div className="wave-sonar-ring wave-sonar-2" />
 
-            {/* 3D Tiltable Floating Rounded Glass Artwork with directional track-switch animation */}
             <div
               className="wave-cover-tilt"
               style={{
@@ -329,7 +497,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                 )}
                 <div className="wave-cover-sheen" />
 
-                {/* Subtle living 4-bar equalizer badge when playing */}
                 {isPlaying && (
                   <div className="wave-cover-eq" aria-hidden="true">
                     <span />
@@ -342,13 +509,13 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             </div>
           </div>
 
-          {/* Bottom Glass Track-Progress Capsule + Desktop-only Transport Controls (pulled snugly under cover) */}
+          {/* Glass Track-Progress Capsule + Desktop-only Transport Controls */}
           <div
             className="wave-bottom-info"
             style={{
               transform: `translate3d(${dragOffset * 0.4}px, 0, 0)`,
               width: '100%',
-              maxWidth: 560,
+              maxWidth: 540,
               padding: '0 14px',
             }}
           >
@@ -358,7 +525,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
               </div>
             ) : (
               <>
-                {/* Row 1: [Vertical Volume (Desktop)] [Dislike] — [Glass Progress Capsule: Artist — Title] — [Like] */}
                 <div className="wave-capsule-row" onClick={(e) => e.stopPropagation()}>
                   {!isMobileViewport && !isTVMode && onChangeVolume && (
                     <div
@@ -403,7 +569,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                     </button>
                   ) : null}
 
-                  {/* Glass Track Progress Capsule (click anywhere to seek!) */}
                   <div
                     className="wave-track-capsule"
                     onClick={(e) => {
@@ -448,8 +613,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   ) : null}
                 </div>
 
-                {/* Row 2: Desktop / TV Transport Buttons (hidden on phone — tap anywhere to play/pause, swipe to skip!) */}
-                {showDesktopTransport ? (
+                {showDesktopTransport && (
                   <div className="wave-controls-bar" onClick={(e) => e.stopPropagation()}>
                     <button
                       className="wave-ctrl-btn"
@@ -480,13 +644,45 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                       <SkipForward size={20} />
                     </button>
                   </div>
-                ) : (
-                  <div className="wave-swipe-hint">тап — пауза • свайп — переключить</div>
                 )}
               </>
             )}
           </div>
         </div>
+
+        {/* MOBILE: Horizontal Curved Dome Carousel at bottom (scrollable with finger, isolated from track swipe!) */}
+        {isMobileViewport && !isTVMode && (
+          <div
+            className="wave-mobile-domes"
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {wheelItems.map((item, idx) => {
+              const active = isItemActive(item);
+              return (
+                <button
+                  key={item.key}
+                  className={`wave-dome-card ${active ? 'active' : ''}`}
+                  style={{ background: item.domeBg }}
+                  onClick={(e) => handleSelectWheelItem(item, idx, e)}
+                >
+                  <span
+                    className={`wave-dome-badge ${item.kind === 'artist' ? 'is-artist' : ''}`}
+                    style={{
+                      background: item.kind === 'artist' ? 'rgba(20,18,24,0.85)' : item.accent,
+                    }}
+                  >
+                    {renderPresetIcon(item, 18)}
+                  </span>
+                  {item.sub && <span className="wave-dome-sub">{item.sub}</span>}
+                  <span className="wave-dome-label">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </>
   );
