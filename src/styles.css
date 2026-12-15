@@ -216,42 +216,53 @@ html, body, #root {
   align-items: center;
   gap: 11px;
   width: 100%;
-  padding: 7px 8px;
-  margin: 4px 0;
-  border-radius: 12px;
+  padding: 7px 10px;
+  margin: 2px 0;
+  border-radius: 10px;
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.56);
   text-align: left;
   cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease;
+  transition: color 0.16s ease, background 0.16s ease;
 }
 
 .ym-fav-card:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  color: rgba(255, 255, 255, 0.92);
 }
 
 .ym-fav-card.active {
-  background: rgba(255, 77, 109, 0.14);
   color: #fff;
 }
 
 .ym-rail.collapsed .ym-fav-card {
   justify-content: center;
-  padding: 6px 0;
+  padding: 8px 0;
 }
 
 .ym-fav-thumb {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #ff2e63, #ff6b35);
-  box-shadow: 0 4px 14px rgba(255, 58, 98, 0.42);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(255, 77, 109, 0.16);
+  border: 1px solid rgba(255, 77, 109, 0.28);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.ym-fav-thumb svg {
+  width: 12px;
+  height: 12px;
+  color: #ff6b86 !important;
+  fill: #ff6b86 !important;
+}
+
+.ym-fav-card.active .ym-fav-thumb {
+  background: rgba(255, 77, 109, 0.3);
+  border-color: rgba(255, 77, 109, 0.55);
 }
 
 .ym-fav-copy {
@@ -262,13 +273,17 @@ html, body, #root {
 
 .ym-fav-title {
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.2;
 }
 
+.ym-fav-card.active .ym-fav-title {
+  font-weight: 700;
+}
+
 .ym-fav-sub {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.44);
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.36);
   margin-top: 1px;
 }
 
@@ -1285,7 +1300,25 @@ html, body, #root {
   100% { transform: scale(0.96); opacity: 0.48; }
 }
 
-.wave-vinyl-stage {
+/* Organic Morphing Liquid Plasma Cloud + Floating Glass Cover (60 FPS GPU CSS) */
+@keyframes waveNebulaMorph1 {
+  0% { transform: translate3d(-10%, -8%, 0) scale(1) rotate(0deg); border-radius: 46% 54% 58% 42% / 44% 56% 44% 56%; }
+  50% { transform: translate3d(10%, 6%, 0) scale(1.14) rotate(120deg); border-radius: 58% 42% 46% 54% / 56% 42% 58% 44%; }
+  100% { transform: translate3d(-10%, -8%, 0) scale(1) rotate(240deg); border-radius: 46% 54% 58% 42% / 44% 56% 44% 56%; }
+}
+
+@keyframes waveNebulaMorph2 {
+  0% { transform: translate3d(12%, 8%, 0) scale(1.06) rotate(0deg); border-radius: 54% 46% 40% 60% / 52% 48% 52% 48%; }
+  50% { transform: translate3d(-12%, -6%, 0) scale(0.94) rotate(-130deg); border-radius: 42% 58% 55% 45% / 45% 58% 42% 55%; }
+  100% { transform: translate3d(12%, 8%, 0) scale(1.06) rotate(-260deg); border-radius: 54% 46% 40% 60% / 52% 48% 52% 48%; }
+}
+
+@keyframes waveSonarExpand {
+  0% { transform: scale(0.86); opacity: 0.42; }
+  100% { transform: scale(1.52); opacity: 0; }
+}
+
+.wave-liquid-stage {
   --wave-bass: 0;
   position: relative;
   flex: 1;
@@ -1298,6 +1331,154 @@ html, body, #root {
   transition: transform 0.18s ease-out;
   will-change: transform;
 }
+
+.wave-nebula-cloud {
+  position: absolute;
+  pointer-events: none;
+  filter: blur(52px);
+  opacity: 0.48;
+  will-change: transform;
+  transition: opacity 0.45s ease, background 1.2s ease;
+}
+
+.wave-liquid-stage.playing .wave-nebula-cloud {
+  opacity: 0.78;
+}
+
+.wave-nebula-1 {
+  width: clamp(240px, 42vmin, 380px);
+  height: clamp(240px, 42vmin, 380px);
+  background: radial-gradient(circle, var(--wave-c1, rgba(255, 88, 34, 0.72)) 0%, transparent 72%);
+  animation: waveNebulaMorph1 14s ease-in-out infinite;
+  animation-play-state: paused;
+}
+
+.wave-nebula-2 {
+  width: clamp(220px, 38vmin, 350px);
+  height: clamp(220px, 38vmin, 350px);
+  background: radial-gradient(circle, var(--wave-c2, rgba(255, 178, 66, 0.62)) 0%, transparent 72%);
+  animation: waveNebulaMorph2 18s ease-in-out infinite;
+  animation-play-state: paused;
+}
+
+.wave-nebula-3 {
+  width: clamp(160px, 26vmin, 250px);
+  height: clamp(160px, 26vmin, 250px);
+  background: radial-gradient(circle, rgba(255, 232, 180, 0.38) 0%, transparent 72%);
+  transform: scale(calc(1 + var(--wave-bass) * 0.35));
+  transition: transform 0.12s linear, opacity 0.4s ease;
+}
+
+.wave-liquid-stage.playing .wave-nebula-1,
+.wave-liquid-stage.playing .wave-nebula-2 {
+  animation-play-state: running;
+}
+
+.wave-sonar-ring {
+  position: absolute;
+  width: clamp(205px, 33vmin, 285px);
+  height: clamp(205px, 33vmin, 285px);
+  border-radius: 34px;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.wave-liquid-stage.playing .wave-sonar-1 {
+  animation: waveSonarExpand 3.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.wave-liquid-stage.playing .wave-sonar-2 {
+  animation: waveSonarExpand 3.4s cubic-bezier(0.16, 1, 0.3, 1) infinite 1.7s;
+}
+
+.wave-cover-tilt {
+  position: relative;
+  z-index: 4;
+  transition: transform 0.22s ease-out;
+  will-change: transform;
+}
+
+.wave-cover-card {
+  position: relative;
+  width: clamp(192px, 31vmin, 272px);
+  height: clamp(192px, 31vmin, 272px);
+  border-radius: 26px;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.58),
+    0 0 42px var(--wave-c1, rgba(255, 88, 34, 0.35));
+  transform: scale(0.92);
+  filter: brightness(0.84) saturate(0.92);
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), filter 0.35s ease, box-shadow 0.8s ease;
+  will-change: transform;
+}
+
+.wave-liquid-stage.playing .wave-cover-card {
+  transform: scale(calc(1 + var(--wave-bass) * 0.045));
+  filter: brightness(1) saturate(1.06);
+}
+
+.wave-liquid-stage.shaking .wave-cover-card {
+  animation: waveShakeSpin 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wave-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  user-select: none;
+}
+
+.wave-cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wave-cover-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0.03) 34%,
+    transparent 60%,
+    rgba(0, 0, 0, 0.26) 100%
+  );
+  pointer-events: none;
+}
+
+.wave-cover-eq {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: rgba(12, 10, 15, 0.62);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 24px;
+  pointer-events: none;
+}
+
+.wave-cover-eq span {
+  width: 2.5px;
+  border-radius: 2px;
+  background: #fff;
+  height: 4px;
+}
+
+.wave-cover-eq span:nth-child(1) { animation: eqBounce 0.62s infinite alternate; }
+.wave-cover-eq span:nth-child(2) { animation: eqBounce 0.44s infinite alternate 0.14s; }
+.wave-cover-eq span:nth-child(3) { animation: eqBounce 0.74s infinite alternate 0.22s; }
+.wave-cover-eq span:nth-child(4) { animation: eqBounce 0.52s infinite alternate 0.08s; }
 
 .wave-disc-glow {
   position: absolute;
@@ -1543,30 +1724,45 @@ html, body, #root {
   flex-shrink: 0;
 }
 
-.wave-vol-popover {
+/* Vertical Glass Volume Popover (no digits/percentages) */
+.wave-vol-popover-v {
   position: absolute;
   bottom: calc(100% + 10px);
   left: 50%;
   transform: translateX(-50%);
-  padding: 10px 14px;
+  width: 38px;
+  height: 124px;
+  padding: 12px 0;
   border-radius: 999px;
   background: rgba(18, 16, 22, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.16);
   backdrop-filter: blur(18px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 148px;
+  justify-content: center;
   z-index: 40;
 }
 
-.wave-vol-pct {
-  font-size: 11px;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.78);
-  min-width: 30px;
-  text-align: right;
+.wave-vol-slider-v {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 96px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.24);
+  outline: none;
+  cursor: pointer;
+  transform: rotate(-90deg);
+}
+
+.wave-vol-slider-v::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
 .wave-controls-bar {
@@ -1754,6 +1950,7 @@ html, body, #root {
   touch-action: none;
   display: flex;
   flex-direction: column;
+  padding-top: 10px;
 }
 
 .app-shell.wave-focus .mobile-header {
@@ -1783,7 +1980,7 @@ html, body, #root {
   touch-action: none;
   overscroll-behavior: none;
   user-select: none;
-  padding: 4px 0 12px;
+  padding: 0 0 8px;
 }
 
 .wave-top-controls {
@@ -2716,28 +2913,30 @@ html, body, #root {
     font-size: 21px;
   }
 
-  .wave-vinyl-stage {
-    min-height: 168px;
+  .wave-liquid-stage {
+    min-height: 170px;
   }
 
-  .wave-vinyl-disc {
-    width: min(56vw, 224px);
-    height: min(56vw, 224px);
+  .wave-cover-card {
+    width: min(58vw, 228px);
+    height: min(58vw, 228px);
+    border-radius: 22px;
   }
 
-  .wave-orbit-ring-1 {
-    width: min(65vw, 258px);
-    height: min(65vw, 258px);
+  .wave-nebula-1 {
+    width: min(74vw, 290px);
+    height: min(74vw, 290px);
   }
 
-  .wave-orbit-ring-2 {
-    width: min(74vw, 292px);
-    height: min(74vw, 292px);
+  .wave-nebula-2 {
+    width: min(68vw, 265px);
+    height: min(68vw, 265px);
   }
 
-  .wave-disc-glow {
-    width: min(60vw, 240px);
-    height: min(60vw, 240px);
+  .wave-sonar-ring {
+    width: min(60vw, 236px);
+    height: min(60vw, 236px);
+    border-radius: 26px;
   }
 
   .wave-track-name {

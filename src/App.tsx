@@ -3089,7 +3089,7 @@ export default function App() {
               }}
               title="Моя волна"
             >
-              <Waves size={18} />
+              <SeedWaveLogo size={18} plain />
               {!navCollapsed && <span>Моя волна</span>}
             </button>
 
