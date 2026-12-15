@@ -113,8 +113,16 @@ export function buildWaveQueue(ctx: WaveContext, count = 10): SwarmTrack[] {
         score += Math.max(-24, Math.min(20, affinity * 3.5));
       }
 
-      // 4. Smooth BPM / tempo flow (prefers tracks within ±15 BPM of current/preferred tempo)
-      if (targetBpm > 0 && t.bpm > 0) {
+      // 4. Mood & smooth BPM / tempo flow
+      if (character === 'chill' && t.bpm > 0) {
+        if (t.bpm <= 102) score += 20;
+        else if (t.bpm <= 116) score += 8;
+        else if (t.bpm >= 132) score -= 18;
+      } else if (character === 'energetic' && t.bpm > 0) {
+        if (t.bpm >= 122) score += 20;
+        else if (t.bpm >= 110) score += 8;
+        else if (t.bpm <= 96) score -= 18;
+      } else if (targetBpm > 0 && t.bpm > 0) {
         const bpmDiff = Math.abs(t.bpm - targetBpm);
         if (bpmDiff <= 12) score += 10;
         else if (bpmDiff <= 22) score += 5;

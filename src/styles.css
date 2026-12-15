@@ -81,7 +81,7 @@ html, body, #root {
   right: 0;
 }
 
-/* Frameless Seamless Left Rail (dissolved directly into the dark canvas — no box, no border) */
+/* Frameless Seamless Left Rail (dissolved directly into the dark canvas — soft contrast fade, no border) */
 .ym-rail {
   position: relative;
   z-index: 30;
@@ -89,7 +89,7 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   padding: 18px 10px 16px 14px;
-  background: transparent;
+  background: linear-gradient(90deg, rgba(8, 7, 11, 0.72) 0%, rgba(8, 7, 11, 0.34) 76%, transparent 100%);
   border: none;
   user-select: none;
   overflow: hidden;
@@ -209,6 +209,67 @@ html, body, #root {
 .ym-nav-spacer {
   height: 14px;
   flex-shrink: 0;
+}
+
+.ym-fav-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 7px 8px;
+  margin: 4px 0;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.ym-fav-card:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+.ym-fav-card.active {
+  background: rgba(255, 77, 109, 0.14);
+  color: #fff;
+}
+
+.ym-rail.collapsed .ym-fav-card {
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.ym-fav-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #ff2e63, #ff6b35);
+  box-shadow: 0 4px 14px rgba(255, 58, 98, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ym-fav-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ym-fav-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.ym-fav-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.44);
+  margin-top: 1px;
 }
 
 .ym-count {
@@ -1140,23 +1201,56 @@ html, body, #root {
 }
 
 .wave-aura-blob-1 {
-  width: 58vmax;
-  height: 58vmax;
+  width: 60vmax;
+  height: 60vmax;
   top: -18%;
   left: -12%;
-  background: radial-gradient(circle, rgba(255, 88, 34, 0.7), transparent 68%);
+  background: radial-gradient(circle, var(--wave-c1, rgba(255, 88, 34, 0.7)), transparent 68%);
   animation: waveBlobFloat1 18s ease-in-out infinite alternate;
   animation-play-state: paused;
+  transition: background 1.2s ease;
 }
 
 .wave-aura-blob-2 {
-  width: 52vmax;
-  height: 52vmax;
+  width: 54vmax;
+  height: 54vmax;
   bottom: -22%;
   right: -12%;
-  background: radial-gradient(circle, rgba(255, 178, 66, 0.52), transparent 68%);
+  background: radial-gradient(circle, var(--wave-c2, rgba(255, 178, 66, 0.52)), transparent 68%);
   animation: waveBlobFloat2 22s ease-in-out infinite alternate;
   animation-play-state: paused;
+  transition: background 1.2s ease;
+}
+
+.wave-cover-fade {
+  animation: waveCoverCrossfade 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes waveCoverCrossfade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes waveShakeSpin {
+  0% { transform: scale(1) rotate(0deg); }
+  35% { transform: scale(0.92) rotate(-14deg); }
+  75% { transform: scale(1.04) rotate(8deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+.wave-vinyl-stage.shaking .wave-vinyl-disc {
+  animation: waveShakeSpin 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wave-shake-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: rgba(255, 140, 60, 0.35);
+}
+
+.wave-shake-btn.shaking svg {
+  animation: waveVinylSpin 0.45s linear;
 }
 
 .wave-aura-backdrop.playing .wave-aura-blob {
@@ -1210,11 +1304,11 @@ html, body, #root {
   width: clamp(210px, 34vmin, 310px);
   height: clamp(210px, 34vmin, 310px);
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 96, 36, 0.55) 0%, rgba(255, 168, 52, 0.16) 52%, transparent 74%);
-  filter: blur(26px);
-  transform: scale(calc(1.02 + var(--wave-bass) * 0.24));
-  opacity: 0.55;
-  transition: opacity 0.35s ease, transform 0.12s linear;
+  background: radial-gradient(circle, var(--wave-c1, rgba(255, 96, 36, 0.55)) 0%, var(--wave-c2, rgba(255, 168, 52, 0.16)) 52%, transparent 74%);
+  filter: blur(28px);
+  transform: scale(calc(1.04 + var(--wave-bass) * 0.24));
+  opacity: 0.6;
+  transition: opacity 0.35s ease, transform 0.12s linear, background 1s ease;
   pointer-events: none;
 }
 
@@ -1350,11 +1444,136 @@ html, body, #root {
   background: radial-gradient(circle at 35% 35%, #fff, #9ca3af);
 }
 
+/* Yandex-Style Glass Track-Progress Capsule Row */
+.wave-capsule-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.wave-track-capsule {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(18px);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28);
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.wave-track-capsule:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.wave-capsule-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(255, 148, 72, 0.32));
+  border-right: 1.5px solid rgba(255, 255, 255, 0.38);
+  pointer-events: none;
+  transition: width 0.18s linear;
+}
+
+.wave-capsule-content {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 16px;
+  min-width: 0;
+}
+
+.wave-capsule-label {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
+}
+
+.wave-capsule-artist {
+  font-weight: 700;
+  color: #fff;
+}
+
+.wave-capsule-sep {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.wave-capsule-title {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.wave-capsule-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.62);
+  flex-shrink: 0;
+}
+
+.wave-ctrl-sm {
+  width: 40px !important;
+  height: 40px !important;
+}
+
+.wave-vol-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.wave-vol-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: rgba(18, 16, 22, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 148px;
+  z-index: 40;
+}
+
+.wave-vol-pct {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+  min-width: 30px;
+  text-align: right;
+}
+
 .wave-controls-bar {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 16px;
   margin-top: 2px;
 }
 

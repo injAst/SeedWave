@@ -1000,7 +1000,7 @@ export default function App() {
       return next;
     });
   }, []);
-  const [waveSessionSeed] = useState(() => Math.floor(Math.random() * 1_000_000));
+  const [waveSessionSeed, setWaveSessionSeed] = useState(() => Math.floor(Math.random() * 1_000_000));
   const prefetchedHashRef = useRef<string | null>(null);
   const waveHistoryRef = useRef<{ stack: string[]; index: number }>(
     (() => {
@@ -1240,12 +1240,12 @@ export default function App() {
   // Dynamic ambient colors extracted from current track's cover (skipped on TV for max FPS)
   useEffect(() => {
     const coverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
-    if (!coverUrl || !settings.enable3DAnimations || isTVDevice) {
+    if (!coverUrl || isTVDevice) {
       setAmbientColors(null);
       return;
     }
     extractAmbientColors(coverUrl).then((cols) => setAmbientColors(cols));
-  }, [currentTrack?.hash, trackCovers, settings.loadCovers, settings.enable3DAnimations, isTVDevice]);
+  }, [currentTrack?.hash, trackCovers, settings.loadCovers, isTVDevice]);
 
   const ensureAudioGraph = useCallback(() => {
     const audio = audioRef.current;
@@ -2234,6 +2234,62 @@ export default function App() {
     };
   }, [playAdjacent, playNextWaveTrack, playTrack, volume]);
 
+  // Desktop keyboard shortcuts (Space, Left/Right, L = Like, Ctrl+K or / = Search, Esc = Close search)
+  useEffect(() => {
+    if (isTVDevice) return;
+    const onShortcut = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      // Ctrl+K / Cmd+K opens search from anywhere
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+        e.preventDefault();
+        setDesktopSearchOpen(true);
+        setTimeout(() => desktopSearchInputRef.current?.focus(), 40);
+        return;
+      }
+
+      if (e.key === 'Escape' && (desktopSearchOpen || globalSearch)) {
+        setGlobalSearch('');
+        setDesktopSearchOpen(false);
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        return;
+      }
+
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        setDesktopSearchOpen(true);
+        setTimeout(() => desktopSearchInputRef.current?.focus(), 40);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        if (!currentTrackRef.current && tab === 'wave') playNextWaveTrack();
+        else togglePlay();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (isWaveActiveRef.current) playNextWaveTrack();
+        else playAdjacent(1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (isWaveActiveRef.current) playPrevWaveTrack();
+        else playAdjacent(-1);
+      } else if (e.code === 'KeyL') {
+        if (currentTrackRef.current && authUser) {
+          e.preventDefault();
+          handleToggleFavorite(currentTrackRef.current.hash);
+        }
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [isTVDevice, desktopSearchOpen, globalSearch, tab, authUser, togglePlay, playAdjacent, playNextWaveTrack, playPrevWaveTrack]);
+
   const handleSeek = (val: number) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -3053,16 +3109,23 @@ export default function App() {
             {authUser && (
               <>
                 <button
-                  className={`ym-nav-btn ${tab === 'favorites' && !normalizedQuery ? 'active' : ''}`}
+                  className={`ym-fav-card ${tab === 'favorites' && !normalizedQuery ? 'active' : ''}`}
                   onClick={() => {
                     setGlobalSearch('');
                     setDesktopSearchOpen(false);
                     setTab('favorites');
                   }}
-                  title="Любимое"
+                  title="Любимое • Плейлист"
                 >
-                  <Heart size={18} />
-                  {!navCollapsed && <span>Любимое</span>}
+                  <span className="ym-fav-thumb">
+                    <Heart size={15} fill="#fff" color="#fff" />
+                  </span>
+                  {!navCollapsed && (
+                    <span className="ym-fav-copy">
+                      <span className="ym-fav-title">Любимое</span>
+                      <span className="ym-fav-sub">Плейлист</span>
+                    </span>
+                  )}
                 </button>
                 <button
                   className={`ym-nav-btn ${tab === 'playlists' && !normalizedQuery ? 'active' : ''}`}
@@ -3867,6 +3930,7 @@ export default function App() {
             analyser={analyserState}
             currentTrack={currentTrack}
             coverUrl={currentCoverUrl}
+            ambientColors={ambientColors}
             isPlaying={isPlaying}
             isWaveActive={isWaveActive}
             waveCharacter={waveCharacter}
@@ -3875,6 +3939,7 @@ export default function App() {
             isTVMode={isTVDevice}
             currentTime={currentTime}
             duration={duration}
+            volume={volume}
             isLiked={Boolean(currentTrack && favoriteHashes.has(currentTrack.hash))}
             canRate={Boolean(authUser)}
             onStartVoice={isTVDevice ? triggerTVVoice : undefined}
@@ -3883,6 +3948,30 @@ export default function App() {
               else togglePlay();
             }}
             onSeek={handleSeek}
+            onChangeVolume={setVolume}
+            onShakeWave={() => {
+              const freshSeed = Math.floor(Math.random() * 1_000_000);
+              setWaveSessionSeed(freshSeed);
+              const nextPool = buildWaveQueue(
+                {
+                  tracks,
+                  currentHash: currentTrack?.hash || null,
+                  character: waveCharacter,
+                  favoriteHashes,
+                  dislikedHashes: dislikedSet,
+                  recentHashes: [],
+                  sessionSeed: freshSeed,
+                  signals: waveSignals,
+                },
+                10
+              );
+              if (nextPool[0]) {
+                playTrack(nextPool[0], { keepWave: true });
+                showToast('✨ Волна встряхнута');
+              } else {
+                showToast('Нет доступных треков для обновления волны');
+              }
+            }}
             onToggleLike={() => {
               if (currentTrack) handleToggleFavorite(currentTrack.hash);
             }}

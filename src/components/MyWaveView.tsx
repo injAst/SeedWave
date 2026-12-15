@@ -1,11 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Heart, Music2, Pause, Play, SkipBack, SkipForward, ThumbsDown } from 'lucide-react';
+import {
+  Heart,
+  Music2,
+  Pause,
+  Play,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  ThumbsDown,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { SwarmTrack, WaveCharacter } from '../types';
 
 interface MyWaveViewProps {
   analyser: AnalyserNode | null;
   currentTrack: SwarmTrack | null;
   coverUrl?: string;
+  ambientColors?: [string, string] | null;
   isPlaying: boolean;
   isWaveActive: boolean;
   waveCharacter: WaveCharacter;
@@ -14,13 +26,16 @@ interface MyWaveViewProps {
   isTVMode?: boolean;
   currentTime?: number;
   duration?: number;
+  volume?: number;
   isLiked?: boolean;
   canRate?: boolean;
   onStartOrToggleWave: () => void;
   onChangeCharacter: (c: WaveCharacter) => void;
+  onShakeWave?: () => void;
   onNextWave: () => void;
   onPrevWave: () => void;
   onSeek?: (sec: number) => void;
+  onChangeVolume?: (v: number) => void;
   onToggleLike?: () => void;
   onDislike?: () => void;
   onStartVoice?: () => void;
@@ -35,12 +50,15 @@ function fmtSec(sec: number): string {
 const WAVE_CHARS: Array<{ id: WaveCharacter; label: string; hint: string }> = [
   { id: 'mix', label: 'Микс', hint: 'Умный микс всей библиотеки' },
   { id: 'discovery', label: 'Незнакомое', hint: 'Новые треки без ❤️' },
+  { id: 'chill', label: 'Спокойнее', hint: 'Более спокойный и мягкий темп' },
+  { id: 'energetic', label: 'Бодрее', hint: 'Энергичный ритм и высокий BPM' },
 ];
 
 export const MyWaveView: React.FC<MyWaveViewProps> = ({
   analyser,
   currentTrack,
   coverUrl,
+  ambientColors,
   isPlaying,
   isWaveActive,
   waveCharacter,
@@ -49,20 +67,26 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   isTVMode = false,
   currentTime = 0,
   duration = 0,
+  volume = 0.85,
   isLiked = false,
   canRate = false,
   onStartOrToggleWave,
   onChangeCharacter,
+  onShakeWave,
   onNextWave,
   onPrevWave,
   onSeek,
+  onChangeVolume,
   onToggleLike,
   onDislike,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const discShellRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const prevVolRef = useRef<number>(volume > 0 ? volume : 0.85);
   const [dragOffset, setDragOffset] = useState(0);
+  const [shaking, setShaking] = useState(false);
+  const [volOpen, setVolOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 768
   );
@@ -73,6 +97,10 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     window.addEventListener('resize', onResize, { passive: true });
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    if (volume > 0) prevVolRef.current = volume;
+  }, [volume]);
 
   // Ultra-lightweight bass energy driver (desktop only with real WebAudio analyser; updates 1 CSS var at ~24fps, zero Canvas!)
   useEffect(() => {
@@ -148,16 +176,35 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     }
   };
 
+  const triggerShake = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!onShakeWave) return;
+    setShaking(true);
+    onShakeWave();
+    window.setTimeout(() => setShaking(false), 520);
+  };
+
   const showSkipArrows = !isMobileViewport || isTVMode;
   const pct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
+  // Dynamic real dominant cover colors for the entire screen aura & vinyl glow
+  const auraVars = {
+    ['--wave-c1' as any]: ambientColors?.[0] || 'rgba(255, 88, 34, 0.58)',
+    ['--wave-c2' as any]: ambientColors?.[1] || 'rgba(255, 178, 66, 0.44)',
+  } as React.CSSProperties;
+
   return (
     <>
-      {/* Pure GPU-Accelerated Ambient Aura Backdrop (0 Canvas redraws, silky 60fps on every phone!) */}
-      <div className={`wave-aura-backdrop ${isPlaying ? 'playing' : ''}`} aria-hidden="true">
+      {/* Pure GPU-Accelerated Ambient Aura Backdrop driven by real Cover Colors */}
+      <div
+        className={`wave-aura-backdrop ${isPlaying ? 'playing' : ''}`}
+        style={auraVars}
+        aria-hidden="true"
+      >
         {coverUrl ? (
           <div
-            className="wave-aura-cover"
+            key={coverUrl}
+            className="wave-aura-cover wave-cover-fade"
             style={{ backgroundImage: `url(${coverUrl})` }}
           />
         ) : (
@@ -175,6 +222,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
       <div
         ref={stageRef}
         className="wave-overlay-shell"
+        style={auraVars}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
         onTouchStart={handleTouchStart}
@@ -199,25 +247,33 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                 {c.label}
               </button>
             ))}
+            {onShakeWave && (
+              <button
+                className={`chip wave-shake-btn ${shaking ? 'shaking' : ''}`}
+                onClick={triggerShake}
+                title="Встряхнуть Мою волну — мгновенно обновить поток"
+              >
+                <Shuffle size={13} />
+                <span>Встряхнуть</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Centerpiece: Living Spinning Vinyl & Cover Disc (pure GPU CSS, no center pause icon blocking artwork!) */}
+        {/* Centerpiece: Living Spinning Vinyl & Cover Disc (smooth crossfade on track change) */}
         <div
           ref={discShellRef}
-          className={`wave-vinyl-stage ${isPlaying ? 'playing' : 'paused'}`}
+          className={`wave-vinyl-stage ${isPlaying ? 'playing' : 'paused'} ${shaking ? 'shaking' : ''}`}
           onClick={onStartOrToggleWave}
-          title={isPlaying ? 'Нажми для паузы' : 'Нажми, чтобы включить'}
+          title={isPlaying ? 'Нажми для паузы (Пробел)' : 'Нажми, чтобы включить (Пробел)'}
           style={{
             transform: `translate3d(${dragOffset}px, 0, 0) rotate(${dragOffset * 0.08}deg)`,
           }}
         >
-          {/* Orbiting luminous sound rings */}
           <div className="wave-orbit-ring wave-orbit-ring-1" />
           <div className="wave-orbit-ring wave-orbit-ring-2" />
           <div className="wave-disc-glow" />
 
-          {/* 3D tiltable vinyl record housing */}
           <div
             className="wave-vinyl-tilt"
             style={{
@@ -229,19 +285,24 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           >
             <div className={`wave-vinyl-disc ${isPlaying ? 'spinning' : ''}`}>
               {coverUrl ? (
-                <img src={coverUrl} alt={currentTrack?.title || 'Cover'} className="wave-vinyl-cover" draggable={false} />
+                <img
+                  key={currentTrack?.hash || coverUrl}
+                  src={coverUrl}
+                  alt={currentTrack?.title || 'Cover'}
+                  className="wave-vinyl-cover wave-cover-fade"
+                  draggable={false}
+                />
               ) : (
                 <div
-                  className="wave-vinyl-cover wave-vinyl-placeholder"
+                  key={currentTrack?.hash || 'empty'}
+                  className="wave-vinyl-cover wave-vinyl-placeholder wave-cover-fade"
                   style={{ background: currentTrack?.coverGradient || 'linear-gradient(135deg, #ff4d1a, #7f1d1d)' }}
                 >
                   <Music2 size={56} color="rgba(255,255,255,0.82)" />
                 </div>
               )}
-              {/* Realistic vinyl micro-grooves + diagonal glass sheen */}
               <div className="wave-vinyl-grooves" />
               <div className="wave-vinyl-sheen" />
-              {/* Precision metallic spindle hole */}
               <div className="wave-vinyl-spindle">
                 <div className="wave-vinyl-spindle-core" />
               </div>
@@ -249,14 +310,14 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           </div>
         </div>
 
-        {/* Bottom Info + Seek Bar + Unified Controls */}
+        {/* Bottom Yandex-Style Glass Track-Progress Capsule + Unified Transport Controls */}
         <div
           className="wave-bottom-info"
           style={{
             transform: `translate3d(${dragOffset * 0.45}px, 0, 0)`,
             width: '100%',
-            maxWidth: 460,
-            padding: '0 16px 10px',
+            maxWidth: 560,
+            padding: '0 14px 10px',
           }}
         >
           {!waveHasTracks && isWaveActive ? (
@@ -265,107 +326,97 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             </div>
           ) : (
             <>
-              {/* Track Title & Artist */}
-              <div style={{ width: '100%', textAlign: 'center', marginBottom: currentTrack ? 12 : 6 }}>
-                <h2
-                  className="wave-track-name"
-                  style={{
-                    fontSize: 'clamp(20px, 3vw, 27px)',
-                    maxWidth: '100%',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    margin: 0,
-                  }}
-                >
-                  {currentTrack ? currentTrack.title : 'Коснись пластинки, чтобы поймать поток'}
-                </h2>
-                <div
-                  className="wave-track-sub"
-                  style={{
-                    fontSize: 14,
-                    marginTop: 3,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    color: 'rgba(255, 255, 255, 0.72)',
-                  }}
-                >
-                  {currentTrack ? currentTrack.artist : 'Персональный P2P-эфир'}
-                </div>
-              </div>
-
-              {/* Slim Glowing Seek Bar */}
-              {currentTrack && (
-                <div style={{ width: '100%', maxWidth: 360, marginBottom: 14 }}>
+              {/* Row 1: [Volume (Desktop)] [Dislike] — [Glass Progress Capsule: Artist — Title] — [Like] */}
+              <div className="wave-capsule-row" onClick={(e) => e.stopPropagation()}>
+                {!isMobileViewport && !isTVMode && onChangeVolume && (
                   <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (!onSeek || !duration) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                      onSeek(ratio * duration);
-                    }}
-                    style={{
-                      height: 18,
-                      display: 'flex',
-                      alignItems: 'center',
-                      cursor: 'pointer',
-                    }}
+                    className="wave-vol-anchor"
+                    onMouseEnter={() => setVolOpen(true)}
+                    onMouseLeave={() => setVolOpen(false)}
                   >
-                    <div
-                      style={{
-                        width: '100%',
-                        height: 4,
-                        borderRadius: 999,
-                        background: 'rgba(255, 255, 255, 0.16)',
-                        overflow: 'hidden',
-                      }}
+                    <button
+                      className="wave-ctrl-btn wave-ctrl-sm"
+                      title={volume === 0 ? 'Включить звук' : `Громкость ${Math.round(volume * 100)}%`}
+                      onClick={() => onChangeVolume(volume === 0 ? prevVolRef.current || 0.8 : 0)}
                     >
-                      <div
-                        style={{
-                          width: `${pct}%`,
-                          height: '100%',
-                          background: 'linear-gradient(90deg, #ff4d1a, #ffb347)',
-                          borderRadius: 999,
-                          boxShadow: '0 0 10px rgba(255, 110, 40, 0.75)',
-                        }}
-                      />
-                    </div>
+                      {volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                    </button>
+                    {volOpen && (
+                      <div className="wave-vol-popover">
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={volume}
+                          onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
+                          className="range-slider"
+                          aria-label="Громкость"
+                        />
+                        <span className="wave-vol-pct">{Math.round(volume * 100)}%</span>
+                      </div>
+                    )}
                   </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: 11,
-                      color: 'rgba(255,255,255,0.58)',
-                      marginTop: 1,
-                    }}
-                  >
-                    <span>{fmtSec(currentTime)}</span>
-                    <span>{fmtSec(duration)}</span>
-                  </div>
-                </div>
-              )}
+                )}
 
-              {/* Unified Control Row: [Dislike] ([Prev]) [Play/Pause] ([Next]) [Like] */}
-              <div className="wave-controls-bar" onClick={(e) => e.stopPropagation()}>
                 {currentTrack && canRate && onDislike ? (
                   <button
-                    className="wave-ctrl-btn"
+                    className="wave-ctrl-btn wave-ctrl-sm"
                     title="Не моё"
                     onClick={onDislike}
                   >
-                    <ThumbsDown size={18} />
+                    <ThumbsDown size={16} />
                   </button>
-                ) : (
-                  <div className="wave-ctrl-spacer" />
-                )}
+                ) : null}
 
+                {/* Glass Track Progress Capsule (click anywhere to seek!) */}
+                <div
+                  className="wave-track-capsule"
+                  onClick={(e) => {
+                    if (!onSeek || !duration) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                    onSeek(ratio * duration);
+                  }}
+                  title={currentTrack ? 'Нажми в любом месте, чтобы перемотать' : undefined}
+                >
+                  <div className="wave-capsule-fill" style={{ width: `${pct}%` }} />
+                  <div className="wave-capsule-content">
+                    {currentTrack ? (
+                      <>
+                        <span className="wave-capsule-time">{fmtSec(currentTime)}</span>
+                        <span className="wave-capsule-label">
+                          <span className="wave-capsule-artist">{currentTrack.artist}</span>
+                          <span className="wave-capsule-sep"> — </span>
+                          <span className="wave-capsule-title">{currentTrack.title}</span>
+                        </span>
+                        <span className="wave-capsule-time">{fmtSec(duration)}</span>
+                      </>
+                    ) : (
+                      <span className="wave-capsule-label">
+                        <span className="wave-capsule-title">Коснись пластинки, чтобы поймать поток</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {currentTrack && canRate && onToggleLike ? (
+                  <button
+                    className={`wave-ctrl-btn wave-ctrl-sm ${isLiked ? 'liked' : ''}`}
+                    title={isLiked ? 'Убрать из любимого (L)' : 'В любимое (L)'}
+                    onClick={onToggleLike}
+                  >
+                    <Heart size={16} fill={isLiked ? '#ff4d6d' : 'none'} />
+                  </button>
+                ) : null}
+              </div>
+
+              {/* Row 2: Clean Transport Buttons underneath the capsule */}
+              <div className="wave-controls-bar" onClick={(e) => e.stopPropagation()}>
                 {showSkipArrows && (
                   <button
                     className="wave-ctrl-btn"
-                    title="Предыдущий трек"
+                    title="Предыдущий трек (←)"
                     onClick={onPrevWave}
                   >
                     <SkipBack size={20} />
@@ -374,7 +425,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
                 <button
                   className="wave-ctrl-btn wave-ctrl-play"
-                  title={isPlaying ? 'Пауза' : 'Играть'}
+                  title={isPlaying ? 'Пауза (Пробел)' : 'Играть (Пробел)'}
                   onClick={onStartOrToggleWave}
                   aria-label={isPlaying ? 'Пауза' : 'Играть'}
                 >
@@ -388,23 +439,11 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                 {showSkipArrows && (
                   <button
                     className="wave-ctrl-btn"
-                    title="Следующий трек"
+                    title="Следующий трек (→)"
                     onClick={onNextWave}
                   >
                     <SkipForward size={20} />
                   </button>
-                )}
-
-                {currentTrack && canRate && onToggleLike ? (
-                  <button
-                    className={`wave-ctrl-btn ${isLiked ? 'liked' : ''}`}
-                    title={isLiked ? 'Убрать из любимого' : 'В любимое'}
-                    onClick={onToggleLike}
-                  >
-                    <Heart size={18} fill={isLiked ? '#ff4d6d' : 'none'} />
-                  </button>
-                ) : (
-                  <div className="wave-ctrl-spacer" />
                 )}
               </div>
 
