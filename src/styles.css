@@ -420,12 +420,280 @@ html, body, #root {
   white-space: nowrap;
 }
 
-.global-topbar.mobile-only-search {
+.global-topbar.mobile-only-search,
+.global-topbar.wave-search-hidden {
   display: none !important;
 }
 
 .global-topbar.desktop-search-visible {
   display: flex !important;
+}
+
+/* Yandex-Music-Style Unified Collection Hub */
+.collection-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-bottom: 24px;
+}
+
+.collection-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.collection-title {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+
+.collection-sub {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+  margin-top: 3px;
+}
+
+.collection-pills {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.collection-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.collection-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.collection-sec-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #fff;
+  cursor: pointer;
+  text-align: left;
+  transition: opacity 0.16s ease;
+}
+
+.collection-sec-link:hover {
+  opacity: 0.85;
+}
+
+.collection-sec-title {
+  display: block;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.collection-sec-meta {
+  display: block;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.48);
+  margin-top: 1px;
+}
+
+.collection-empty {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.collection-likes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 18px;
+}
+
+.collection-mini-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.collection-mini-track:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.collection-mini-track.active {
+  background: rgba(255, 77, 26, 0.14);
+}
+
+.collection-mini-cover {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-size: cover;
+  background-position: center;
+}
+
+.collection-mini-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.collection-mini-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-mini-artist {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.52);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-mini-dur {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.42);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.collection-artists-strip,
+.collection-playlists-strip {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 6px;
+  scrollbar-width: none;
+}
+
+.collection-artists-strip::-webkit-scrollbar,
+.collection-playlists-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.collection-artist-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 124px;
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #fff;
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.16s ease;
+}
+
+.collection-artist-tile:hover {
+  transform: translateY(-3px);
+}
+
+.collection-artist-avatar {
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  margin-bottom: 8px;
+}
+
+.collection-artist-name {
+  font-size: 13px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-artist-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.46);
+  margin-top: 2px;
+}
+
+.collection-pl-card {
+  display: flex;
+  flex-direction: column;
+  width: 146px;
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #fff;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.16s ease;
+}
+
+.collection-pl-card:hover {
+  transform: translateY(-3px);
+}
+
+.collection-pl-cover {
+  width: 146px;
+  height: 146px;
+  border-radius: 14px;
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+  margin-bottom: 8px;
+}
+
+.collection-pl-plus {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  box-shadow: none;
+}
+
+.collection-pl-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-pl-sub {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.46);
+  margin-top: 2px;
 }
 
 .serif-italic {
@@ -2967,10 +3235,45 @@ html, body, #root {
   }
 
   /* Fullscreen My Wave on mobile — strictly locked, no vertical scroll */
+  .app-shell.wave-focus .mobile-header {
+    padding: 8px 14px;
+    margin: -10px -13px 6px;
+  }
+
   .app-shell.wave-focus .main-area {
     height: 100dvh;
     overflow: hidden !important;
-    padding: 10px 13px calc(var(--mobile-nav-h) + 12px + env(safe-area-inset-bottom, 0px));
+    padding: 10px 13px calc(var(--mobile-nav-h) + 10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .collection-likes-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .collection-title {
+    font-size: 24px;
+  }
+
+  .collection-artist-tile {
+    width: 96px;
+  }
+
+  .collection-artist-avatar {
+    width: 90px;
+    height: 90px;
+  }
+
+  .collection-pl-card {
+    width: 124px;
+  }
+
+  .collection-pl-cover {
+    width: 124px;
+    height: 124px;
+  }
+
+  .mobile-nav {
+    grid-template-columns: repeat(5, 1fr) !important;
   }
 
   .wave-overlay-shell {

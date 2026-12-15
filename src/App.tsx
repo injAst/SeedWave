@@ -173,6 +173,7 @@ export default function App() {
   const [globalSearch, setGlobalSearch] = useState('');
   const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
   const [navCollapsed, setNavCollapsed] = useState(false);
+  const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auth & Account state
@@ -3106,72 +3107,31 @@ export default function App() {
               {!navCollapsed && <span>Рой</span>}
             </button>
 
-            {authUser && (
-              <>
-                <button
-                  className={`ym-fav-card ${tab === 'favorites' && !normalizedQuery ? 'active' : ''}`}
-                  onClick={() => {
-                    setGlobalSearch('');
-                    setDesktopSearchOpen(false);
-                    setTab('favorites');
-                  }}
-                  title="Любимое • Плейлист"
-                >
-                  <span className="ym-fav-thumb">
-                    <Heart size={15} fill="#fff" color="#fff" />
-                  </span>
-                  {!navCollapsed && (
-                    <span className="ym-fav-copy">
-                      <span className="ym-fav-title">Любимое</span>
-                      <span className="ym-fav-sub">Плейлист</span>
-                    </span>
-                  )}
-                </button>
-                <button
-                  className={`ym-nav-btn ${tab === 'playlists' && !normalizedQuery ? 'active' : ''}`}
-                  onClick={() => {
-                    setGlobalSearch('');
-                    setDesktopSearchOpen(false);
-                    setTab('playlists');
-                  }}
-                  title="Плейлисты"
-                >
-                  <ListMusic size={18} />
-                  {!navCollapsed && <span>Плейлисты</span>}
-                </button>
-              </>
-            )}
-
             <button
-              className={`ym-nav-btn ${tab === 'artists' && !normalizedQuery ? 'active' : ''}`}
+              className={`ym-fav-card ${(tab === 'favorites' || tab === 'playlists' || tab === 'artists') && !normalizedQuery ? 'active' : ''}`}
               onClick={() => {
                 setGlobalSearch('');
                 setDesktopSearchOpen(false);
-                setTab('artists');
+                setCollectionView('overview');
+                setTab('favorites');
               }}
-              title="Авторы"
+              title="Коллекция • Любимое, плейлисты и авторы"
             >
-              <UserCircle2 size={18} />
-              {!navCollapsed && <span>Авторы</span>}
+              <span className="ym-fav-thumb">
+                <Heart size={13} fill="#fff" color="#fff" />
+              </span>
+              {!navCollapsed && (
+                <span className="ym-fav-copy">
+                  <span className="ym-fav-title">Коллекция</span>
+                  <span className="ym-fav-sub">Любимое и плейлисты</span>
+                </span>
+              )}
             </button>
 
             <div className="ym-nav-spacer" />
 
             {authUser && (
               <>
-                <button
-                  className={`ym-nav-btn ${tab === 'people' ? 'active' : ''}`}
-                  onClick={() => {
-                    setGlobalSearch('');
-                    setDesktopSearchOpen(false);
-                    setSelectedUserProfile(null);
-                    setTab('people');
-                  }}
-                  title="Люди"
-                >
-                  <UserCircle2 size={18} />
-                  {!navCollapsed && <span>Люди</span>}
-                </button>
                 <button
                   className={`ym-nav-btn ${tab === 'rooms' ? 'active' : ''}`}
                   onClick={() => {
@@ -3186,28 +3146,17 @@ export default function App() {
                   {room && <span className="ym-live-dot" />}
                 </button>
                 <button
-                  className={`ym-nav-btn ${tab === 'handoff' ? 'active' : ''}`}
+                  className={`ym-nav-btn ${tab === 'people' ? 'active' : ''}`}
                   onClick={() => {
                     setGlobalSearch('');
                     setDesktopSearchOpen(false);
-                    setTab('handoff');
+                    setSelectedUserProfile(null);
+                    setTab('people');
                   }}
-                  title="Handoff"
+                  title="Люди"
                 >
-                  <ArrowRightLeft size={18} />
-                  {!navCollapsed && <span>Handoff</span>}
-                </button>
-                <button
-                  className={`ym-nav-btn ${tab === 'postcards' ? 'active' : ''}`}
-                  onClick={() => {
-                    setGlobalSearch('');
-                    setDesktopSearchOpen(false);
-                    setTab('postcards');
-                  }}
-                  title="Открытки"
-                >
-                  <Sparkles size={18} />
-                  {!navCollapsed && <span>Открытки</span>}
+                  <UserCircle2 size={18} />
+                  {!navCollapsed && <span>Люди</span>}
                 </button>
               </>
             )}
@@ -3422,6 +3371,20 @@ export default function App() {
           </div>
           <div className="row" style={{ gap: 6 }}>
             <button
+              className={`icon-btn ${desktopSearchOpen || normalizedQuery ? 'active' : ''}`}
+              onClick={() => {
+                setDesktopSearchOpen((v) => {
+                  const next = !v;
+                  if (next) setTimeout(() => desktopSearchInputRef.current?.focus(), 40);
+                  else setGlobalSearch('');
+                  return next;
+                });
+              }}
+              title="Поиск"
+            >
+              <Search size={15} />
+            </button>
+            <button
               className="icon-btn"
               onClick={() => setAuthModalOpen(true)}
               title={authUser ? authUser.displayName : 'Войти / Регистрация'}
@@ -3451,9 +3414,6 @@ export default function App() {
                 <button className="icon-btn" onClick={() => setTab('rooms')} title="Комнаты">
                   <Users size={15} />
                 </button>
-                <button className="icon-btn" onClick={() => setTab('handoff')} title="Handoff">
-                  <ArrowRightLeft size={15} />
-                </button>
               </>
             )}
             <button className="icon-btn" onClick={() => setTab('settings')} title="Настройки">
@@ -3462,9 +3422,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* Global Search Bar (always shown on mobile; on desktop appears cleanly when "Поиск" is clicked) */}
+        {/* Global Search Bar (on Wave tab hidden on both PC & mobile until Search icon is clicked; always handy on other mobile tabs) */}
         {!isTVDevice && (
-        <div className={`global-topbar ${desktopSearchOpen || normalizedQuery ? 'desktop-search-visible' : 'mobile-only-search'}`}>
+        <div
+          className={`global-topbar ${
+            desktopSearchOpen || normalizedQuery
+              ? 'desktop-search-visible'
+              : tab === 'wave'
+              ? 'wave-search-hidden'
+              : 'mobile-only-search'
+          }`}
+        >
           <div className="search-input-wrap">
             <Search size={16} color="var(--text-muted)" />
             <input
@@ -4167,75 +4135,328 @@ export default function App() {
           </>
         )}
 
-        {/* TAB: FAVORITES (Soulful Editorial Collection) */}
+        {/* TAB: COLLECTION (Yandex-Music-Style Hub: Мне нравится + Исполнители + Мои плейлисты) */}
         {tab === 'favorites' && (
-          <>
-            <section className="fav-hero">
-              <div className="fav-collage">
-                {[0, 1, 2, 3].map((i) => {
-                  const ft = favoriteTracks[i];
-                  const cUrl = ft && settings.loadCovers ? trackCovers[ft.hash] : undefined;
-                  return (
-                    <div
-                      key={i}
-                      className="fav-collage-cell"
-                      style={{
-                        background: cUrl
-                          ? `url(${cUrl}) center/cover`
-                          : ft?.coverGradient || 'linear-gradient(135deg, rgba(255,77,157,0.35), rgba(126,34,206,0.45))',
-                      }}
-                    >
-                      {!ft && i === 0 && <Heart size={26} color="rgba(255,255,255,0.75)" />}
-                    </div>
-                  );
-                })}
+          <div className="collection-hub">
+            <div className="collection-head">
+              <div>
+                <h2 className="collection-title">Коллекция</h2>
+                <div className="collection-sub">Любимые треки, плейлисты и исполнители в одном месте</div>
               </div>
-
-              <div className="fav-hero-copy">
-                <span className="editorial-tag" style={{ color: '#ff85bc' }}>ТВОЯ КОЛЛЕКЦИЯ</span>
-                <h2 className="fav-hero-title">
-                  Моё <span className="serif-italic">любимое</span>
-                </h2>
-                <p className="fav-hero-sub">
-                  {favoriteTracks.length > 0
-                    ? `${favoriteTracks.length} трек. • ${favoriteTotalMin} мин • синхронизируется с телефоном`
-                    : 'Собирай треки, которые цепляют — нажимай ❤️ на любой песне'}
-                </p>
-                {favoriteTracks.length > 0 && (
-                  <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+              <div className="collection-pills">
+                <button
+                  className={`chip ${collectionView === 'overview' ? 'active' : ''}`}
+                  onClick={() => setCollectionView('overview')}
+                >
+                  Обзор
+                </button>
+                {authUser && (
+                  <>
                     <button
-                      className="btn-primary fav-play-btn"
-                      onClick={() => {
-                        setActiveQueue(favoriteTracks);
-                        setShuffle(false);
-                        playTrack(favoriteTracks[0]);
-                      }}
+                      className={`chip ${collectionView === 'likes' ? 'active' : ''}`}
+                      onClick={() => setCollectionView('likes')}
                     >
-                      <Play size={16} /> Слушать коллекцию
+                      Мне нравится ({favoriteTracks.length})
                     </button>
                     <button
-                      className="btn-secondary"
-                      onClick={() => {
-                        setActiveQueue(favoriteTracks);
-                        setShuffle(true);
-                        playTrack(favoriteTracks[Math.floor(Math.random() * favoriteTracks.length)]);
-                      }}
+                      className={`chip ${collectionView === 'playlists' ? 'active' : ''}`}
+                      onClick={() => setCollectionView('playlists')}
                     >
-                      <Shuffle size={15} /> Вперемешку
+                      Плейлисты ({playlists.length})
                     </button>
-                  </div>
+                  </>
                 )}
+                <button
+                  className={`chip ${collectionView === 'artists' ? 'active' : ''}`}
+                  onClick={() => setCollectionView('artists')}
+                >
+                  Авторы ({artists.length})
+                </button>
               </div>
-            </section>
+            </div>
 
-            {favoriteTracks.length === 0 ? (
-              <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13.5, textAlign: 'center', padding: 28 }}>
-                Здесь пока тихо. Открой «Рой» или «Мою волну» и отметь сердечком ❤️ песни, к которым хочется возвращаться.
-              </div>
-            ) : (
-              <div className="track-list">{favoriteTracks.map(renderTrackRow)}</div>
+            {collectionView === 'overview' && (
+              <>
+                {/* 1. Мне нравится (compact 2-column grid like Yandex Music) */}
+                {authUser && (
+                  <section className="collection-section">
+                    <div className="collection-sec-head">
+                      <button className="collection-sec-link" onClick={() => setCollectionView('likes')}>
+                        <span className="ym-fav-thumb" style={{ width: 32, height: 32, borderRadius: 10 }}>
+                          <Heart size={16} fill="#fff" color="#fff" />
+                        </span>
+                        <span>
+                          <span className="collection-sec-title">Мне нравится</span>
+                          <span className="collection-sec-meta">{favoriteTracks.length} трек. • {favoriteTotalMin} мин</span>
+                        </span>
+                        <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
+                      </button>
+                      {favoriteTracks.length > 0 && (
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '6px 12px', fontSize: 12 }}
+                          onClick={() => {
+                            setActiveQueue(favoriteTracks);
+                            setShuffle(false);
+                            playTrack(favoriteTracks[0]);
+                          }}
+                        >
+                          <Play size={13} /> Слушать
+                        </button>
+                      )}
+                    </div>
+
+                    {favoriteTracks.length === 0 ? (
+                      <div className="collection-empty">
+                        Нажимай ❤️ на понравившихся треках — они появятся здесь.
+                      </div>
+                    ) : (
+                      <div className="collection-likes-grid">
+                        {favoriteTracks.slice(0, 8).map((t) => {
+                          const isActive = currentTrack?.hash === t.hash;
+                          const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                          return (
+                            <div
+                              key={t.hash}
+                              className={`collection-mini-track ${isActive ? 'active' : ''}`}
+                              onClick={() => {
+                                setActiveQueue(favoriteTracks);
+                                isActive ? togglePlay() : playTrack(t);
+                              }}
+                            >
+                              <div
+                                className="collection-mini-cover"
+                                style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                              >
+                                {isActive && isPlaying ? <Pause size={15} color="#fff" /> : <Play size={15} color="#fff" style={{ marginLeft: 1 }} />}
+                              </div>
+                              <div className="collection-mini-meta">
+                                <div className="collection-mini-title">{t.title}</div>
+                                <div className="collection-mini-artist">{t.artist}</div>
+                              </div>
+                              <button
+                                className="icon-btn btn-liked-icon"
+                                style={{ width: 30, height: 30 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleFavorite(t.hash);
+                                }}
+                                title="Убрать из любимого"
+                              >
+                                <Heart size={13} fill="currentColor" />
+                              </button>
+                              <span className="collection-mini-dur">{formatTime(t.duration)}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {/* 2. Исполнители (circular avatars strip like Yandex Music) */}
+                {artists.length > 0 && (
+                  <section className="collection-section">
+                    <div className="collection-sec-head">
+                      <button className="collection-sec-link" onClick={() => setCollectionView('artists')}>
+                        <span className="collection-sec-title">Исполнители</span>
+                        <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
+                      </button>
+                    </div>
+                    <div className="collection-artists-strip">
+                      {artists.slice(0, 12).map((a) => {
+                        const aTrack = tracks.find(
+                          (tr) => tr.artistId === a.id || tr.artist.trim().toLowerCase() === a.name.trim().toLowerCase()
+                        );
+                        const aCover =
+                          a.avatarDataUrl || (aTrack && settings.loadCovers ? trackCovers[aTrack.hash] : undefined);
+                        const aCount = tracks.filter(
+                          (tr) => tr.artistId === a.id || tr.artist.trim().toLowerCase() === a.name.trim().toLowerCase()
+                        ).length;
+                        return (
+                          <button
+                            key={a.id}
+                            className="collection-artist-tile"
+                            onClick={() => {
+                              setSelectedArtistId(a.id);
+                              setCollectionView('artists');
+                            }}
+                          >
+                            <div
+                              className="collection-artist-avatar"
+                              style={{
+                                background: aCover
+                                  ? `url(${aCover}) center/cover`
+                                  : aTrack?.coverGradient || 'linear-gradient(135deg, #27272a, #18181b)',
+                              }}
+                            >
+                              {!aCover && <UserCircle2 size={36} color="rgba(255,255,255,0.45)" />}
+                            </div>
+                            <div className="collection-artist-name">{a.name}</div>
+                            <div className="collection-artist-sub">{aCount} трек.</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* 3. Мои плейлисты (square cards + "+ Новый плейлист" like Yandex Music) */}
+                {authUser && (
+                  <section className="collection-section">
+                    <div className="collection-sec-head">
+                      <button className="collection-sec-link" onClick={() => setCollectionView('playlists')}>
+                        <span className="collection-sec-title">Мои плейлисты</span>
+                        <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
+                      </button>
+                    </div>
+                    <div className="collection-playlists-strip">
+                      <button
+                        className="collection-pl-card collection-pl-new"
+                        onClick={() => setCollectionView('playlists')}
+                      >
+                        <div className="collection-pl-cover collection-pl-plus">
+                          <Plus size={32} color="rgba(255,255,255,0.62)" />
+                        </div>
+                        <div className="collection-pl-name">Новый плейлист</div>
+                      </button>
+                      {playlists.map((pl) => {
+                        const firstHash = pl.trackHashes[0];
+                        const firstTrack = firstHash ? tracks.find((tr) => tr.hash === firstHash) : null;
+                        const plCover =
+                          pl.coverDataUrl || (firstTrack && settings.loadCovers ? trackCovers[firstTrack.hash] : undefined);
+                        return (
+                          <button
+                            key={pl.id}
+                            className="collection-pl-card"
+                            onClick={() => setCollectionView('playlists')}
+                          >
+                            <div
+                              className="collection-pl-cover"
+                              style={{
+                                background: plCover
+                                  ? `url(${plCover}) center/cover`
+                                  : firstTrack?.coverGradient || 'linear-gradient(135deg, #312e81, #1e1b4b)',
+                              }}
+                            >
+                              {!plCover && <ListMusic size={34} color="rgba(255,255,255,0.6)" />}
+                            </div>
+                            <div className="collection-pl-name">{pl.name}</div>
+                            <div className="collection-pl-sub">{pl.trackHashes.length} трек.</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </>
             )}
-          </>
+
+            {collectionView === 'likes' && (
+              <>
+                <section className="fav-hero">
+                  <div className="fav-collage">
+                    {[0, 1, 2, 3].map((i) => {
+                      const ft = favoriteTracks[i];
+                      const cUrl = ft && settings.loadCovers ? trackCovers[ft.hash] : undefined;
+                      return (
+                        <div
+                          key={i}
+                          className="fav-collage-cell"
+                          style={{
+                            background: cUrl
+                              ? `url(${cUrl}) center/cover`
+                              : ft?.coverGradient || 'linear-gradient(135deg, rgba(255,77,157,0.35), rgba(126,34,206,0.45))',
+                          }}
+                        >
+                          {!ft && i === 0 && <Heart size={26} color="rgba(255,255,255,0.75)" />}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="fav-hero-copy">
+                    <span className="editorial-tag" style={{ color: '#ff85bc' }}>ТВОЯ КОЛЛЕКЦИЯ</span>
+                    <h2 className="fav-hero-title">
+                      Мне <span className="serif-italic">нравится</span>
+                    </h2>
+                    <p className="fav-hero-sub">
+                      {favoriteTracks.length > 0
+                        ? `${favoriteTracks.length} трек. • ${favoriteTotalMin} мин • синхронизируется с телефоном`
+                        : 'Собирай треки, которые цепляют — нажимай ❤️ на любой песне'}
+                    </p>
+                    {favoriteTracks.length > 0 && (
+                      <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                        <button
+                          className="btn-primary fav-play-btn"
+                          onClick={() => {
+                            setActiveQueue(favoriteTracks);
+                            setShuffle(false);
+                            playTrack(favoriteTracks[0]);
+                          }}
+                        >
+                          <Play size={16} /> Слушать коллекцию
+                        </button>
+                        <button
+                          className="btn-secondary"
+                          onClick={() => {
+                            setActiveQueue(favoriteTracks);
+                            setShuffle(true);
+                            playTrack(favoriteTracks[Math.floor(Math.random() * favoriteTracks.length)]);
+                          }}
+                        >
+                          <Shuffle size={15} /> Вперемешку
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {favoriteTracks.length === 0 ? (
+                  <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13.5, textAlign: 'center', padding: 28 }}>
+                    Здесь пока тихо. Открой «Рой» или «Мою волну» и отметь сердечком ❤️ песни, к которым хочется возвращаться.
+                  </div>
+                ) : (
+                  <div className="track-list">{favoriteTracks.map(renderTrackRow)}</div>
+                )}
+              </>
+            )}
+
+            {collectionView === 'playlists' && (
+              <PlaylistsView
+                playlists={playlists}
+                tracks={tracks}
+                covers={trackCovers}
+                loadCovers={settings.loadCovers}
+                enable3D={settings.enable3DAnimations}
+                spaceKey={engineRef.current?.accountKey || 'my-space'}
+                authToken={authToken}
+                onRequireAuth={(reason) => requireAuth(reason)}
+                onPlayPlaylist={handlePlayPlaylist}
+                onPlayTrack={(t) => playTrack(t)}
+                onToast={showToast}
+              />
+            )}
+
+            {collectionView === 'artists' && (
+              <ArtistsView
+                artists={artists}
+                tracks={tracks}
+                covers={trackCovers}
+                loadCovers={settings.loadCovers}
+                enable3D={settings.enable3DAnimations}
+                selectedArtistId={selectedArtistId}
+                deviceName={engineRef.current?.deviceName || 'Слушатель'}
+                authToken={authToken}
+                onRequireAuth={(reason) => requireAuth(reason)}
+                onSelectArtist={setSelectedArtistId}
+                onPlayTrack={(t) => playTrack(t)}
+                onUploadForArtist={(artist, files) => handleFilesSelected(files, artist)}
+                onBindTrackToArtist={handleBindTrackToArtist}
+                onToast={showToast}
+              />
+            )}
+          </div>
         )}
 
         {/* TAB: PLAYLISTS */}
@@ -4917,10 +5138,26 @@ export default function App() {
           <>
             <div className="section-header">
               <div>
-                <span className="editorial-tag">09 / SETTINGS</span>
+                <span className="editorial-tag">НАСТРОЙКИ</span>
                 <h2 style={{ marginTop: 4 }}>Настройки приложения</h2>
               </div>
             </div>
+
+            {authUser && !isTVDevice && (
+              <div className="panel-card" style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Дополнительные инструменты
+                </div>
+                <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+                  <button className="btn-secondary" onClick={() => setTab('handoff')}>
+                    <ArrowRightLeft size={15} /> Handoff (передача на устройства)
+                  </button>
+                  <button className="btn-secondary" onClick={() => setTab('postcards')}>
+                    <Sparkles size={15} /> Музыкальные открытки
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="panel-card">
               <div className="setting-row">
@@ -7604,42 +7841,34 @@ export default function App() {
         </footer>
       </div>
 
-      {/* MOBILE BOTTOM NAVIGATION (5 tabs for guests, 6 for logged-in users) */}
-      <nav className={`mobile-nav ${authUser ? '' : 'guest-nav'}`}>
+      {/* MOBILE BOTTOM NAVIGATION (5 clean balanced tabs; Playlists & Artists live inside Collection!) */}
+      <nav className="mobile-nav">
         <button className={`mobile-nav-btn ${tab === 'wave' ? 'active' : ''}`} onClick={() => setTab('wave')}>
-          <Waves size={19} />
+          <SeedWaveLogo size={19} plain />
           <span>Волна</span>
         </button>
         <button className={`mobile-nav-btn ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
           <Disc3 size={19} />
           <span>Рой</span>
         </button>
-        {authUser && (
-          <>
-            <button className={`mobile-nav-btn ${tab === 'favorites' ? 'active' : ''}`} onClick={() => setTab('favorites')}>
-              <Heart size={19} />
-              <span>Любимое</span>
-            </button>
-            <button className={`mobile-nav-btn ${tab === 'playlists' ? 'active' : ''}`} onClick={() => setTab('playlists')}>
-              <ListMusic size={19} />
-              <span>Плейлисты</span>
-            </button>
-          </>
-        )}
-        <button className={`mobile-nav-btn ${tab === 'artists' ? 'active' : ''}`} onClick={() => setTab('artists')}>
-          <UserCircle2 size={19} />
-          <span>Авторы</span>
+        <button
+          className={`mobile-nav-btn ${tab === 'favorites' || tab === 'playlists' || tab === 'artists' ? 'active' : ''}`}
+          onClick={() => {
+            setCollectionView('overview');
+            setTab('favorites');
+          }}
+        >
+          <Heart size={19} />
+          <span>Коллекция</span>
         </button>
         <button className={`mobile-nav-btn ${tab === 'seeds' ? 'active' : ''}`} onClick={() => setTab('seeds')}>
           <HardDrive size={19} />
           <span>Сиды</span>
         </button>
-        {!authUser && (
-          <button className={`mobile-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-            <Settings size={19} />
-            <span>Настройки</span>
-          </button>
-        )}
+        <button className={`mobile-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+          <Settings size={19} />
+          <span>Настройки</span>
+        </button>
       </nav>
 
       {/* UNIFIED 3D COVER-FLOW + WIDGET PLAYER */}

@@ -282,9 +282,10 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           <div
             ref={centerRef}
             className={`wave-liquid-stage ${isPlaying ? 'playing' : 'paused'} ${shaking ? 'shaking' : ''}`}
-            onClick={onStartOrToggleWave}
-            title={isPlaying ? 'Нажми для паузы (Пробел)' : 'Нажми, чтобы включить (Пробел)'}
+            onClick={isMobileViewport && !isTVMode ? onStartOrToggleWave : undefined}
+            title={isMobileViewport && !isTVMode ? (isPlaying ? 'Нажми для паузы' : 'Нажми, чтобы включить') : undefined}
             style={{
+              cursor: isMobileViewport && !isTVMode ? 'pointer' : 'default',
               transform: `translate3d(${dragOffset}px, 0, 0) rotate(${dragOffset * 0.06}deg)`,
             }}
           >
