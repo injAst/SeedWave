@@ -562,6 +562,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                             value={volume}
                             onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
                             className="wave-vol-slider-v"
+                            style={{ ['--vol-pct' as any]: `${Math.round(volume * 100)}%` } as React.CSSProperties}
                             aria-label="Громкость"
                           />
                         </div>
