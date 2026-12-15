@@ -171,6 +171,9 @@ function loadSettings(): AppSettings {
 export default function App() {
   const [tab, setTab] = useState<TabId>('wave');
   const [globalSearch, setGlobalSearch] = useState('');
+  const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auth & Account state
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -2745,7 +2748,7 @@ export default function App() {
   const volPct = Math.round(volume * 100);
   const currentCoverUrl = currentTrack && settings.loadCovers ? trackCovers[currentTrack.hash] : undefined;
   const isWaveFullscreen = tab === 'wave' && !normalizedQuery;
-  const shellThemeClass = `${isWaveFullscreen ? 'wave-focus' : ''} ${
+  const shellThemeClass = `${isWaveFullscreen ? 'wave-focus' : ''} ${navCollapsed ? 'nav-collapsed' : ''} ${
     tab === 'favorites' ? 'theme-fav' : tab === 'seeds' || tab === 'playlists' ? 'theme-mint' : ''
   }`;
 
@@ -2977,221 +2980,262 @@ export default function App() {
         </div>
       )}
 
-      {/* MAIN AREA — Sidebar-free full-canvas architecture with integrated floating navigation */}
-      <main className="main-area">
-        {/* INTEGRATED FLOATING DESKTOP TOP BAR (replaces bulky left sidebar; hidden on mobile & TV) */}
-        {!isTVDevice && (
-          <header className="desktop-dock-bar">
-            {/* Left: Pure Brand Mark (no version text) + subtle live P2P status dot */}
+      {/* FRAMELESS SEAMLESS LEFT RAIL (Yandex Music style — dissolved into canvas, no heavy boxes or borders) */}
+      {!isTVDevice && (
+        <aside className={`ym-rail ${navCollapsed ? 'collapsed' : ''}`}>
+          {/* Top Brand + Collapse Chevron (no version text) */}
+          <div className="ym-rail-brand">
             <button
-              className="dock-brand-btn"
+              className="ym-brand-btn"
               onClick={() => {
                 setGlobalSearch('');
+                setDesktopSearchOpen(false);
                 setTab('wave');
               }}
-              title={
-                telemetry.wsConnected
-                  ? `P2P Рой активен • Пиры: ${telemetry.onlinePeers} • WebRTC: ${telemetry.activeRtcPeers} • ↓ ${formatBytes(telemetry.downloadBps)}/с ↑ ${formatBytes(telemetry.uploadBps)}/с`
-                  : 'Подключение к P2P рою...'
-              }
+              title="SeedWave"
             >
               <SeedWaveLogo size={32} />
-              <span className="dock-brand-name">
-                Seed<span className="brand-accent">Wave</span>
-              </span>
-              <span className={`dock-p2p-dot ${telemetry.wsConnected ? 'online' : 'offline'}`} />
+              {!navCollapsed && (
+                <span className="ym-brand-text">
+                  Seed<span className="brand-accent">Wave</span>
+                </span>
+              )}
+            </button>
+            <button
+              className="ym-collapse-btn"
+              onClick={() => setNavCollapsed((v) => !v)}
+              title={navCollapsed ? 'Развернуть навигацию' : 'Свернуть навигацию'}
+            >
+              {navCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+            </button>
+          </div>
+
+          {/* Primary Frameless Navigation Links */}
+          <nav className="ym-nav-list" aria-label="Навигация">
+            <button
+              className={`ym-nav-btn ${desktopSearchOpen || normalizedQuery ? 'active' : ''}`}
+              onClick={() => {
+                setDesktopSearchOpen(true);
+                setTimeout(() => desktopSearchInputRef.current?.focus(), 40);
+              }}
+              title="Поиск"
+            >
+              <Search size={18} />
+              {!navCollapsed && <span>Поиск</span>}
             </button>
 
-            {/* Center: Integrated Floating Navigation Pills */}
-            <nav className="dock-nav-pills" aria-label="Основная навигация">
-              <button
-                className={`dock-pill ${tab === 'wave' && !normalizedQuery ? 'active' : ''}`}
-                onClick={() => {
-                  setGlobalSearch('');
-                  setTab('wave');
-                }}
-              >
-                <Waves size={15} />
-                <span>Волна</span>
-              </button>
-              <button
-                className={`dock-pill ${tab === 'discover' && !normalizedQuery ? 'active' : ''}`}
-                onClick={() => {
-                  setGlobalSearch('');
-                  setTab('discover');
-                }}
-              >
-                <Disc3 size={15} />
-                <span>Рой</span>
-              </button>
-              {authUser && (
-                <>
-                  <button
-                    className={`dock-pill ${tab === 'favorites' && !normalizedQuery ? 'active' : ''}`}
-                    onClick={() => {
-                      setGlobalSearch('');
-                      setTab('favorites');
-                    }}
-                  >
-                    <Heart size={15} />
-                    <span>Любимое</span>
-                  </button>
-                  <button
-                    className={`dock-pill ${tab === 'playlists' && !normalizedQuery ? 'active' : ''}`}
-                    onClick={() => {
-                      setGlobalSearch('');
-                      setTab('playlists');
-                    }}
-                  >
-                    <ListMusic size={15} />
-                    <span>Плейлисты</span>
-                  </button>
-                </>
-              )}
-              <button
-                className={`dock-pill ${tab === 'artists' && !normalizedQuery ? 'active' : ''}`}
-                onClick={() => {
-                  setGlobalSearch('');
-                  setTab('artists');
-                }}
-              >
-                <UserCircle2 size={15} />
-                <span>Авторы</span>
-              </button>
-            </nav>
+            <button
+              className={`ym-nav-btn ${tab === 'wave' && !normalizedQuery && !desktopSearchOpen ? 'active' : ''}`}
+              onClick={() => {
+                setGlobalSearch('');
+                setDesktopSearchOpen(false);
+                setTab('wave');
+              }}
+              title="Моя волна"
+            >
+              <Waves size={18} />
+              {!navCollapsed && <span>Моя волна</span>}
+            </button>
 
-            {/* Right: Integrated Search + Compact Utility Controls + Account */}
-            <div className="dock-right-cluster">
-              <div className="dock-search-wrap">
-                <Search size={14} color="var(--text-muted)" />
-                <input
-                  className="search-input"
-                  placeholder="Поиск..."
-                  value={globalSearch}
-                  onChange={(e) => setGlobalSearch(e.target.value)}
-                />
-                {globalSearch && (
-                  <button className="pill-ctrl-btn" style={{ width: 20, height: 20 }} onClick={() => setGlobalSearch('')}>
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
+            <button
+              className={`ym-nav-btn ${tab === 'discover' && !normalizedQuery ? 'active' : ''}`}
+              onClick={() => {
+                setGlobalSearch('');
+                setDesktopSearchOpen(false);
+                setTab('discover');
+              }}
+              title="Рой"
+            >
+              <Disc3 size={18} />
+              {!navCollapsed && <span>Рой</span>}
+            </button>
 
-              {authUser && (
-                <>
-                  <button
-                    className={`dock-icon-btn ${tab === 'people' ? 'active' : ''}`}
-                    onClick={() => {
-                      setGlobalSearch('');
-                      setSelectedUserProfile(null);
-                      setTab('people');
-                    }}
-                    title="Люди"
-                  >
-                    <UserCircle2 size={16} />
-                  </button>
-                  <button
-                    className={`dock-icon-btn ${tab === 'rooms' ? 'active' : ''}`}
-                    onClick={() => {
-                      setGlobalSearch('');
-                      setTab('rooms');
-                    }}
-                    title={room ? 'Комнаты (LIVE)' : 'Комнаты'}
-                  >
-                    <Users size={16} />
-                    {room && <span className="dock-live-dot" />}
-                  </button>
-                  <button
-                    className={`dock-icon-btn ${tab === 'handoff' ? 'active' : ''}`}
-                    onClick={() => {
-                      setGlobalSearch('');
-                      setTab('handoff');
-                    }}
-                    title="Handoff"
-                  >
-                    <ArrowRightLeft size={16} />
-                  </button>
-                  <button
-                    className={`dock-icon-btn ${tab === 'postcards' ? 'active' : ''}`}
-                    onClick={() => {
-                      setGlobalSearch('');
-                      setTab('postcards');
-                    }}
-                    title="Открытки"
-                  >
-                    <Sparkles size={16} />
-                  </button>
-                </>
-              )}
-
-              <button
-                className={`dock-seeds-btn ${tab === 'seeds' ? 'active' : ''}`}
-                onClick={() => {
-                  setGlobalSearch('');
-                  setTab('seeds');
-                }}
-                title="Мои сиды"
-              >
-                <HardDrive size={15} />
-                <span>{effectiveSeededCount}</span>
-              </button>
-
-              {authUser?.isAdmin && (
+            {authUser && (
+              <>
                 <button
-                  className={`dock-icon-btn ${tab === 'admin' ? 'active' : ''}`}
+                  className={`ym-nav-btn ${tab === 'favorites' && !normalizedQuery ? 'active' : ''}`}
                   onClick={() => {
                     setGlobalSearch('');
-                    setTab('admin');
+                    setDesktopSearchOpen(false);
+                    setTab('favorites');
                   }}
-                  title="Админ-панель"
-                  style={{ color: tab === 'admin' ? '#fff' : '#fbbf24' }}
+                  title="Любимое"
                 >
-                  <span style={{ fontSize: 14, lineHeight: 1 }}>👑</span>
+                  <Heart size={18} />
+                  {!navCollapsed && <span>Любимое</span>}
                 </button>
-              )}
+                <button
+                  className={`ym-nav-btn ${tab === 'playlists' && !normalizedQuery ? 'active' : ''}`}
+                  onClick={() => {
+                    setGlobalSearch('');
+                    setDesktopSearchOpen(false);
+                    setTab('playlists');
+                  }}
+                  title="Плейлисты"
+                >
+                  <ListMusic size={18} />
+                  {!navCollapsed && <span>Плейлисты</span>}
+                </button>
+              </>
+            )}
 
+            <button
+              className={`ym-nav-btn ${tab === 'artists' && !normalizedQuery ? 'active' : ''}`}
+              onClick={() => {
+                setGlobalSearch('');
+                setDesktopSearchOpen(false);
+                setTab('artists');
+              }}
+              title="Авторы"
+            >
+              <UserCircle2 size={18} />
+              {!navCollapsed && <span>Авторы</span>}
+            </button>
+
+            <div className="ym-nav-spacer" />
+
+            {authUser && (
+              <>
+                <button
+                  className={`ym-nav-btn ${tab === 'people' ? 'active' : ''}`}
+                  onClick={() => {
+                    setGlobalSearch('');
+                    setDesktopSearchOpen(false);
+                    setSelectedUserProfile(null);
+                    setTab('people');
+                  }}
+                  title="Люди"
+                >
+                  <UserCircle2 size={18} />
+                  {!navCollapsed && <span>Люди</span>}
+                </button>
+                <button
+                  className={`ym-nav-btn ${tab === 'rooms' ? 'active' : ''}`}
+                  onClick={() => {
+                    setGlobalSearch('');
+                    setDesktopSearchOpen(false);
+                    setTab('rooms');
+                  }}
+                  title="Комнаты"
+                >
+                  <Users size={18} />
+                  {!navCollapsed && <span>Комнаты</span>}
+                  {room && <span className="ym-live-dot" />}
+                </button>
+                <button
+                  className={`ym-nav-btn ${tab === 'handoff' ? 'active' : ''}`}
+                  onClick={() => {
+                    setGlobalSearch('');
+                    setDesktopSearchOpen(false);
+                    setTab('handoff');
+                  }}
+                  title="Handoff"
+                >
+                  <ArrowRightLeft size={18} />
+                  {!navCollapsed && <span>Handoff</span>}
+                </button>
+                <button
+                  className={`ym-nav-btn ${tab === 'postcards' ? 'active' : ''}`}
+                  onClick={() => {
+                    setGlobalSearch('');
+                    setDesktopSearchOpen(false);
+                    setTab('postcards');
+                  }}
+                  title="Открытки"
+                >
+                  <Sparkles size={18} />
+                  {!navCollapsed && <span>Открытки</span>}
+                </button>
+              </>
+            )}
+
+            <button
+              className={`ym-nav-btn ${tab === 'seeds' ? 'active' : ''}`}
+              onClick={() => {
+                setGlobalSearch('');
+                setDesktopSearchOpen(false);
+                setTab('seeds');
+              }}
+              title={`Мои сиды (${effectiveSeededCount})`}
+            >
+              <HardDrive size={18} />
+              {!navCollapsed && (
+                <>
+                  <span>Мои сиды</span>
+                  <span className="ym-count">{effectiveSeededCount}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              className={`ym-nav-btn ${tab === 'settings' ? 'active' : ''}`}
+              onClick={() => {
+                setGlobalSearch('');
+                setDesktopSearchOpen(false);
+                setTab('settings');
+              }}
+              title={updateAvailable ? 'Настройки • Доступно обновление' : 'Настройки'}
+            >
+              <Settings size={18} />
+              {!navCollapsed && <span>Настройки</span>}
+              {updateAvailable && <span className="ym-live-dot" />}
+            </button>
+
+            {authUser?.isAdmin && (
               <button
-                className={`dock-icon-btn ${tab === 'settings' ? 'active' : ''}`}
+                className={`ym-nav-btn ${tab === 'admin' ? 'active' : ''}`}
                 onClick={() => {
                   setGlobalSearch('');
-                  setTab('settings');
+                  setDesktopSearchOpen(false);
+                  setTab('admin');
                 }}
-                title={updateAvailable ? 'Настройки • Доступно обновление' : 'Настройки'}
-                style={
-                  updateAvailable
-                    ? {
-                        boxShadow: '0 0 14px rgba(255, 77, 26, 0.45)',
-                        borderColor: 'rgba(255, 120, 60, 0.65)',
-                      }
-                    : undefined
-                }
+                title="Админ-панель"
+                style={{ color: tab === 'admin' ? '#fff' : 'rgba(251, 191, 36, 0.82)' }}
               >
-                <Settings size={16} />
-                {updateAvailable && <span className="dock-live-dot" />}
+                <span style={{ width: 18, textAlign: 'center', fontSize: 15, lineHeight: 1 }}>👑</span>
+                {!navCollapsed && <span>Админ</span>}
               </button>
+            )}
+          </nav>
 
-              <button
-                className="dock-account-btn"
-                onClick={() => setAuthModalOpen(true)}
-                title={authUser ? `${authUser.displayName} (@${authUser.username})` : 'Войти в аккаунт'}
-                style={
-                  authUser?.avatarDataUrl
-                    ? { background: `url(${authUser.avatarDataUrl}) center/cover`, borderColor: 'var(--accent)' }
-                    : authUser
-                    ? { background: 'var(--gradient)', borderColor: 'transparent' }
-                    : undefined
-                }
-              >
-                {!authUser?.avatarDataUrl &&
-                  (authUser ? (
-                    <span>{authUser.displayName.slice(0, 1).toUpperCase()}</span>
-                  ) : (
-                    <LogIn size={15} color="#fff" />
-                  ))}
-              </button>
+          {/* Bottom Minimal Account + Live P2P Indicator (like Yandex Music bottom profile) */}
+          <button
+            className="ym-account-row"
+            onClick={() => setAuthModalOpen(true)}
+            title={
+              telemetry.wsConnected
+                ? `${authUser ? authUser.displayName : 'Войти'} • P2P Рой: ${telemetry.onlinePeers} пир., WebRTC: ${telemetry.activeRtcPeers}`
+                : 'Подключение к P2P...'
+            }
+          >
+            <div
+              className="ym-avatar"
+              style={{
+                background: authUser?.avatarDataUrl ? `url(${authUser.avatarDataUrl}) center/cover` : 'var(--gradient)',
+              }}
+            >
+              {!authUser?.avatarDataUrl &&
+                (authUser ? (
+                  <span>{authUser.displayName.slice(0, 1).toUpperCase()}</span>
+                ) : (
+                  <LogIn size={14} color="#fff" />
+                ))}
+              <span className={`ym-p2p-dot ${telemetry.wsConnected ? 'online' : 'offline'}`} />
             </div>
-          </header>
-        )}
+            {!navCollapsed && (
+              <div className="ym-account-meta">
+                <div className="ym-account-name">{authUser ? authUser.displayName : 'Войти'}</div>
+                <div className="ym-account-sub">
+                  {telemetry.wsConnected ? `P2P • ${telemetry.onlinePeers} пир.` : 'Подключение...'}
+                </div>
+              </div>
+            )}
+          </button>
+        </aside>
+      )}
+
+      {/* MAIN AREA */}
+      <main className="main-area">
         {/* ULTRA-CLEAN MINIMALIST TOP BAR FOR YANDEX TV */}
         {isTVDevice && (
           <div
@@ -3355,19 +3399,33 @@ export default function App() {
           </div>
         </div>
 
-        {/* Global Search Bar (shown on mobile; desktop & TV have search integrated into the top bar) */}
+        {/* Global Search Bar (always shown on mobile; on desktop appears cleanly when "Поиск" is clicked) */}
         {!isTVDevice && (
-        <div className="global-topbar mobile-only-search">
+        <div className={`global-topbar ${desktopSearchOpen || normalizedQuery ? 'desktop-search-visible' : 'mobile-only-search'}`}>
           <div className="search-input-wrap">
             <Search size={16} color="var(--text-muted)" />
             <input
+              ref={desktopSearchInputRef}
               className="search-input"
               placeholder="Поиск треков, авторов и плейлистов..."
               value={globalSearch}
               onChange={(e) => setGlobalSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setGlobalSearch('');
+                  setDesktopSearchOpen(false);
+                }
+              }}
             />
-            {globalSearch && (
-              <button className="pill-ctrl-btn" style={{ width: 24, height: 24 }} onClick={() => setGlobalSearch('')}>
+            {(globalSearch || desktopSearchOpen) && (
+              <button
+                className="pill-ctrl-btn"
+                style={{ width: 24, height: 24 }}
+                onClick={() => {
+                  setGlobalSearch('');
+                  setDesktopSearchOpen(false);
+                }}
+              >
                 <X size={14} />
               </button>
             )}
