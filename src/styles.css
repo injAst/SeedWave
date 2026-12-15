@@ -4689,3 +4689,130 @@ body.tv-mode .swarm-grid {
   color: rgba(255, 255, 255, 0.52);
   font-size: 11.5px;
 }
+
+/* ── Inline Morphing Wave Lyrics Stage & Docked Mini-Cover ─────────────── */
+.wave-inline-lyrics {
+  position: relative;
+  z-index: 6;
+  width: 100%;
+  max-width: 560px;
+  min-height: clamp(210px, 34vmin, 310px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 20px;
+  text-align: center;
+  animation: waveCoverCrossfade 0.32s ease both;
+}
+
+.wave-lyric-window {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+}
+
+.wave-lyric-row {
+  background: transparent;
+  border: none;
+  padding: 2px 6px;
+  text-align: center;
+  font-size: clamp(16px, 2.3vmin, 20px);
+  font-weight: 700;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.36);
+  cursor: pointer;
+  transform: scale(0.95);
+  transition: color 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
+}
+
+.wave-lyric-row:hover {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.wave-lyric-row.past {
+  opacity: 0.38;
+}
+
+.wave-lyric-row.next {
+  opacity: 0.48;
+}
+
+.wave-lyric-row.active {
+  color: #ffffff;
+  font-size: clamp(20px, 3vmin, 27px);
+  transform: scale(1.03);
+  opacity: 1;
+  text-shadow: 0 4px 26px rgba(0, 0, 0, 0.72), 0 0 26px rgba(255, 118, 56, 0.45);
+}
+
+.wave-lyric-plain-scroll {
+  max-height: clamp(210px, 34vmin, 310px);
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 15px;
+  line-height: 1.65;
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+  padding: 6px 10px;
+  scrollbar-width: none;
+}
+
+.wave-lyric-plain-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.wave-lyric-status {
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.62);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
+}
+
+/* Miniature Cover perched gently overlapping the top edge of the Glass Track Capsule */
+.wave-docked-cover {
+  position: relative;
+  z-index: 8;
+  width: 56px;
+  height: 56px;
+  margin-bottom: -14px;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  background: #141218;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.65),
+    0 0 22px var(--wave-c1, rgba(255, 88, 34, 0.4));
+  cursor: pointer;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+  animation: waveDockedPop 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wave-docked-cover:hover {
+  transform: translateY(-2px) scale(1.06);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.wave-docked-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wave-docked-cover-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+@keyframes waveDockedPop {
+  0% { opacity: 0; transform: translateY(-28px) scale(1.45); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}

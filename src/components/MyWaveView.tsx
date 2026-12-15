@@ -62,6 +62,7 @@ interface MyWaveViewProps {
   onOpenRooms?: () => void;
   onCreateRoom?: () => void;
   onOpenHandoff?: () => void;
+  lyricsMode?: boolean;
   onOpenLyrics?: () => void;
   onOpenCarMode?: () => void;
   onCycleSleepTimer?: () => void;
@@ -119,6 +120,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   onOpenRooms,
   onCreateRoom,
   onOpenHandoff,
+  lyricsMode = false,
   onOpenLyrics,
   onOpenCarMode,
   onCycleSleepTimer,
@@ -135,6 +137,11 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [volOpen, setVolOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [scrubSec, setScrubSec] = useState<number | null>(null);
+  const [inlineLyrics, setInlineLyrics] = useState<{
+    loading: boolean;
+    synced: Array<{ time: number; text: string }>;
+    plain: string | null;
+  }>({ loading: false, synced: [], plain: null });
   const capsuleRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef(false);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
@@ -165,6 +172,41 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     window.addEventListener('click', onDocClick);
     return () => window.removeEventListener('click', onDocClick);
   }, [moreOpen]);
+
+  // Fetch synced/plain lyrics when inline Lyrics Mode is active on My Wave
+  useEffect(() => {
+    if (!lyricsMode || !currentTrack) return;
+    let alive = true;
+    setInlineLyrics({ loading: true, synced: [], plain: null });
+    fetch(
+      `/api/lyrics?artist=${encodeURIComponent(currentTrack.artist || '')}&title=${encodeURIComponent(currentTrack.title || '')}`
+    )
+      .then((r) => (r.ok ? r.json() : { synced: [], plain: null }))
+      .then((res) => {
+        if (!alive) return;
+        setInlineLyrics({
+          loading: false,
+          synced: Array.isArray(res?.synced) ? res.synced : [],
+          plain: res?.plain || null,
+        });
+      })
+      .catch(() => {
+        if (alive) setInlineLyrics({ loading: false, synced: [], plain: null });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [lyricsMode, currentTrack?.hash, currentTrack?.artist, currentTrack?.title]);
+
+  const activeLyricIdx = useMemo(() => {
+    if (!inlineLyrics.synced.length) return -1;
+    let idx = -1;
+    for (let i = 0; i < inlineLyrics.synced.length; i++) {
+      if (inlineLyrics.synced[i].time <= currentTime + 0.35) idx = i;
+      else break;
+    }
+    return idx;
+  }, [inlineLyrics.synced, currentTime]);
 
   const calcScrubSec = (clientX: number): number | null => {
     const el = capsuleRef.current;
@@ -613,6 +655,41 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   <SeedWaveLogo size={68} plain className="wave-idle-glyph" />
                 </div>
               </div>
+            ) : lyricsMode ? (
+              /* Inline Atmospheric Wave Lyrics Stage (floats right where the big cover was!) */
+              <div className="wave-inline-lyrics" onClick={(e) => e.stopPropagation()}>
+                {inlineLyrics.loading ? (
+                  <div className="wave-lyric-status">Ищем текст песни…</div>
+                ) : inlineLyrics.synced.length > 0 ? (
+                  <div className="wave-lyric-window">
+                    {(() => {
+                      const focus = activeLyricIdx >= 0 ? activeLyricIdx : 0;
+                      const start = Math.max(0, focus - 1);
+                      const end = Math.min(inlineLyrics.synced.length, start + 4);
+                      return inlineLyrics.synced.slice(start, end).map((line, offset) => {
+                        const realIdx = start + offset;
+                        const isCur = realIdx === activeLyricIdx;
+                        const isPast = realIdx < activeLyricIdx;
+                        return (
+                          <button
+                            key={`${realIdx}-${line.time}`}
+                            className={`wave-lyric-row ${isCur ? 'active' : isPast ? 'past' : 'next'}`}
+                            onClick={() => onSeek?.(line.time)}
+                          >
+                            {line.text}
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
+                ) : inlineLyrics.plain ? (
+                  <div className="wave-lyric-plain-scroll">{inlineLyrics.plain}</div>
+                ) : (
+                  <div className="wave-lyric-status">
+                    Текст для «{currentTrack.artist} — {currentTrack.title}» не найден
+                  </div>
+                )}
+              </div>
             ) : (
               <div
                 className="wave-cover-tilt"
@@ -657,7 +734,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             )}
           </div>
 
-          {/* Glass Track-Progress Capsule + Desktop-only Transport Controls */}
+          {/* Glass Track-Progress Capsule + Docked Mini-Cover (in Lyrics Mode) + Desktop Transport Controls */}
           <div
             className="wave-bottom-info"
             style={{
@@ -668,6 +745,27 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
               padding: '0 14px',
             }}
           >
+            {lyricsMode && currentTrack && (
+              <button
+                className="wave-docked-cover"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenLyrics?.();
+                }}
+                title="Вернуть большую обложку"
+              >
+                {coverUrl ? (
+                  <img src={coverUrl} alt={currentTrack.title} draggable={false} />
+                ) : (
+                  <div
+                    className="wave-docked-cover-fallback"
+                    style={{ background: currentTrack.coverGradient || 'linear-gradient(135deg, #ff4d1a, #7f1d1d)' }}
+                  >
+                    <SeedWaveLogo size={24} plain />
+                  </div>
+                )}
+              </button>
+            )}
             {!waveHasTracks && isWaveActive ? (
               <div className="wave-empty-hint">
                 Все доступные незнакомые треки уже прослушаны или скрыты
@@ -799,7 +897,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                               }}
                             >
                               <Mic2 size={15} />
-                              <span>Текст песни</span>
+                              <span>{lyricsMode ? 'Скрыть текст (обложка)' : 'Текст песни'}</span>
                             </button>
                           )}
                           {onCycleSleepTimer && (

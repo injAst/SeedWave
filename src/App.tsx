@@ -191,6 +191,7 @@ export default function App() {
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
   const [tvTrackCursor, setTvTrackCursor] = useState(0);
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [waveLyricsInline, setWaveLyricsInline] = useState(false);
   const [tvLyricsOpen, setTvLyricsOpen] = useState(false);
   const [carModeOpen, setCarModeOpen] = useState(false);
   const [tvCinemaIdle, setTvCinemaIdle] = useState(false);
@@ -199,6 +200,9 @@ export default function App() {
   const [offlineProgress, setOfflineProgress] = useState<{ done: number; total: number } | null>(null);
   const [listeningStats, setListeningStats] = useState<ListeningStats>(() => loadListeningStats());
   const eqFiltersRef = useRef<BiquadFilterNode[]>([]);
+  const fadeOutAudioRef = useRef<HTMLAudioElement | null>(null);
+  const xfadeRafRef = useRef<number>(0);
+  const xfadeStartedHashRef = useRef<string | null>(null);
   const lastTvTimeUpdateRef = useRef(0);
   const tabRef = useRef<TabId>(tab);
   tabRef.current = tab;
@@ -2226,21 +2230,64 @@ export default function App() {
         setDuration(dur);
       }
 
-      // Smooth Crossfade Volume Envelope (when enabled & not inside a synced Listening Room)
+      // True Dual-Deck Equal-Power Overlapping Crossfade (next track actually starts playing early & overlaps!)
       const cfSec = Number(settingsRef.current.crossfadeSec || 0);
-      if (cfSec > 0 && !roomRef.current && !audio.paused && dur > cfSec * 2 + 4) {
-        const t = audio.currentTime;
-        const fadeInDur = Math.max(1, cfSec * 0.6);
-        let factor = 1;
-        if (t < fadeInDur) {
-          factor = Math.max(0.08, t / fadeInDur);
-        } else if (dur - t < cfSec) {
-          factor = Math.max(0.08, (dur - t) / cfSec);
-        }
-        const targetVol = Math.max(0, Math.min(1, volume * factor));
-        if (Math.abs(audio.volume - targetVol) > 0.015) {
-          audio.volume = targetVol;
-        }
+      const curTr = currentTrackRef.current;
+      if (
+        cfSec > 0 &&
+        curTr &&
+        !roomRef.current &&
+        !activePostcardRef.current &&
+        repeatRef.current !== 'one' &&
+        !audio.paused &&
+        dur > cfSec * 2 + 4 &&
+        dur - audio.currentTime <= cfSec &&
+        xfadeStartedHashRef.current !== curTr.hash
+      ) {
+        xfadeStartedHashRef.current = curTr.hash;
+        recordWaveBehavior(curTr, 'complete');
+
+        // 1. Hand off outgoing track's tail to secondary fadeOutAudio deck at exact current millisecond
+        try {
+          if (xfadeRafRef.current) cancelAnimationFrame(xfadeRafRef.current);
+          if (!fadeOutAudioRef.current) {
+            fadeOutAudioRef.current = new Audio();
+            fadeOutAudioRef.current.crossOrigin = 'anonymous';
+          }
+          const outDeck = fadeOutAudioRef.current;
+          outDeck.pause();
+          outDeck.src = audio.currentSrc || audio.src;
+          outDeck.currentTime = audio.currentTime;
+          const baseVol = Math.max(0.05, volume);
+          outDeck.volume = baseVol;
+          outDeck.play().catch(() => {});
+
+          // 2. Immediately start the NEXT track on primary deck at near-zero volume so both overlap!
+          audio.volume = 0.02;
+          if (isWaveActiveRef.current) playNextWaveTrack();
+          else playAdjacent(1);
+
+          // 3. Equal-power cos/sin crossfade curve (constant perceived loudness, uninterrupted wave!)
+          const startTs = performance.now();
+          const durationMs = cfSec * 1000;
+          const stepFade = (now: number) => {
+            const p = Math.min(1, (now - startTs) / durationMs);
+            const angle = p * Math.PI * 0.5;
+            outDeck.volume = Math.max(0, Math.min(1, baseVol * Math.cos(angle)));
+            if (audioRef.current) {
+              audioRef.current.volume = Math.max(0.02, Math.min(1, baseVol * Math.sin(angle)));
+            }
+            if (p < 1) {
+              xfadeRafRef.current = requestAnimationFrame(stepFade);
+            } else {
+              outDeck.pause();
+              outDeck.removeAttribute('src');
+              if (audioRef.current) audioRef.current.volume = baseVol;
+              xfadeRafRef.current = 0;
+            }
+          };
+          xfadeRafRef.current = requestAnimationFrame(stepFade);
+        } catch {}
       }
 
       const card = activePostcardRef.current;
@@ -4484,7 +4531,8 @@ export default function App() {
               setTab('rooms');
             }}
             onOpenHandoff={() => setTab('handoff')}
-            onOpenLyrics={() => setLyricsOpen(true)}
+            lyricsMode={waveLyricsInline}
+            onOpenLyrics={() => setWaveLyricsInline((v) => !v)}
             onOpenCarMode={() => setCarModeOpen(true)}
             onCycleSleepTimer={cycleSleepTimer}
             sleepRemainingMin={sleepRemainingMin}
@@ -4942,8 +4990,8 @@ export default function App() {
                   </section>
                 )}
 
-                {/* 1.5 Мои итоги 2026 (Listening Stats card like Yandex Music) */}
-                {listeningStats.totalSeconds >= 10 && (() => {
+                {/* 1.5 Мои итоги 2026 (Always visible inside Collection -> Overview!) */}
+                {(() => {
                   const topTracks = Object.entries(listeningStats.trackSeconds)
                     .sort((a, b) => b[1] - a[1])
                     .map(([h, sec]) => ({ track: tracks.find((tr) => tr.hash === h), sec }))
@@ -4960,13 +5008,19 @@ export default function App() {
                           <div>
                             <span className="collection-sec-title">Мои итоги</span>
                             <span className="collection-sec-meta">
-                              Прослушано: {formatDurationHuman(listeningStats.totalSeconds)}
+                              {listeningStats.totalSeconds > 0
+                                ? `Прослушано: ${formatDurationHuman(listeningStats.totalSeconds)}`
+                                : 'Статистика собирается автоматически во время прослушивания'}
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      {topTracks.length > 0 && (
+                      {topTracks.length === 0 ? (
+                        <div className="collection-empty" style={{ padding: '12px 14px' }}>
+                          Послушай пару треков — здесь появятся твои главные треки и топ исполнителей года.
+                        </div>
+                      ) : (
                         <div className="collection-likes-grid">
                           {topTracks.map(({ track: t, sec }) => {
                             const isActive = currentTrack?.hash === t.hash;
