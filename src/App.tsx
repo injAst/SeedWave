@@ -173,30 +173,9 @@ export default function App() {
   const [globalSearch, setGlobalSearch] = useState('');
   const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
   const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
-  const [searchHistory, setSearchHistory] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem('seedwave_search_history');
-      const arr = raw ? JSON.parse(raw) : [];
-      return Array.isArray(arr) ? arr.slice(0, 12) : [];
-    } catch {
-      return [];
-    }
-  });
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
-
-  const recordSearchHistory = useCallback((term: string) => {
-    const clean = term.trim();
-    if (clean.length < 2) return;
-    setSearchHistory((prev) => {
-      const next = [clean, ...prev.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, 12);
-      try {
-        localStorage.setItem('seedwave_search_history', JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  }, []);
 
   // Auth & Account state
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -216,7 +195,15 @@ export default function App() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
   const [dislikedHashes, setDislikedHashes] = useState<string[]>([]);
-  const [recentHashes, setRecentHashes] = useState<string[]>([]);
+  const [recentHashes, setRecentHashes] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('seedwave_listening_history');
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.slice(0, 40) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Telemetry & Transfer
   const [telemetry, setTelemetry] = useState<P2PTelemetry>({
@@ -1335,7 +1322,13 @@ export default function App() {
           }
           setCurrentTrack(track);
           if (!opts?.fromWaveHistory) {
-            setRecentHashes((prev) => [track.hash, ...prev.filter((h) => h !== track.hash)].slice(0, 40));
+            setRecentHashes((prev) => {
+              const next = [track.hash, ...prev.filter((h) => h !== track.hash)].slice(0, 40);
+              try {
+                localStorage.setItem('seedwave_listening_history', JSON.stringify(next));
+              } catch {}
+              return next;
+            });
             const hist = waveHistoryRef.current;
             if (hist.stack[hist.index] !== track.hash) {
               const nextStack = hist.stack.slice(0, hist.index + 1);
@@ -3458,9 +3451,7 @@ export default function App() {
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && globalSearch.trim()) {
-                    recordSearchHistory(globalSearch);
-                  } else if (e.key === 'Escape') {
+                  if (e.key === 'Escape') {
                     setGlobalSearch('');
                     setDesktopSearchOpen(false);
                   }
@@ -3609,100 +3600,89 @@ export default function App() {
                     </section>
                   </>
                 ) : (
-                  <>
-                    {/* Recent search queries */}
-                    <section className="collection-section">
-                      <div className="collection-sec-head">
-                        <span className="collection-sec-title">Недавние запросы</span>
-                        {searchHistory.length > 0 && (
-                          <button
-                            className="btn-secondary"
-                            style={{ padding: '4px 10px', fontSize: 12 }}
-                            onClick={() => {
-                              setSearchHistory([]);
-                              try {
-                                localStorage.removeItem('seedwave_search_history');
-                              } catch {}
-                            }}
-                          >
-                            Очистить
-                          </button>
-                        )}
+                  /* Listening History (История прослушивания) */
+                  <section className="collection-section">
+                    <div className="collection-sec-head">
+                      <div>
+                        <span className="collection-sec-title">История прослушивания</span>
+                        <span className="collection-sec-meta">Недавно воспроизведённые треки</span>
                       </div>
-                      {searchHistory.length === 0 ? (
-                        <div className="collection-empty">История поиска пока пуста.</div>
-                      ) : (
-                        <div className="search-chips-strip" style={{ flexWrap: 'wrap' }}>
-                          {searchHistory.map((q) => (
-                            <button
-                              key={q}
-                              className="chip"
-                              onClick={() => setGlobalSearch(q)}
-                            >
-                              <Search size={12} /> {q}
-                            </button>
-                          ))}
-                        </div>
+                      {recentHashes.length > 0 && (
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '4px 10px', fontSize: 12 }}
+                          onClick={() => {
+                            setRecentHashes([]);
+                            try {
+                              localStorage.removeItem('seedwave_listening_history');
+                            } catch {}
+                          }}
+                        >
+                          Очистить
+                        </button>
                       )}
-                    </section>
-
-                    {/* Recently listened tracks */}
-                    {recentHashes.length > 0 && (
-                      <section className="collection-section">
-                        <div className="collection-sec-head">
-                          <span className="collection-sec-title">Недавно слушали</span>
-                        </div>
+                    </div>
+                    {(() => {
+                      const historyTracks = recentHashes
+                        .map((h) => tracks.find((tr) => tr.hash === h))
+                        .filter((t): t is SwarmTrack => Boolean(t));
+                      if (historyTracks.length === 0) {
+                        return (
+                          <div className="collection-empty">
+                            История прослушивания пока пуста — включи любой трек.
+                          </div>
+                        );
+                      }
+                      return (
                         <div className="collection-likes-grid">
-                          {recentHashes
-                            .map((h) => tracks.find((tr) => tr.hash === h))
-                            .filter((t): t is SwarmTrack => Boolean(t))
-                            .slice(0, 12)
-                            .map((t) => {
-                              const isActive = currentTrack?.hash === t.hash;
-                              const liked = favoriteHashes.has(t.hash);
-                              const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-                              return (
+                          {historyTracks.map((t) => {
+                            const isActive = currentTrack?.hash === t.hash;
+                            const liked = favoriteHashes.has(t.hash);
+                            const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                            return (
+                              <div
+                                key={t.hash}
+                                className={`collection-mini-track ${isActive ? 'active' : ''}`}
+                                onClick={() => {
+                                  setActiveQueue(historyTracks);
+                                  isActive ? togglePlay() : playTrack(t);
+                                }}
+                              >
                                 <div
-                                  key={t.hash}
-                                  className={`collection-mini-track ${isActive ? 'active' : ''}`}
-                                  onClick={() => {
-                                    isActive ? togglePlay() : playTrack(t);
-                                  }}
+                                  className="collection-mini-cover"
+                                  style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
                                 >
-                                  <div
-                                    className="collection-mini-cover"
-                                    style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
-                                  >
-                                    {isActive && isPlaying ? (
-                                      <Pause size={15} color="#fff" />
-                                    ) : (
-                                      <Play size={15} color="#fff" style={{ marginLeft: 1 }} />
-                                    )}
-                                  </div>
-                                  <div className="collection-mini-meta">
-                                    <div className="collection-mini-title">{t.title}</div>
-                                    <div className="collection-mini-artist">{t.artist}</div>
-                                  </div>
-                                  {authUser && (
-                                    <button
-                                      className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
-                                      style={{ width: 30, height: 30 }}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleToggleFavorite(t.hash);
-                                      }}
-                                    >
-                                      <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
-                                    </button>
+                                  {isActive && isPlaying ? (
+                                    <Pause size={15} color="#fff" />
+                                  ) : (
+                                    <Play size={15} color="#fff" style={{ marginLeft: 1 }} />
                                   )}
-                                  <span className="collection-mini-dur">{formatTime(t.duration)}</span>
                                 </div>
-                              );
-                            })}
+                                <div className="collection-mini-meta">
+                                  <div className="collection-mini-title">{t.title}</div>
+                                  <div className="collection-mini-artist">{t.artist}</div>
+                                </div>
+                                {authUser && (
+                                  <button
+                                    className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
+                                    style={{ width: 30, height: 30 }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleToggleFavorite(t.hash);
+                                    }}
+                                    title={liked ? 'Убрать из любимого' : 'В любимое'}
+                                  >
+                                    <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
+                                  </button>
+                                )}
+                                <span className="collection-mini-dur">{formatTime(t.duration)}</span>
+                              </div>
+                            );
+                          })}
                         </div>
-                      </section>
-                    )}
-                  </>
+                      );
+                    })()}
+                  </section>
                 )}
               </div>
             ) : (
@@ -3717,7 +3697,6 @@ export default function App() {
                           key={a.id}
                           className="chip active"
                           onClick={() => {
-                            recordSearchHistory(globalSearch);
                             setSelectedArtistId(a.id);
                             setCollectionView('artists');
                             setTab('favorites');
@@ -3741,7 +3720,6 @@ export default function App() {
                           key={p.id}
                           className="chip"
                           onClick={() => {
-                            recordSearchHistory(globalSearch);
                             setCollectionView('playlists');
                             setTab('favorites');
                             setGlobalSearch('');
@@ -3770,7 +3748,6 @@ export default function App() {
                             key={t.hash}
                             className={`collection-mini-track ${isActive ? 'active' : ''}`}
                             onClick={() => {
-                              recordSearchHistory(globalSearch);
                               (document.activeElement as HTMLElement | null)?.blur?.();
                               setActiveQueue(searchTracks);
                               isActive ? togglePlay() : playTrack(t);
