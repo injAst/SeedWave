@@ -116,6 +116,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [wheelCenter, setWheelCenter] = useState(1.6);
   const [mobileArcOpen, setMobileArcOpen] = useState(true);
   const [mobileArcCenter, setMobileArcCenter] = useState(0);
+  const [isDraggingStage, setIsDraggingStage] = useState(false);
+  const [isDraggingArc, setIsDraggingArc] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 768
   );
@@ -264,6 +266,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    setIsDraggingStage(true);
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
@@ -276,6 +279,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
+    setIsDraggingStage(false);
     if (!touchStartRef.current) return;
     const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
     const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
@@ -299,6 +303,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
   const handleArcTouchStart = (e: React.TouchEvent) => {
     e.stopPropagation();
+    setIsDraggingArc(true);
     arcTouchRef.current = {
       x: e.touches[0].clientX,
       y: e.touches[0].clientY,
@@ -323,6 +328,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
   const handleArcTouchEnd = (e: React.TouchEvent) => {
     e.stopPropagation();
+    setIsDraggingArc(false);
     const st = arcTouchRef.current;
     if (!st) return;
     const dx = e.changedTouches[0].clientX - st.x;
@@ -515,6 +521,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             }
             style={{
               cursor: !currentTrack || (isMobileViewport && !isTVMode) ? 'pointer' : 'default',
+              transition: isDraggingStage ? 'none' : undefined,
               transform: `translate3d(${dragOffset}px, 0, 0) rotate(${dragOffset * 0.06}deg)`,
             }}
           >
@@ -582,6 +589,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           <div
             className="wave-bottom-info"
             style={{
+              transition: isDraggingStage ? 'none' : undefined,
               transform: `translate3d(${dragOffset * 0.4}px, 0, 0)`,
               width: '100%',
               maxWidth: 540,
@@ -749,7 +757,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             )}
 
             <div
-              className={`wave-mobile-arc-sheet ${mobileArcOpen ? 'open' : 'closed'}`}
+              className={`wave-mobile-arc-sheet ${mobileArcOpen ? 'open' : 'closed'} ${isDraggingArc ? 'dragging' : ''}`}
               onTouchStart={handleArcTouchStart}
               onTouchMove={handleArcTouchMove}
               onTouchEnd={handleArcTouchEnd}

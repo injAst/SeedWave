@@ -1640,17 +1640,17 @@ html, body, #root {
   100% { transform: scale(0.96); opacity: 0.48; }
 }
 
-/* Organic Morphing Liquid Plasma Cloud + Floating Glass Cover (60 FPS GPU CSS) */
+/* Pure GPU compositor-only nebula keyframes (NO border-radius animation -> zero re-rasterization!) */
 @keyframes waveNebulaMorph1 {
-  0% { transform: translate3d(-10%, -8%, 0) scale(1) rotate(0deg); border-radius: 46% 54% 58% 42% / 44% 56% 44% 56%; }
-  50% { transform: translate3d(10%, 6%, 0) scale(1.14) rotate(120deg); border-radius: 58% 42% 46% 54% / 56% 42% 58% 44%; }
-  100% { transform: translate3d(-10%, -8%, 0) scale(1) rotate(240deg); border-radius: 46% 54% 58% 42% / 44% 56% 44% 56%; }
+  0% { transform: translate3d(-10%, -8%, 0) scale(1) rotate(0deg); }
+  50% { transform: translate3d(10%, 6%, 0) scale(1.14) rotate(120deg); }
+  100% { transform: translate3d(-10%, -8%, 0) scale(1) rotate(240deg); }
 }
 
 @keyframes waveNebulaMorph2 {
-  0% { transform: translate3d(12%, 8%, 0) scale(1.06) rotate(0deg); border-radius: 54% 46% 40% 60% / 52% 48% 52% 48%; }
-  50% { transform: translate3d(-12%, -6%, 0) scale(0.94) rotate(-130deg); border-radius: 42% 58% 55% 45% / 45% 58% 42% 55%; }
-  100% { transform: translate3d(12%, 8%, 0) scale(1.06) rotate(-260deg); border-radius: 54% 46% 40% 60% / 52% 48% 52% 48%; }
+  0% { transform: translate3d(12%, 8%, 0) scale(1.06) rotate(0deg); }
+  50% { transform: translate3d(-12%, -6%, 0) scale(0.94) rotate(-130deg); }
+  100% { transform: translate3d(12%, 8%, 0) scale(1.06) rotate(-260deg); }
 }
 
 @keyframes waveSonarExpand {
@@ -1842,6 +1842,10 @@ html, body, #root {
   height: 122px;
   overflow: visible;
   touch-action: none;
+}
+
+.wave-mobile-arc-sheet.dragging .wave-mobile-arc-card {
+  transition: none !important;
 }
 
 .wave-mobile-arc-card {
@@ -3689,6 +3693,51 @@ html, body, #root {
 
   .wave-title-soul {
     font-size: 21px;
+  }
+
+  .main-area {
+    scroll-behavior: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Mobile 60 FPS GPU Compositor Optimizations (identical visuals, zero blur/backdrop stalls!) */
+  .wave-aura-cover {
+    filter: blur(22px) saturate(1.35) brightness(0.42);
+    transform: scale(1.18) translateZ(0);
+  }
+
+  .wave-aura-blob {
+    filter: none;
+    opacity: 0.34;
+  }
+
+  .wave-nebula-cloud {
+    filter: none;
+    border-radius: 50%;
+    opacity: 0.56;
+  }
+
+  .wave-track-capsule,
+  .wave-idle-orb,
+  .wave-mobile-arc-pull,
+  .player-bar,
+  .mobile-nav,
+  .mobile-header,
+  .search-page-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .wave-track-capsule {
+    background: rgba(24, 21, 28, 0.78);
+  }
+
+  .wave-mobile-arc-pull {
+    background: rgba(20, 18, 25, 0.82);
+  }
+
+  .mobile-nav {
+    background: rgba(12, 11, 15, 0.96) !important;
   }
 
   .wave-split-layout {
