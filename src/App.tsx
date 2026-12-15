@@ -3713,16 +3713,32 @@ export default function App() {
           <MyWaveView
             analyser={analyserState}
             currentTrack={currentTrack}
+            coverUrl={currentCoverUrl}
             isPlaying={isPlaying}
             isWaveActive={isWaveActive}
             waveCharacter={waveCharacter}
             waveHasTracks={waveQueue.length > 0 || (isWaveActive && Boolean(currentTrack))}
             enable3D={!isTVDevice && settings.enable3DAnimations}
             isTVMode={isTVDevice}
+            currentTime={currentTime}
+            duration={duration}
+            isLiked={Boolean(currentTrack && favoriteHashes.has(currentTrack.hash))}
+            canRate={Boolean(authUser)}
             onStartVoice={isTVDevice ? triggerTVVoice : undefined}
             onStartOrToggleWave={() => {
               if (!isWaveActive || !currentTrack) playNextWaveTrack();
               else togglePlay();
+            }}
+            onSeek={handleSeek}
+            onToggleLike={() => {
+              if (currentTrack) handleToggleFavorite(currentTrack.hash);
+            }}
+            onDislike={() => {
+              if (currentTrack) {
+                engineRef.current?.addDislike(currentTrack.hash);
+                playNextWaveTrack();
+                showToast('👎 Скрыто из «Моей волны»');
+              }
             }}
             onChangeCharacter={(c) => {
               setWaveCharacter(c);
@@ -3735,6 +3751,7 @@ export default function App() {
                     favoriteHashes,
                     dislikedHashes: dislikedSet,
                     recentHashes: [],
+                    signals: waveSignals,
                   },
                   5
                 );
@@ -7196,10 +7213,10 @@ export default function App() {
         </aside>
       )}
 
-      {/* FLOATING GLASS PILL MINI-PLAYER DOCK (hidden on TV full-screen cover view & TV Settings) */}
+      {/* FLOATING GLASS PILL MINI-PLAYER DOCK (hidden on My Wave tab and TV Settings for pure unobstructed visuals) */}
       <div
         className="player-dock-outer"
-        style={isTVDevice && (tab === 'wave' || tab === 'settings') ? { display: 'none' } : undefined}
+        style={tab === 'wave' || (isTVDevice && tab === 'settings') ? { display: 'none' } : undefined}
       >
         <footer className="player-bar">
           <div className="player-buttons">

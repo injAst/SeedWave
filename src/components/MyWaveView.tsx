@@ -1,21 +1,35 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play } from 'lucide-react';
+import { Heart, Play, SkipBack, SkipForward, ThumbsDown } from 'lucide-react';
 import { SwarmTrack, WaveCharacter } from '../types';
 
 interface MyWaveViewProps {
   analyser: AnalyserNode | null;
   currentTrack: SwarmTrack | null;
+  coverUrl?: string;
   isPlaying: boolean;
   isWaveActive: boolean;
   waveCharacter: WaveCharacter;
   waveHasTracks: boolean;
   enable3D: boolean;
   isTVMode?: boolean;
+  currentTime?: number;
+  duration?: number;
+  isLiked?: boolean;
+  canRate?: boolean;
   onStartOrToggleWave: () => void;
   onChangeCharacter: (c: WaveCharacter) => void;
   onNextWave: () => void;
   onPrevWave: () => void;
+  onSeek?: (sec: number) => void;
+  onToggleLike?: () => void;
+  onDislike?: () => void;
   onStartVoice?: () => void;
+}
+
+function fmtSec(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
 
 const WAVE_CHARS: Array<{ id: WaveCharacter; label: string; hint: string }> = [
@@ -37,25 +51,54 @@ interface Particle {
 export const MyWaveView: React.FC<MyWaveViewProps> = ({
   analyser,
   currentTrack,
+  coverUrl,
   isPlaying,
   isWaveActive,
   waveCharacter,
   waveHasTracks,
   enable3D,
   isTVMode = false,
+  currentTime = 0,
+  duration = 0,
+  isLiked = false,
+  canRate = false,
   onStartOrToggleWave,
   onChangeCharacter,
   onNextWave,
   onPrevWave,
-  onStartVoice,
+  onSeek,
+  onToggleLike,
+  onDislike,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const coverImgRef = useRef<HTMLImageElement | null>(null);
   const parallaxRef = useRef<{ tx: number; ty: number; x: number; y: number }>({
     tx: 0,
     ty: 0,
     x: 0,
     y: 0,
   });
+
+  // Load album cover image for seamless 3D synergy inside the glowing Wave orb
+  useEffect(() => {
+    if (!coverUrl) {
+      coverImgRef.current = null;
+      return;
+    }
+    let active = true;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (active) coverImgRef.current = img;
+    };
+    img.onerror = () => {
+      if (active) coverImgRef.current = null;
+    };
+    img.src = coverUrl;
+    return () => {
+      active = false;
+    };
+  }, [coverUrl]);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
@@ -304,23 +347,101 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         ctx.stroke();
       }
 
-      // Layer 6: Core 3D glowing volumetric sphere
-      const coreGrad = ctx.createRadialGradient(
-        cx - orbR * 0.28,
-        cy - orbR * 0.3,
-        orbR * 0.12,
-        cx,
-        cy,
-        orbR
-      );
-      coreGrad.addColorStop(0, '#fff4df');
-      coreGrad.addColorStop(0.32, `hsl(${secHue}, 96%, 60%)`);
-      coreGrad.addColorStop(0.72, `hsl(${baseHue}, 90%, 46%)`);
-      coreGrad.addColorStop(1, 'rgba(38, 6, 14, 0.92)');
-      ctx.beginPath();
-      ctx.arc(cx, cy, orbR * 0.94, 0, Math.PI * 2);
-      ctx.fillStyle = coreGrad;
-      ctx.fill();
+      // Layer 6: Core 3D glowing volumetric sphere with integrated Album Cover synergy!
+      const coverImg = coverImgRef.current;
+      const sphereR = orbR * 0.94;
+      if (coverImg && coverImg.complete && coverImg.naturalWidth > 0) {
+        // 1. Soft outer plasma aura behind the glass cover sphere
+        const auraGrad = ctx.createRadialGradient(cx, cy, sphereR * 0.65, cx, cy, sphereR * 1.18);
+        auraGrad.addColorStop(0, `hsla(${secHue}, 95%, 62%, ${0.38 + bass * 0.35})`);
+        auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.beginPath();
+        ctx.arc(cx, cy, sphereR * 1.18, 0, Math.PI * 2);
+        ctx.fillStyle = auraGrad;
+        ctx.fill();
+
+        // 2. Clipped album cover inside the 3D crystal orb (subtle parallax lens shift!)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, sphereR, 0, Math.PI * 2);
+        ctx.clip();
+
+        const iw = coverImg.naturalWidth;
+        const ih = coverImg.naturalHeight;
+        const minSide = Math.min(iw, ih);
+        const sx = (iw - minSide) / 2;
+        const sy = (ih - minSide) / 2;
+        const zoom = 1.08 + bass * 0.05;
+        const drawR = sphereR * zoom;
+        const lensShiftX = pState.x * 0.14;
+        const lensShiftY = pState.y * 0.14;
+        ctx.drawImage(
+          coverImg,
+          sx,
+          sy,
+          minSide,
+          minSide,
+          cx - drawR + lensShiftX,
+          cy - drawR + lensShiftY,
+          drawR * 2,
+          drawR * 2
+        );
+
+        // 3. Volumetric 3D spherical shading (edge depth + warm plasma rim + top-left glass specular!)
+        const depthGrad = ctx.createRadialGradient(
+          cx - sphereR * 0.28,
+          cy - sphereR * 0.3,
+          sphereR * 0.08,
+          cx,
+          cy,
+          sphereR
+        );
+        depthGrad.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+        depthGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.0)');
+        depthGrad.addColorStop(0.78, `hsla(${baseHue}, 85%, 24%, 0.28)`);
+        depthGrad.addColorStop(1, 'rgba(10, 6, 12, 0.72)');
+        ctx.fillStyle = depthGrad;
+        ctx.fillRect(cx - sphereR, cy - sphereR, sphereR * 2, sphereR * 2);
+
+        // Specular crescent highlight
+        const specGrad = ctx.createRadialGradient(
+          cx - sphereR * 0.34,
+          cy - sphereR * 0.38,
+          sphereR * 0.02,
+          cx - sphereR * 0.28,
+          cy - sphereR * 0.32,
+          sphereR * 0.56
+        );
+        specGrad.addColorStop(0, 'rgba(255, 250, 240, 0.34)');
+        specGrad.addColorStop(1, 'rgba(255, 250, 240, 0)');
+        ctx.fillStyle = specGrad;
+        ctx.fillRect(cx - sphereR, cy - sphereR, sphereR * 2, sphereR * 2);
+        ctx.restore();
+
+        // 4. Luminous rim ring fusing the cover with the plasma waves
+        ctx.beginPath();
+        ctx.arc(cx, cy, sphereR, 0, Math.PI * 2);
+        ctx.strokeStyle = `hsla(${secHue}, 95%, 72%, ${0.55 + bass * 0.4})`;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      } else {
+        const coreGrad = ctx.createRadialGradient(
+          cx - orbR * 0.28,
+          cy - orbR * 0.3,
+          orbR * 0.12,
+          cx,
+          cy,
+          orbR
+        );
+        coreGrad.addColorStop(0, '#fff4df');
+        coreGrad.addColorStop(0.32, `hsl(${secHue}, 96%, 60%)`);
+        coreGrad.addColorStop(0.72, `hsl(${baseHue}, 90%, 46%)`);
+        coreGrad.addColorStop(1, 'rgba(38, 6, 14, 0.92)');
+        ctx.beginPath();
+        ctx.arc(cx, cy, sphereR, 0, Math.PI * 2);
+        ctx.fillStyle = coreGrad;
+        ctx.fill();
+      }
 
       animId = requestAnimationFrame(draw);
     };
@@ -409,10 +530,15 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           )}
         </div>
 
-        {/* Clean minimal track info + subtle swipe cue */}
+        {/* Clean frameless synergy track info + integrated progress & minimal controls (replaces heavy mini-player) */}
         <div
           className="wave-bottom-info"
-          style={{ transform: `translateX(${dragOffset * 0.6}px)` }}
+          style={{
+            transform: `translateX(${dragOffset * 0.6}px)`,
+            width: '100%',
+            maxWidth: 420,
+            padding: '0 16px 10px',
+          }}
         >
           {!waveHasTracks && isWaveActive ? (
             <div className="wave-empty-hint">
@@ -420,56 +546,159 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             </div>
           ) : (
             <>
-              <h2 className="wave-track-name">
+              <h2
+                className="wave-track-name"
+                style={{
+                  fontSize: 'clamp(22px, 3.2vw, 30px)',
+                  maxWidth: '100%',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
                 {currentTrack ? currentTrack.title : 'Коснись сферы, чтобы поймать поток'}
               </h2>
-              <div className="wave-track-sub">
+              <div className="wave-track-sub" style={{ fontSize: 15, marginBottom: 10 }}>
                 {currentTrack ? currentTrack.artist : 'Персональный P2P-эфир'}
               </div>
-              {isTVMode ? (
-                <div className="row" style={{ gap: 12, marginTop: 16, justifyContent: 'center', flexWrap: 'wrap' }}>
-                  <button
-                    className="btn-secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPrevWave();
-                    }}
-                  >
-                    ⏮ Назад
-                  </button>
-                  <button
-                    className="btn-primary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onStartOrToggleWave();
-                    }}
-                  >
-                    {isPlaying && isWaveActive ? '⏸ Пауза' : '▶ Играть'}
-                  </button>
-                  <button
-                    className="btn-secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onNextWave();
-                    }}
-                  >
-                    Дальше ⏭
-                  </button>
-                  {onStartVoice && (
-                    <button
-                      className="btn-secondary"
+
+              {currentTrack && (
+                <>
+                  {/* Ultra-slim glowing interactive seek line */}
+                  <div style={{ width: '100%', maxWidth: 340, marginBottom: 12 }}>
+                    <div
                       onClick={(e) => {
                         e.stopPropagation();
-                        onStartVoice();
+                        if (!onSeek || !duration) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        onSeek(ratio * duration);
+                      }}
+                      style={{
+                        height: 16,
+                        display: 'flex',
+                        alignItems: 'center',
+                        cursor: 'pointer',
                       }}
                     >
-                      🎙️ Голос
+                      <div
+                        style={{
+                          width: '100%',
+                          height: 4,
+                          borderRadius: 999,
+                          background: 'rgba(255, 255, 255, 0.16)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0}%`,
+                            height: '100%',
+                            background: 'linear-gradient(90deg, #ff4d1a, #ffb347)',
+                            borderRadius: 999,
+                            boxShadow: '0 0 10px rgba(255, 110, 40, 0.7)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: 11,
+                        color: 'rgba(255,255,255,0.58)',
+                        marginTop: 1,
+                      }}
+                    >
+                      <span>{fmtSec(currentTime)}</span>
+                      <span>{fmtSec(duration)}</span>
+                    </div>
+                  </div>
+
+                  {/* Floating frameless glass action pills */}
+                  <div
+                    className="row"
+                    style={{
+                      gap: 12,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      marginBottom: 8,
+                    }}
+                  >
+                    {canRate && onDislike && (
+                      <button
+                        className="icon-btn"
+                        title="Не моё"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDislike();
+                        }}
+                        style={{
+                          width: 40,
+                          height: 40,
+                          background: 'rgba(255,255,255,0.08)',
+                          borderColor: 'rgba(255,255,255,0.14)',
+                        }}
+                      >
+                        <ThumbsDown size={16} />
+                      </button>
+                    )}
+                    <button
+                      className="icon-btn"
+                      title="Предыдущий трек"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPrevWave();
+                      }}
+                      style={{
+                        width: 42,
+                        height: 42,
+                        background: 'rgba(255,255,255,0.08)',
+                        borderColor: 'rgba(255,255,255,0.14)',
+                      }}
+                    >
+                      <SkipBack size={18} />
                     </button>
-                  )}
-                </div>
-              ) : (
-                <div className="wave-swipe-hint">← назад • свайп по экрану • дальше →</div>
+                    <button
+                      className="icon-btn"
+                      title="Следующий трек"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onNextWave();
+                      }}
+                      style={{
+                        width: 42,
+                        height: 42,
+                        background: 'rgba(255,255,255,0.08)',
+                        borderColor: 'rgba(255,255,255,0.14)',
+                      }}
+                    >
+                      <SkipForward size={18} />
+                    </button>
+                    {canRate && onToggleLike && (
+                      <button
+                        className="icon-btn"
+                        title={isLiked ? 'Убрать из любимого' : 'В любимое'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleLike();
+                        }}
+                        style={{
+                          width: 40,
+                          height: 40,
+                          background: isLiked ? 'rgba(255, 77, 109, 0.22)' : 'rgba(255,255,255,0.08)',
+                          borderColor: isLiked ? 'rgba(255, 77, 109, 0.55)' : 'rgba(255,255,255,0.14)',
+                          color: isLiked ? '#ff4d6d' : '#fff',
+                        }}
+                      >
+                        <Heart size={16} fill={isLiked ? '#ff4d6d' : 'none'} />
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
+
+              <div className="wave-swipe-hint">← назад • свайп по экрану • дальше →</div>
             </>
           )}
         </div>
