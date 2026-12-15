@@ -765,6 +765,16 @@ export default function App() {
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
       if (isInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
 
+      // Let the dedicated virtualized TV Tracks D-Pad handler own navigation inside the TV Tracks list
+      if (
+        active &&
+        (active.hasAttribute('data-tv-track-btn') ||
+          active.hasAttribute('data-tv-like-btn') ||
+          (e.key === 'ArrowDown' && active.getAttribute('data-tv-nav') === 'discover' && tabRef.current === 'discover'))
+      ) {
+        return;
+      }
+
       const modals = document.querySelectorAll<HTMLElement>('.modal-backdrop');
       const scopeRoot: ParentNode = modals.length > 0 ? modals[modals.length - 1] : document;
 
