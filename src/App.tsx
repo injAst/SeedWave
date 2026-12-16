@@ -222,6 +222,7 @@ export default function App() {
   const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
+  const [showAllCollectionArtists, setShowAllCollectionArtists] = useState(false);
   const [tvTrackCursor, setTvTrackCursor] = useState(0);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [waveLyricsInline, setWaveLyricsInline] = useState(false);
@@ -5847,26 +5848,46 @@ export default function App() {
             )}
 
             {collectionView === 'artists' && (
-              <ArtistsView
-                artists={
-                  selectedArtistId && !likedArtists.some((a) => a.id === selectedArtistId)
-                    ? [...likedArtists, ...artists.filter((a) => a.id === selectedArtistId)]
-                    : likedArtists
-                }
-                tracks={tracks}
-                covers={trackCovers}
-                loadCovers={settings.loadCovers}
-                enable3D={settings.enable3DAnimations}
-                selectedArtistId={selectedArtistId}
-                deviceName={engineRef.current?.deviceName || 'Слушатель'}
-                authToken={authToken}
-                onRequireAuth={(reason) => requireAuth(reason)}
-                onSelectArtist={setSelectedArtistId}
-                onPlayTrack={(t) => playTrack(t)}
-                onUploadForArtist={(artist, files) => handleFilesSelected(files, artist)}
-                onBindTrackToArtist={handleBindTrackToArtist}
-                onToast={showToast}
-              />
+              <>
+                {!selectedArtistId && (
+                  <div className="row" style={{ gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+                    <button
+                      className={`chip ${!showAllCollectionArtists ? 'active' : ''}`}
+                      onClick={() => setShowAllCollectionArtists(false)}
+                    >
+                      Любимые авторы ({likedArtists.length})
+                    </button>
+                    <button
+                      className={`chip ${showAllCollectionArtists ? 'active' : ''}`}
+                      onClick={() => setShowAllCollectionArtists(true)}
+                    >
+                      Все авторы ({artists.length})
+                    </button>
+                  </div>
+                )}
+                <ArtistsView
+                  artists={
+                    showAllCollectionArtists
+                      ? artists
+                      : selectedArtistId && !likedArtists.some((a) => a.id === selectedArtistId)
+                        ? [...likedArtists, ...artists.filter((a) => a.id === selectedArtistId)]
+                        : likedArtists
+                  }
+                  tracks={tracks}
+                  covers={trackCovers}
+                  loadCovers={settings.loadCovers}
+                  enable3D={settings.enable3DAnimations}
+                  selectedArtistId={selectedArtistId}
+                  deviceName={engineRef.current?.deviceName || 'Слушатель'}
+                  authToken={authToken}
+                  onRequireAuth={(reason) => requireAuth(reason)}
+                  onSelectArtist={setSelectedArtistId}
+                  onPlayTrack={(t) => playTrack(t)}
+                  onUploadForArtist={(artist, files) => handleFilesSelected(files, artist)}
+                  onBindTrackToArtist={handleBindTrackToArtist}
+                  onToast={showToast}
+                />
+              </>
             )}
           </div>
         )}
