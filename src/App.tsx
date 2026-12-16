@@ -556,8 +556,10 @@ export default function App() {
     typeof navigator !== 'undefined' && /SeedWaveAndroidApp|SeedWaveTVApp/i.test(navigator.userAgent);
   const [isStandaloneApp, setIsStandaloneApp] = useState(() =>
     typeof window !== 'undefined' &&
-    (Boolean(/SeedWaveAndroidApp/i.test(navigator.userAgent)) ||
+    (Boolean(/SeedWaveAndroidApp|SeedWaveTVApp/i.test(navigator.userAgent)) ||
       window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: minimal-ui)').matches ||
+      window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
       Boolean((navigator as any).standalone))
   );
   const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
@@ -3684,7 +3686,7 @@ export default function App() {
   const isLocalPcServer =
     typeof window !== 'undefined' &&
     !isConsumerDevice &&
-    /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+    /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/i.test(window.location.hostname);
 
   const mySeededTracks = useMemo(() => {
     const engine = engineRef.current;
@@ -4184,7 +4186,7 @@ export default function App() {
             )}
           </button>
 
-          {!navCollapsed && !isTVDevice && !isMobileDevice && (
+          {!navCollapsed && !isTVDevice && !isMobileDevice && !isAndroidApk && !isStandaloneApp && !isLocalPcServer && (
             <div className="host-promo-card">
               <div className="host-promo-title">
                 Музыка на <strong>Windows</strong>

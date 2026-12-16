@@ -7197,6 +7197,12 @@ body.tv-mode .swarm-grid {
   gap: 5px;
 }
 
+@media (max-width: 900px) {
+  .host-promo-card {
+    display: none !important;
+  }
+}
+
 .host-promo-title {
   font-size: 13.5px;
   font-weight: 500;
