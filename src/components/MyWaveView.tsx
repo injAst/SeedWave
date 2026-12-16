@@ -90,7 +90,7 @@ function fmtSec(sec: number): string {
 
 interface PresetWheelItem {
   key: string;
-  kind: 'char' | 'shake' | 'artist';
+  kind: 'char' | 'shake' | 'tune' | 'artist';
   charId?: WaveCharacter;
   artistId?: string;
   label: string;
@@ -98,7 +98,7 @@ interface PresetWheelItem {
   accent: string;
   domeBg: string;
   avatarUrl?: string;
-  icon?: 'mix' | 'shake' | 'discovery' | 'chill' | 'energetic' | 'artist';
+  icon?: 'mix' | 'shake' | 'tune' | 'discovery' | 'chill' | 'energetic' | 'artist';
 }
 
 export const MyWaveView: React.FC<MyWaveViewProps> = ({
@@ -352,6 +352,15 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         icon: 'shake',
       },
       {
+        key: 'action-tune',
+        kind: 'tune',
+        label: 'Настроить волну',
+        sub: 'Язык и фильтры',
+        accent: '#10b981',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(16, 185, 129, 0.66), rgba(6, 78, 59, 0.25) 75%)',
+        icon: 'tune',
+      },
+      {
         key: 'char-discovery',
         kind: 'char',
         charId: 'discovery',
@@ -567,6 +576,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
       setSlideDir('next');
       onShakeWave();
       window.setTimeout(() => setShaking(false), 520);
+    } else if (item.kind === 'tune') {
+      setTuneOpen((v) => !v);
     } else if (item.kind === 'char' && item.charId) {
       setSlideDir('next');
       onChangeCharacter(item.charId);
@@ -589,6 +600,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         return <Sparkles size={size} color="#fff" />;
       case 'shake':
         return <Shuffle size={size} color="#181204" />;
+      case 'tune':
+        return <SlidersHorizontal size={size} color="#fff" />;
       case 'discovery':
         return <Compass size={size} color="#fff" />;
       case 'chill':
@@ -601,6 +614,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   };
 
   const isItemActive = (item: PresetWheelItem) => {
+    if (item.kind === 'tune') return tuneOpen || waveLanguage !== 'all' || waveUnheardOnly;
     if (item.kind === 'artist') return activeArtistWaveId === item.artistId;
     if (item.kind === 'char') return !activeArtistWaveId && waveCharacter === item.charId;
     return false;
@@ -703,7 +717,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             Моя <span className="serif-italic">волна</span>
           </div>
 
-          {!isTVMode && (
+          {!isTVMode && (waveSeedTrack || waveTrackReason) && (
             <div className="wave-meta-subrow" onClick={(e) => e.stopPropagation()}>
               {waveSeedTrack ? (
                 <button
@@ -718,16 +732,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
               ) : waveTrackReason ? (
                 <span className="wave-reason-badge">{waveTrackReason}</span>
               ) : null}
-
-              <button
-                type="button"
-                className={`wave-tune-trigger ${tuneOpen || waveLanguage !== 'all' || waveUnheardOnly ? 'active' : ''}`}
-                onClick={() => setTuneOpen((v) => !v)}
-                title="Настроить волну"
-              >
-                <SlidersHorizontal size={13} />
-                <span>Настроить</span>
-              </button>
             </div>
           )}
 
