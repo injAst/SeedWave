@@ -2210,6 +2210,10 @@ export default function App() {
     }
 
     // Launch immediately at full speed (current + next in parallel, then remaining 2-back/2-ahead)
+    // Cached-but-evicted neighbours are re-warmed from IndexedDB into the small RAM hot set (instant switching)
+    for (const t of targets) {
+      if (engine.hasLocalTrack(t.hash)) engine.preloadTrackSilently(t);
+    }
     const missing = targets.filter((t) => !engine.hasLocalTrack(t.hash));
     for (const t of missing.slice(0, 2)) {
       engine.preloadTrackSilently(t);

@@ -17,7 +17,8 @@ import {
   deleteTrackFromDB,
   extractWaveformPeaks,
   hashBuffer,
-  loadAllTracksFromDB,
+  loadAllTrackMetasFromDB,
+  loadTrackBufferFromDB,
   saveCoverToDB,
   saveTrackToDB,
 } from './storage';
@@ -108,8 +109,9 @@ export interface P2PEngineCallbacks {
 
 interface LocalTrackRecord {
   meta: TrackMeta;
-  buffer: ArrayBuffer;
-  objectUrl: string;
+  // Audio bytes + blob URL live in RAM ONLY for a few recently used tracks (LRU); the rest stay in IndexedDB.
+  buffer: ArrayBuffer | null;
+  objectUrl: string | null;
 }
 
 interface PeerConnectionEntry {
@@ -143,6 +145,9 @@ export class P2PEngine {
   private callbacks: P2PEngineCallbacks;
 
   private localTracks = new Map<string, LocalTrackRecord>();
+  private hotOrder: string[] = [];
+  private hotLoads = new Map<string, Promise<LocalTrackRecord | null>>();
+  private servingCache: { hash: string; buffer: ArrayBuffer } | null = null;
   private uploadedCoverHashes = new Set<string>();
   private inFlightDownloads = new Map<string, Promise<string>>();
   private rtcPeers = new Map<string, PeerConnectionEntry>();
@@ -189,28 +194,20 @@ export class P2PEngine {
       'Orbital Glass',
       'Velvet Rooftop',
     ]);
-    const stored = await loadAllTracksFromDB();
-    for (const item of stored) {
-      if (item.meta.isDemo || DEMO_TITLES.has(item.meta.title)) {
-        deleteTrackFromDB(item.meta.hash).catch(() => {});
+    const stored = await loadAllTrackMetasFromDB();
+    for (const storedMeta of stored) {
+      if (storedMeta.isDemo || DEMO_TITLES.has(storedMeta.title)) {
+        deleteTrackFromDB(storedMeta.hash).catch(() => {});
         continue;
       }
-      const cleanedTitle = cleanTrackLabel(item.meta.title) || item.meta.title;
-      const cleanedArtist = cleanTrackLabel(item.meta.artist) || item.meta.artist;
+      const cleanedTitle = cleanTrackLabel(storedMeta.title) || storedMeta.title;
+      const cleanedArtist = cleanTrackLabel(storedMeta.artist) || storedMeta.artist;
       const meta =
-        cleanedTitle !== item.meta.title || cleanedArtist !== item.meta.artist
-          ? { ...item.meta, title: cleanedTitle, artist: cleanedArtist }
-          : item.meta;
-      if (meta !== item.meta) {
-        saveTrackToDB({ meta, buffer: item.buffer }).catch(() => {});
-      }
-      const blob = new Blob([item.buffer], { type: meta.mimeType || 'audio/wav' });
-      const objectUrl = URL.createObjectURL(blob);
-      this.localTracks.set(meta.hash, {
-        meta,
-        buffer: item.buffer,
-        objectUrl,
-      });
+        cleanedTitle !== storedMeta.title || cleanedArtist !== storedMeta.artist
+          ? { ...storedMeta, title: cleanedTitle, artist: cleanedArtist }
+          : storedMeta;
+      // Metadata only — audio bytes are loaded from IndexedDB on demand (keeps RAM near zero at startup)
+      this.localTracks.set(meta.hash, { meta, buffer: null, objectUrl: null });
     }
 
     // 2. Check server's persistent library and silently back up any local IndexedDB tracks
@@ -235,7 +232,8 @@ export class P2PEngine {
       if (toBackup.length > 0) {
         (async () => {
           for (const rec of toBackup) {
-            await this.uploadTrackToServer(rec.meta, rec.buffer);
+            const buf = await loadTrackBufferFromDB(rec.meta.hash);
+            if (buf) await this.uploadTrackToServer(rec.meta, buf);
           }
         })().catch(() => {});
       }
@@ -412,6 +410,62 @@ export class P2PEngine {
     return this.localTracks.get(hash)?.objectUrl || null;
   }
 
+  private get hotLimit(): number {
+    return this.deviceType === 'desktop' ? 8 : 6;
+  }
+
+  // Marks a track as recently used and frees audio bytes + blob URLs of the least recently used ones
+  private touchHot(hash: string): void {
+    const idx = this.hotOrder.indexOf(hash);
+    if (idx >= 0) this.hotOrder.splice(idx, 1);
+    this.hotOrder.push(hash);
+    while (this.hotOrder.length > this.hotLimit) {
+      const victim = this.hotOrder.shift();
+      if (!victim) break;
+      const rec = this.localTracks.get(victim);
+      if (rec) {
+        if (rec.objectUrl) URL.revokeObjectURL(rec.objectUrl);
+        rec.objectUrl = null;
+        rec.buffer = null;
+      }
+    }
+  }
+
+  // Registers a freshly obtained track (RAM hot slot + blob URL) and returns its playable URL
+  private registerLocalTrack(meta: TrackMeta, buffer: ArrayBuffer, mime: string): string {
+    const prev = this.localTracks.get(meta.hash);
+    if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+    const objectUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
+    this.localTracks.set(meta.hash, { meta, buffer, objectUrl });
+    this.touchHot(meta.hash);
+    return objectUrl;
+  }
+
+  // Brings a cached track from IndexedDB into the RAM hot set on demand (null = bytes are gone)
+  private ensureLocalReady(hash: string): Promise<LocalTrackRecord | null> {
+    const rec = this.localTracks.get(hash);
+    if (!rec) return Promise.resolve(null);
+    if (rec.buffer && rec.objectUrl) {
+      this.touchHot(hash);
+      return Promise.resolve(rec);
+    }
+    const pending = this.hotLoads.get(hash);
+    if (pending) return pending;
+    const p = (async () => {
+      const buf = await loadTrackBufferFromDB(hash);
+      if (!buf) {
+        this.localTracks.delete(hash);
+        this.announceLocalTracks();
+        return null;
+      }
+      const cur = this.localTracks.get(hash) || rec;
+      this.registerLocalTrack(cur.meta, buf, cur.meta.mimeType || 'audio/mpeg');
+      return this.localTracks.get(hash) || null;
+    })().finally(() => this.hotLoads.delete(hash));
+    this.hotLoads.set(hash, p);
+    return p;
+  }
+
   public getLocalTracksMeta(): TrackMeta[] {
     return Array.from(this.localTracks.values()).map((r) => r.meta);
   }
@@ -419,7 +473,7 @@ export class P2PEngine {
   public async removeSeed(hash: string): Promise<void> {
     const rec = this.localTracks.get(hash);
     if (rec) {
-      URL.revokeObjectURL(rec.objectUrl);
+      if (rec.objectUrl) URL.revokeObjectURL(rec.objectUrl);
       this.localTracks.delete(hash);
       await deleteTrackFromDB(hash);
       this.announceLocalTracks();
@@ -494,9 +548,10 @@ export class P2PEngine {
     const importedCount = await this.rescanSeedFolder();
     // 2. Also export any already-cached non-demo tracks into the chosen folder
     if (this.autoSaveToSeedFolder) {
-      for (const rec of this.localTracks.values()) {
+      for (const rec of Array.from(this.localTracks.values())) {
         if (!rec.meta.isDemo) {
-          saveTrackBufferToFolder(handle, rec.meta, rec.buffer).catch(() => {});
+          const buf = rec.buffer || (await loadTrackBufferFromDB(rec.meta.hash));
+          if (buf) await saveTrackBufferToFolder(handle, rec.meta, buf).catch(() => {});
         }
       }
     }
@@ -585,17 +640,18 @@ export class P2PEngine {
     const buffer = await file.arrayBuffer();
     const hash = await hashBuffer(buffer);
     const existing = this.localTracks.get(hash);
-    if (existing) {
+    const existingBuf = existing ? existing.buffer || (await loadTrackBufferFromDB(hash)) : null;
+    if (existing && existingBuf) {
       // If user re-imports a folder containing cover.jpg, apply it to already-cached tracks too!
       if (opts?.fallbackCoverDataUrl) {
         const cHash = await this.publishDeduplicatedCover(hash, opts.fallbackCoverDataUrl);
         existing.meta = { ...existing.meta, hasCover: true, coverHash: cHash };
-        await saveTrackToDB({ meta: existing.meta, buffer: existing.buffer });
-        await this.uploadTrackToServer(existing.meta, existing.buffer);
+        await saveTrackToDB({ meta: existing.meta, buffer: existingBuf });
+        await this.uploadTrackToServer(existing.meta, existingBuf);
         this.announceLocalTracks();
         return { meta: existing.meta, coverDataUrl: opts.fallbackCoverDataUrl, coverHash: cHash };
       }
-      await this.uploadTrackToServer(existing.meta, existing.buffer);
+      await this.uploadTrackToServer(existing.meta, existingBuf);
       this.announceLocalTracks();
       return { meta: existing.meta };
     }
@@ -689,9 +745,7 @@ export class P2PEngine {
       origin: 'local',
     };
 
-    const blob = new Blob([buffer], { type: meta.mimeType });
-    const objectUrl = URL.createObjectURL(blob);
-    this.localTracks.set(hash, { meta, buffer, objectUrl });
+    this.registerLocalTrack(meta, buffer, meta.mimeType);
     await saveTrackToDB({ meta, buffer });
     await this.uploadTrackToServer(meta, buffer);
     this.saveToSeedFolderIfEnabled(meta, buffer).catch(() => {});
@@ -713,7 +767,7 @@ export class P2PEngine {
 
   public getLocalStorageEstimateBytes(): number {
     let total = 0;
-    for (const r of this.localTracks.values()) total += r.buffer.byteLength;
+    for (const r of this.localTracks.values()) total += r.meta.size || 0;
     return total;
   }
 
@@ -726,7 +780,7 @@ export class P2PEngine {
     for (const [hash, rec] of Array.from(this.localTracks.entries())) {
       if (keepHashes.has(hash)) continue;
       if (rec.meta.origin === 'downloaded') {
-        URL.revokeObjectURL(rec.objectUrl);
+        if (rec.objectUrl) URL.revokeObjectURL(rec.objectUrl);
         this.localTracks.delete(hash);
         await deleteTrackFromDB(hash);
         removed++;
@@ -747,8 +801,8 @@ export class P2PEngine {
     track: SwarmTrack,
     onStreamUrlReady: (url: string, isProgressive: boolean) => void
   ): Promise<void> {
-    const local = this.localTracks.get(track.hash);
-    if (local) {
+    const local = await this.ensureLocalReady(track.hash);
+    if (local?.objectUrl) {
       onStreamUrlReady(local.objectUrl, false);
       return;
     }
@@ -915,8 +969,6 @@ export class P2PEngine {
           offset += c.byteLength;
         }
         const buffer = merged.buffer;
-        const blob = new Blob([buffer], { type: mime });
-        const objectUrl = URL.createObjectURL(blob);
 
         const meta: TrackMeta = {
           hash: track.hash,
@@ -938,7 +990,7 @@ export class P2PEngine {
           origin: 'downloaded',
         };
 
-        this.localTracks.set(track.hash, { meta, buffer, objectUrl });
+        const objectUrl = this.registerLocalTrack(meta, buffer, meta.mimeType || 'audio/mpeg');
         await saveTrackToDB({ meta, buffer });
         this.saveToSeedFolderIfEnabled(meta, buffer).catch(() => {});
         this.announceLocalTracks();
@@ -970,7 +1022,12 @@ export class P2PEngine {
 
   // Silent background preload (no UI progress bar, deduplicated with active playback requests)
   public preloadTrackSilently(track: SwarmTrack): void {
-    if (this.localTracks.has(track.hash) || this.inFlightDownloads.has(track.hash)) return;
+    if (this.localTracks.has(track.hash)) {
+      // Warm the RAM hot set from IndexedDB so the switch is instant
+      this.ensureLocalReady(track.hash).catch(() => {});
+      return;
+    }
+    if (this.inFlightDownloads.has(track.hash)) return;
     const remoteSeeders = track.seeders.filter((id) => id !== this.peerId);
     if (remoteSeeders.length === 0) return;
     this.ensureTrackPlayable(track, true).catch(() => {});
@@ -1028,8 +1085,6 @@ export class P2PEngine {
         }
 
         const mime = track.mimeType || 'audio/mpeg';
-        const blob = new Blob([buffer], { type: mime });
-        const objectUrl = URL.createObjectURL(blob);
         const meta: TrackMeta = {
           hash: track.hash,
           title: track.title,
@@ -1049,7 +1104,7 @@ export class P2PEngine {
           isDemo: false,
           origin: 'downloaded',
         };
-        this.localTracks.set(track.hash, { meta, buffer, objectUrl });
+        const objectUrl = this.registerLocalTrack(meta, buffer, meta.mimeType || 'audio/mpeg');
         await saveTrackToDB({ meta, buffer });
         this.saveToSeedFolderIfEnabled(meta, buffer).catch(() => {});
         this.announceLocalTracks();
@@ -1066,8 +1121,8 @@ export class P2PEngine {
 
   // Request a track from P2P swarm (Peer-First WebRTC/Relay with automatic server-seed fallback)
   public async ensureTrackPlayable(track: SwarmTrack, silent = false): Promise<string> {
-    const local = this.localTracks.get(track.hash);
-    if (local) {
+    const local = await this.ensureLocalReady(track.hash);
+    if (local?.objectUrl) {
       return local.objectUrl;
     }
 
@@ -1142,8 +1197,6 @@ export class P2PEngine {
         }
 
         const buffer = merged.buffer;
-        const blob = new Blob([buffer], { type: track.mimeType || 'audio/mpeg' });
-        const objectUrl = URL.createObjectURL(blob);
 
         const meta: TrackMeta = {
           hash: track.hash,
@@ -1165,7 +1218,7 @@ export class P2PEngine {
           origin: 'downloaded',
         };
 
-        this.localTracks.set(track.hash, { meta, buffer, objectUrl });
+        const objectUrl = this.registerLocalTrack(meta, buffer, meta.mimeType || 'audio/mpeg');
         await saveTrackToDB({ meta, buffer });
         this.saveToSeedFolderIfEnabled(meta, buffer).catch(() => {});
         this.announceLocalTracks();
@@ -1275,19 +1328,20 @@ export class P2PEngine {
       }
 
       if (msg.t === 'req') {
-        const chunkData = this.readLocalChunk(msg.h, msg.i);
-        if (chunkData && dc.readyState === 'open') {
-          this.windowUpBytes += chunkData.byteLength;
-          this.totalUploadedBytes += chunkData.byteLength;
-          dc.send(
-            JSON.stringify({
-              t: 'res',
-              h: msg.h,
-              i: msg.i,
-              d: uint8ToBase64(chunkData),
-            })
-          );
-        }
+        this.readLocalChunk(msg.h, msg.i).then((chunkData) => {
+          if (chunkData && dc.readyState === 'open') {
+            this.windowUpBytes += chunkData.byteLength;
+            this.totalUploadedBytes += chunkData.byteLength;
+            dc.send(
+              JSON.stringify({
+                t: 'res',
+                h: msg.h,
+                i: msg.i,
+                d: uint8ToBase64(chunkData),
+              })
+            );
+          }
+        }).catch(() => {});
       } else if (msg.t === 'res') {
         const key = `${msg.h}:${msg.i}`;
         const resolver = this.pendingChunkResolvers.get(key);
@@ -1299,14 +1353,25 @@ export class P2PEngine {
     };
   }
 
-  private readLocalChunk(hash: string, index: number): Uint8Array | null {
+  private async readLocalChunk(hash: string, index: number): Promise<Uint8Array | null> {
     const rec = this.localTracks.get(hash);
     if (!rec) return null;
+    let buffer = rec.buffer;
+    if (!buffer) {
+      // Serve from a single transient slot so seeding never inflates the RAM hot set
+      if (this.servingCache?.hash === hash) {
+        buffer = this.servingCache.buffer;
+      } else {
+        buffer = await loadTrackBufferFromDB(hash);
+        if (!buffer) return null;
+        this.servingCache = { hash, buffer };
+      }
+    }
     const cs = rec.meta.chunkSize || CHUNK_SIZE;
     const start = index * cs;
-    const end = Math.min(rec.buffer.byteLength, start + cs);
-    if (start >= rec.buffer.byteLength) return null;
-    return new Uint8Array(rec.buffer.slice(start, end));
+    const end = Math.min(buffer.byteLength, start + cs);
+    if (start >= buffer.byteLength) return null;
+    return new Uint8Array(buffer.slice(start, end));
   }
 
   private fetchChunk(
@@ -1447,18 +1512,19 @@ export class P2PEngine {
         break;
 
       case 'relay_chunk_req': {
-        const chunkData = this.readLocalChunk(msg.hash, msg.index);
-        if (chunkData) {
-          this.windowUpBytes += chunkData.byteLength;
-          this.totalUploadedBytes += chunkData.byteLength;
-          this.sendWS({
-            type: 'relay_chunk_res',
-            toPeerId: msg.fromPeerId,
-            hash: msg.hash,
-            index: msg.index,
-            data: uint8ToBase64(chunkData),
-          });
-        }
+        this.readLocalChunk(msg.hash, msg.index).then((chunkData) => {
+          if (chunkData) {
+            this.windowUpBytes += chunkData.byteLength;
+            this.totalUploadedBytes += chunkData.byteLength;
+            this.sendWS({
+              type: 'relay_chunk_res',
+              toPeerId: msg.fromPeerId,
+              hash: msg.hash,
+              index: msg.index,
+              data: uint8ToBase64(chunkData),
+            });
+          }
+        }).catch(() => {});
         break;
       }
 

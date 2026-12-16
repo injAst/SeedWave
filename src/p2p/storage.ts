@@ -1,8 +1,9 @@
 import { TrackMeta } from '../types';
 
 const DB_NAME = 'seedwave-p2p-db';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const STORE_TRACKS = 'tracks';
+const STORE_METAS = 'trackmetas';
 const STORE_COVERS = 'covers';
 const STORE_HANDLES = 'handles';
 
@@ -26,6 +27,9 @@ function openDB(): Promise<IDBDatabase> {
       } else if (ev.oldVersion < 3) {
         req.transaction?.objectStore(STORE_TRACKS).clear();
       }
+      if (!db.objectStoreNames.contains(STORE_METAS)) {
+        db.createObjectStore(STORE_METAS, { keyPath: 'hash' });
+      }
       if (!db.objectStoreNames.contains(STORE_COVERS)) {
         db.createObjectStore(STORE_COVERS, { keyPath: 'hash' });
       }
@@ -42,13 +46,66 @@ export async function saveTrackToDB(record: StoredTrack): Promise<void> {
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_TRACKS, 'readwrite');
+      const tx = db.transaction([STORE_TRACKS, STORE_METAS], 'readwrite');
       tx.objectStore(STORE_TRACKS).put(record);
+      tx.objectStore(STORE_METAS).put(record.meta);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   } catch (err) {
     console.warn('IndexedDB save failed:', err);
+  }
+}
+
+/**
+ * Loads ONLY lightweight track metadata (no audio bytes!) so RAM stays tiny even with hundreds of cached tracks.
+ * One-time migration: if the metadata store is empty but audio exists, metas are extracted via a cursor (audio buffers are not retained).
+ */
+export async function loadAllTrackMetasFromDB(): Promise<TrackMeta[]> {
+  try {
+    const db = await openDB();
+    const metas = await new Promise<TrackMeta[]>((resolve, reject) => {
+      const req = db.transaction(STORE_METAS, 'readonly').objectStore(STORE_METAS).getAll();
+      req.onsuccess = () => resolve((req.result as TrackMeta[]) || []);
+      req.onerror = () => reject(req.error);
+    });
+    if (metas.length > 0) return metas;
+
+    const migrated: TrackMeta[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_TRACKS, STORE_METAS], 'readwrite');
+      const metaStore = tx.objectStore(STORE_METAS);
+      const cursorReq = tx.objectStore(STORE_TRACKS).openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) return;
+        const meta = (cursor.value as StoredTrack).meta;
+        if (meta) {
+          migrated.push(meta);
+          metaStore.put(meta);
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return migrated;
+  } catch (err) {
+    console.warn('IndexedDB meta load failed:', err);
+    return [];
+  }
+}
+
+export async function loadTrackBufferFromDB(hash: string): Promise<ArrayBuffer | null> {
+  try {
+    const db = await openDB();
+    return await new Promise<ArrayBuffer | null>((resolve, reject) => {
+      const req = db.transaction(STORE_TRACKS, 'readonly').objectStore(STORE_TRACKS).get(hash);
+      req.onsuccess = () => resolve((req.result as StoredTrack | undefined)?.buffer || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -71,8 +128,9 @@ export async function deleteTrackFromDB(hash: string): Promise<void> {
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_TRACKS, 'readwrite');
+      const tx = db.transaction([STORE_TRACKS, STORE_METAS], 'readwrite');
       tx.objectStore(STORE_TRACKS).delete(hash);
+      tx.objectStore(STORE_METAS).delete(hash);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
