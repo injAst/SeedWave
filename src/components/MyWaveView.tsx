@@ -712,16 +712,25 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   <div className="wave-lyric-window">
                     {(() => {
                       const focus = activeLyricIdx >= 0 ? activeLyricIdx : 0;
-                      const start = Math.max(0, focus - 1);
-                      const end = Math.min(inlineLyrics.synced.length, start + 4);
+                      const start = Math.max(0, focus - 2);
+                      const end = Math.min(inlineLyrics.synced.length, start + 5);
                       return inlineLyrics.synced.slice(start, end).map((line, offset) => {
                         const realIdx = start + offset;
-                        const isCur = realIdx === activeLyricIdx;
-                        const isPast = realIdx < activeLyricIdx;
+                        const delta = realIdx - focus;
+                        const cls =
+                          delta === 0
+                            ? 'active'
+                            : delta === 1
+                            ? 'next-1'
+                            : delta >= 2
+                            ? 'next-2'
+                            : delta === -1
+                            ? 'past-1'
+                            : 'past-2';
                         return (
                           <button
                             key={`${realIdx}-${line.time}`}
-                            className={`wave-lyric-row ${isCur ? 'active' : isPast ? 'past' : 'next'}`}
+                            className={`wave-lyric-row ${cls}`}
                             onClick={() => onSeek?.(Math.max(0, line.time - lyricOffset))}
                           >
                             {line.text}
