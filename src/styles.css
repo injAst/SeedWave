@@ -2776,7 +2776,8 @@ html, body, #root {
   touch-action: none;
   display: flex;
   flex-direction: column;
-  padding-top: 10px;
+  padding-top: 24px;
+  padding-bottom: 24px;
 }
 
 .app-shell.wave-focus .mobile-header {
