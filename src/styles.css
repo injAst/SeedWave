@@ -3769,7 +3769,7 @@ html, body, #root {
   }
 
   .mobile-nav {
-    grid-template-columns: repeat(5, 1fr) !important;
+    grid-template-columns: repeat(4, 1fr) !important;
   }
 
   .wave-overlay-shell {
@@ -4023,21 +4023,20 @@ html, body, #root {
 
   .mobile-nav {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
     height: calc(var(--mobile-nav-h) + max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px)));
     background: rgba(11, 10, 12, 0.96);
-    backdrop-filter: blur(24px);
     border-top: 1px solid var(--border);
     z-index: 130;
     padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
   }
 
   .mobile-nav.guest-nav {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
   }
 
   .mobile-nav-btn {
@@ -4045,11 +4044,11 @@ html, body, #root {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 4px;
     background: transparent;
     border: none;
     color: var(--text-muted);
-    font-size: 9.5px;
+    font-size: 10.5px;
     font-weight: 600;
     cursor: pointer;
   }

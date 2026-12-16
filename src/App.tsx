@@ -3679,6 +3679,19 @@ export default function App() {
     return found?.wavePhotoUrl || null;
   }, [currentTrack, artistLookup]);
 
+  const likedArtists = useMemo(() => {
+    if (favoriteTracks.length === 0) return [];
+    const likedIds = new Set<string>();
+    const likedNames = new Set<string>();
+    for (const t of favoriteTracks) {
+      if (t.artistId) likedIds.add(t.artistId);
+      if (t.artist) likedNames.add(t.artist.trim().toLowerCase());
+    }
+    return artists.filter(
+      (a) => likedIds.has(a.id) || likedNames.has(a.name.trim().toLowerCase())
+    );
+  }, [artists, favoriteTracks]);
+
   const isLocalPcServer =
     typeof window !== 'undefined' &&
     !isConsumerDevice &&
@@ -3807,17 +3820,6 @@ export default function App() {
               <Plus size={14} />
             </button>
           )}
-          <button
-            className="icon-btn"
-            title="Сделать открытку"
-            onClick={() => {
-              setPcTrackHash(t.hash);
-              setPcStart(0);
-              setTab('postcards');
-            }}
-          >
-            <Sparkles size={14} />
-          </button>
         </div>
       </div>
     );
@@ -4047,53 +4049,20 @@ export default function App() {
             <div className="ym-nav-spacer" />
 
             {authUser && (
-              <>
-                <button
-                  className={`ym-nav-btn ${tab === 'rooms' ? 'active' : ''}`}
-                  onClick={() => {
-                    setGlobalSearch('');
-                    setDesktopSearchOpen(false);
-                    setTab('rooms');
-                  }}
-                  title="Комнаты"
-                >
-                  <Users size={18} />
-                  {!navCollapsed && <span>Комнаты</span>}
-                  {room && <span className="ym-live-dot" />}
-                </button>
-                <button
-                  className={`ym-nav-btn ${tab === 'people' ? 'active' : ''}`}
-                  onClick={() => {
-                    setGlobalSearch('');
-                    setDesktopSearchOpen(false);
-                    setSelectedUserProfile(null);
-                    setTab('people');
-                  }}
-                  title="Люди"
-                >
-                  <UserCircle2 size={18} />
-                  {!navCollapsed && <span>Люди</span>}
-                </button>
-              </>
+              <button
+                className={`ym-nav-btn ${tab === 'rooms' || tab === 'people' ? 'active' : ''}`}
+                onClick={() => {
+                  setGlobalSearch('');
+                  setDesktopSearchOpen(false);
+                  setTab('rooms');
+                }}
+                title="Комнаты и люди"
+              >
+                <Users size={18} />
+                {!navCollapsed && <span>Комнаты</span>}
+                {room && <span className="ym-live-dot" />}
+              </button>
             )}
-
-            <button
-              className={`ym-nav-btn ${tab === 'seeds' ? 'active' : ''}`}
-              onClick={() => {
-                setGlobalSearch('');
-                setDesktopSearchOpen(false);
-                setTab('seeds');
-              }}
-              title={`Мои сиды (${effectiveSeededCount})`}
-            >
-              <HardDrive size={18} />
-              {!navCollapsed && (
-                <>
-                  <span>Мои сиды</span>
-                  <span className="ym-count">{effectiveSeededCount}</span>
-                </>
-              )}
-            </button>
 
             <button
               className={`ym-nav-btn ${tab === 'settings' ? 'active' : ''}`}
@@ -4367,26 +4336,6 @@ export default function App() {
             >
               {!authUser?.avatarDataUrl &&
                 (authUser ? authUser.displayName.slice(0, 1).toUpperCase() : <LogIn size={15} />)}
-            </button>
-            {authUser && (
-              <>
-                <button
-                  className="icon-btn"
-                  onClick={() => {
-                    setSelectedUserProfile(null);
-                    setTab('people');
-                  }}
-                  title="Люди и профили"
-                >
-                  <UserCircle2 size={15} />
-                </button>
-                <button className="icon-btn" onClick={() => setTab('rooms')} title="Комнаты">
-                  <Users size={15} />
-                </button>
-              </>
-            )}
-            <button className="icon-btn" onClick={() => setTab('settings')} title="Настройки">
-              <Settings size={15} />
             </button>
           </div>
         </div>
@@ -5402,174 +5351,6 @@ export default function App() {
           );
         })()}
 
-        {/* TAB: DISCOVER / SWARM (PC & Mobile) */}
-        {tab === 'discover' && !isTVDevice && (
-          <>
-            <div className="section-header">
-              <div>
-                <span className="editorial-tag">P2P БИБЛИОТЕКА</span>
-                <h2 style={{ marginTop: 4 }}>
-                  Все треки в <span className="serif-italic">рое</span> ({tracks.length})
-                </h2>
-              </div>
-              <div className="row" style={{ flexWrap: 'wrap' }}>
-                <select
-                  className="input"
-                  style={{ width: 'auto', padding: '7px 11px', fontSize: 12 }}
-                  value={uploadArtistId}
-                  onChange={(e) => setUploadArtistId(e.target.value)}
-                >
-                  <option value="">Автор: из файла</option>
-                  {artists.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      Автор: {a.name}
-                    </option>
-                  ))}
-                </select>
-                <button className="btn-secondary" onClick={() => folderInputRef.current?.click()}>
-                  <FolderOpen size={15} /> Импорт папки
-                </button>
-                <button className="btn-primary" onClick={() => fileInputRef.current?.click()}>
-                  <Plus size={15} /> Добавить файлы
-                </button>
-              </div>
-            </div>
-
-            <div
-              className={`dropzone compact-dropzone ${isDragging ? 'dragging' : ''}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={async (e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                const collected = await collectDroppedFiles(e.dataTransfer);
-                promptImportCollectedFiles(collected);
-              }}
-            >
-              <Upload size={17} color="#ff4d1a" />
-              <span>Перетащи сюда целую папку с альбомом или MP3/FLAC — автор, альбом и обложка подхватятся сами</span>
-            </div>
-
-            <div className="swarm-grid">
-              {tracks.slice(0, swarmLimit).map((t) => {
-                const isActive = currentTrack?.hash === t.hash;
-                const isLocal = engineRef.current?.hasLocalTrack(t.hash);
-                const liked = favoriteHashes.has(t.hash);
-                const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-
-                return (
-                  <TiltCard
-                    key={t.hash}
-                    enabled={settings.enable3DAnimations}
-                    className={`swarm-tile ${isActive ? 'active' : ''}`}
-                    onClick={() => {
-                      setActiveQueue(null);
-                      isActive ? togglePlay() : playTrack(t);
-                    }}
-                  >
-                    <div
-                      className="swarm-tile-cover"
-                      style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
-                    >
-                      {!cUrl && <Music2 size={34} color="rgba(255,255,255,0.78)" />}
-                      <span className={`swarm-tile-badge ${isLocal ? '' : 'remote'}`}>
-                        <Wifi size={10} /> {t.seedsCount}
-                      </span>
-                      <button
-                        className="tile-play-fab"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveQueue(null);
-                          isActive ? togglePlay() : playTrack(t);
-                        }}
-                        aria-label="Play / Pause"
-                      >
-                        {isActive && isPlaying ? <Pause size={17} color="#fff" /> : <Play size={17} color="#fff" />}
-                      </button>
-                    </div>
-
-                    <div className="swarm-tile-body">
-                      <div className="swarm-tile-title">{t.title}</div>
-                      <div className="swarm-tile-meta">
-                        <span
-                          className="artist-link"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openArtistByTrack(t);
-                          }}
-                        >
-                          {t.artist}
-                        </span>
-                        <span>• {formatTime(t.duration)}</span>
-                      </div>
-                    </div>
-
-                    <div className="swarm-tile-actions" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
-                        style={{ width: 30, height: 30 }}
-                        onClick={() => handleToggleFavorite(t.hash)}
-                        title="В любимое"
-                      >
-                        <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
-                      </button>
-                      <button
-                        className="icon-btn"
-                        style={{ width: 30, height: 30 }}
-                        onClick={() => {
-                          setCoverTargetHash(t.hash);
-                          coverInputRef.current?.click();
-                        }}
-                        title="Сменить обложку"
-                      >
-                        <ImageIcon size={13} />
-                      </button>
-                      {room && (
-                        <button
-                          className="icon-btn"
-                          style={{ width: 30, height: 30 }}
-                          onClick={() => {
-                            engineRef.current?.addRoomQueue(t.hash);
-                            showToast(`Добавлено в очередь комнаты`);
-                          }}
-                          title="В очередь комнаты"
-                        >
-                          <Plus size={13} />
-                        </button>
-                      )}
-                      <button
-                        className="icon-btn"
-                        style={{ width: 30, height: 30 }}
-                        onClick={() => {
-                          setPcTrackHash(t.hash);
-                          setPcStart(0);
-                          setTab('postcards');
-                        }}
-                        title="Открытка"
-                      >
-                        <Sparkles size={13} />
-                      </button>
-                    </div>
-                  </TiltCard>
-                );
-              })}
-            </div>
-            {tracks.length > swarmLimit && (
-              <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18, marginBottom: 12 }}>
-                <button
-                  className="btn-secondary"
-                  onClick={() => setSwarmLimit((n) => n + 60)}
-                >
-                  Показать ещё треки (показано {swarmLimit} из {tracks.length})
-                </button>
-              </div>
-            )}
-          </>
-        )}
-
         {/* TAB: COLLECTION (Yandex-Music-Style Hub: Мне нравится + Исполнители + Мои плейлисты) */}
         {tab === 'favorites' && (
           <div className="collection-hub">
@@ -5605,8 +5386,28 @@ export default function App() {
                   className={`chip ${collectionView === 'artists' ? 'active' : ''}`}
                   onClick={() => setCollectionView('artists')}
                 >
-                  Авторы ({artists.length})
+                  Авторы ({likedArtists.length})
                 </button>
+                {!isMobileDevice && !isTVDevice && (
+                  <>
+                    <button
+                      className="btn-secondary"
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={() => folderInputRef.current?.click()}
+                      title="Импортировать папку с музыкой"
+                    >
+                      <FolderOpen size={14} /> Импорт папки
+                    </button>
+                    <button
+                      className="btn-primary"
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={() => fileInputRef.current?.click()}
+                      title="Добавить аудиофайлы"
+                    >
+                      <Upload size={14} /> Добавить файлы
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -5842,8 +5643,8 @@ export default function App() {
                   );
                 })()}
 
-                {/* 2. Исполнители (circular avatars strip like Yandex Music + Multi-Artist Wave Mixer!) */}
-                {artists.length > 0 && (
+                {/* 2. Исполнители (only artists whose tracks you liked!) */}
+                {likedArtists.length > 0 && (
                   <section className="collection-section">
                     <div className="collection-sec-head">
                       <button className="collection-sec-link" onClick={() => setCollectionView('artists')}>
@@ -5862,7 +5663,7 @@ export default function App() {
                       </button>
                     </div>
                     <div className="collection-artists-strip">
-                      {artists.slice(0, 12).map((a) => {
+                      {likedArtists.slice(0, 12).map((a) => {
                         const aTrack = tracks.find(
                           (tr) => tr.artistId === a.id || tr.artist.trim().toLowerCase() === a.name.trim().toLowerCase()
                         );
@@ -6047,7 +5848,11 @@ export default function App() {
 
             {collectionView === 'artists' && (
               <ArtistsView
-                artists={artists}
+                artists={
+                  selectedArtistId && !likedArtists.some((a) => a.id === selectedArtistId)
+                    ? [...likedArtists, ...artists.filter((a) => a.id === selectedArtistId)]
+                    : likedArtists
+                }
                 tracks={tracks}
                 covers={trackCovers}
                 loadCovers={settings.loadCovers}
@@ -6108,9 +5913,25 @@ export default function App() {
           <div>
             <div className="section-header">
               <div>
-                <span className="editorial-tag">05 / LISTENING ROOMS</span>
-                <h2 style={{ marginTop: 4 }}>Комнаты совместного прослушивания</h2>
+                <span className="editorial-tag">СОВМЕСТНОЕ ПРОСЛУШИВАНИЕ</span>
+                <h2 style={{ marginTop: 4 }}>Комнаты и люди</h2>
               </div>
+              {authUser && (
+                <div className="row" style={{ gap: 6 }}>
+                  <button className="chip active" onClick={() => setTab('rooms')}>
+                    Комнаты
+                  </button>
+                  <button
+                    className="chip"
+                    onClick={() => {
+                      setSelectedUserProfile(null);
+                      setTab('people');
+                    }}
+                  >
+                    Люди
+                  </button>
+                </div>
+              )}
             </div>
 
             {!room ? (
@@ -6554,278 +6375,6 @@ export default function App() {
               </div>
             )}
           </div>
-        )}
-
-        {/* TAB: HANDOFF */}
-        {tab === 'handoff' && (
-          <>
-            <div className="section-header">
-              <div>
-                <span className="editorial-tag">06 / DEVICE BRIDGE</span>
-                <h2 style={{ marginTop: 4 }}>Handoff — ПК и телефон</h2>
-              </div>
-            </div>
-
-            <div className="grid-2">
-              <div className="panel-card">
-                <h3><Smartphone size={17} color="#ff4d1a" /> Подключи телефон по Wi-Fi</h3>
-                <div className="row">
-                  <input className="input" readOnly value={phoneLanUrl} />
-                  <button
-                    className="btn-primary"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(phoneLanUrl).catch(() => {});
-                      setCopiedUrl(true);
-                      setTimeout(() => setCopiedUrl(false), 2000);
-                    }}
-                  >
-                    {copiedUrl ? <Check size={15} /> : <Copy size={15} />}
-                  </button>
-                </div>
-                <input
-                  className="input"
-                  placeholder="Имя устройства"
-                  value={deviceNameInput}
-                  onChange={(e) => setDeviceNameInput(e.target.value)}
-                />
-                <input
-                  className="input"
-                  placeholder="Ключ пространства"
-                  value={spaceKeyInput}
-                  onChange={(e) => setSpaceKeyInput(e.target.value)}
-                />
-                <button
-                  className="btn-secondary"
-                  onClick={() => {
-                    engineRef.current?.updateProfile(deviceNameInput, spaceKeyInput);
-                    showToast('Профиль устройства обновлён!');
-                  }}
-                >
-                  Сохранить профиль
-                </button>
-              </div>
-
-              <div className="panel-card">
-                <h3><ArrowRightLeft size={17} color="#f59e0b" /> Устройства онлайн ({devices.length})</h3>
-                {devices.map((d) => {
-                  const isMe = d.peerId === engineRef.current?.peerId;
-                  return (
-                    <div key={d.peerId} className={`device-card ${isMe ? 'me' : ''}`}>
-                      <div className="row">
-                        {d.deviceType === 'tv' ? (
-                          <Tv size={19} color="#38bdf8" />
-                        ) : d.deviceType === 'mobile' ? (
-                          <Smartphone size={19} color="#ff4d1a" />
-                        ) : (
-                          <Monitor size={19} color="#f59e0b" />
-                        )}
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                            {d.deviceName}{' '}
-                            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>
-                              • {d.deviceType === 'tv' ? 'Телевизор' : d.deviceType === 'mobile' ? 'Телефон' : 'ПК'}
-                            </span>
-                            {isMe && ' (это)'}
-                          </div>
-                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                            {d.playbackState?.trackTitle
-                              ? `${d.playbackState.isPlaying ? '▶' : '⏸'} ${d.playbackState.trackTitle} (${formatTime(d.playbackState.position)})`
-                              : 'В ожидании'}
-                          </div>
-                        </div>
-                      </div>
-                      {!isMe && (
-                        <div className="row" style={{ flexWrap: 'wrap' }}>
-                          <button
-                            className="btn-primary"
-                            style={{ padding: '6px 11px', fontSize: 12 }}
-                            onClick={() => handleTransferToDevice(d.peerId, d.deviceName)}
-                          >
-                            Передать
-                          </button>
-                          <button
-                            className="btn-secondary"
-                            style={{ padding: '6px 11px', fontSize: 12 }}
-                            onClick={() => engineRef.current?.pullFromDevice(d.peerId)}
-                          >
-                            Забрать
-                          </button>
-                          <button className="icon-btn" onClick={() => engineRef.current?.sendRemoteCmd(d.peerId, 'toggle')}>
-                            <Play size={13} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </>
-        )}
-
-        {/* TAB: POSTCARDS */}
-        {tab === 'postcards' && (
-          <>
-            <div className="section-header">
-              <div>
-                <span className="editorial-tag">07 / SOUND POSTCARDS</span>
-                <h2 style={{ marginTop: 4 }}>Музыкальные открытки</h2>
-              </div>
-            </div>
-
-            <div className="panel-card" style={{ marginBottom: 18 }}>
-              <div className="grid-2">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <select
-                    className="input"
-                    value={pcTrackHash}
-                    onChange={(e) => {
-                      setPcTrackHash(e.target.value);
-                      setPcStart(0);
-                    }}
-                  >
-                    {(selectedPcTrack && !tracks.slice(0, 150).some((x) => x.hash === selectedPcTrack.hash)
-                      ? [selectedPcTrack, ...tracks.slice(0, 149)]
-                      : tracks.slice(0, 150)
-                    ).map((t) => (
-                      <option key={t.hash} value={t.hash}>
-                        {t.title} — {t.artist}
-                      </option>
-                    ))}
-                  </select>
-                  {selectedPcTrack && (
-                    <div
-                      className="waveform-picker"
-                      onClick={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                        const maxStart = Math.max(0, selectedPcTrack.duration - Math.min(30, selectedPcTrack.duration));
-                        setPcStart(Math.round(ratio * maxStart));
-                      }}
-                    >
-                      {(selectedPcTrack.waveformPeaks.length > 0 ? selectedPcTrack.waveformPeaks : Array.from({ length: 48 }, () => 0.5)).map(
-                        (pk, idx, arr) => {
-                          const tSec = (idx / arr.length) * selectedPcTrack.duration;
-                          const inRange = tSec >= pcStart && tSec <= pcStart + 30;
-                          return <div key={idx} className={`wf-bar ${inRange ? 'selected' : ''}`} style={{ height: `${Math.round(pk * 100)}%` }} />;
-                        }
-                      )}
-                    </div>
-                  )}
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <textarea
-                    className="input"
-                    rows={3}
-                    placeholder="Заметка к фрагменту..."
-                    value={pcNote}
-                    onChange={(e) => setPcNote(e.target.value)}
-                  />
-                  <div className="row" style={{ flexWrap: 'wrap' }}>
-                    {POSTCARD_THEMES.map((th) => (
-                      <button key={th.id} className={`chip ${pcTheme === th.id ? 'active' : ''}`} onClick={() => setPcTheme(th.id)}>
-                        {th.label}
-                      </button>
-                    ))}
-                  </div>
-                  <button className="btn-primary" onClick={handleCreatePostcard} disabled={!selectedPcTrack}>
-                    <Heart size={14} /> Создать открытку
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="postcard-grid">
-              {postcards.map((card) => {
-                const th = POSTCARD_THEMES.find((x) => x.id === card.theme) || POSTCARD_THEMES[0];
-                return (
-                  <div key={card.id} className="postcard-tile" style={{ background: th.bg }} onClick={() => setActivePostcard(card)}>
-                    <div style={{ fontSize: 11, opacity: 0.85, fontWeight: 700 }}>
-                      ✨ {formatTime(card.startTime)}–{formatTime(card.endTime)}
-                    </div>
-                    <div style={{ fontSize: 15, fontWeight: 800 }}>{card.trackTitle}</div>
-                    <div style={{ fontSize: 12, opacity: 0.8 }}>{card.trackArtist}</div>
-                    <div style={{ fontSize: 12.5 }}>«{card.message}»</div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        {/* TAB: MY SEEDS */}
-        {tab === 'seeds' && (
-          <>
-            <div className="section-header">
-              <div>
-                <span className="editorial-tag">08 / MY SEEDS</span>
-                <h2 style={{ marginTop: 4 }}>Мои сиды ({mySeededTracks.length})</h2>
-              </div>
-              <div className="row">
-                <button className="btn-secondary" onClick={() => folderInputRef.current?.click()}>
-                  <FolderOpen size={15} /> Импорт папки
-                </button>
-                <button className="btn-primary" onClick={() => fileInputRef.current?.click()}>
-                  <Upload size={15} /> Добавить файлы
-                </button>
-              </div>
-            </div>
-            <div className="grid-2" style={{ marginBottom: 16 }}>
-              <div className="panel-card">
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Отдано пирам (↑)</span>
-                <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--accent)' }}>
-                  {formatBytes(telemetry.totalUploadedBytes)}
-                </div>
-              </div>
-              <div className="panel-card">
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Получено из роя (↓)</span>
-                <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--mint)' }}>
-                  {formatBytes(telemetry.totalDownloadedBytes)}
-                </div>
-              </div>
-            </div>
-            <div className="track-list">
-              {mySeededTracks.slice(0, seedsLimit).map((t) => (
-                <div key={t.hash} className="track-card" onClick={() => playTrack(t)}>
-                  <div
-                    className="track-cover"
-                    style={{
-                      background: settings.loadCovers && trackCovers[t.hash] ? `url(${trackCovers[t.hash]}) center/cover` : t.coverGradient,
-                    }}
-                  >
-                    {(!settings.loadCovers || !trackCovers[t.hash]) && <HardDrive size={18} />}
-                  </div>
-                  <div className="track-info">
-                    <div className="track-title">{t.title}</div>
-                    <div className="track-meta">
-                      {t.artist} • {t.totalChunks} чанков • {formatBytes(t.size)}
-                    </div>
-                  </div>
-                  <div className="track-seed-col">
-                    <span className="seed-pill">Сидов: {t.seedsCount}</span>
-                  </div>
-                  <div className="track-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="icon-btn btn-danger"
-                      onClick={() => {
-                        engineRef.current?.removeSeed(t.hash);
-                        showToast(`Остановлена раздача: ${t.title}`);
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-            {mySeededTracks.length > seedsLimit && (
-              <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
-                <button className="btn-secondary" onClick={() => setSeedsLimit((n) => n + 60)}>
-                  Показать ещё ({seedsLimit} из {mySeededTracks.length})
-                </button>
-              </div>
-            )}
-          </>
         )}
 
         {/* TAB: SETTINGS */}
@@ -7513,9 +7062,17 @@ export default function App() {
                     <span className="editorial-tag">СООБЩЕСТВО SEEDWAVE</span>
                     <h2 style={{ marginTop: 4 }}>Люди и профили</h2>
                   </div>
-                  <button className="btn-secondary" onClick={loadPeopleDirectory} disabled={peopleLoading}>
-                    Обновить
-                  </button>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button className="chip" onClick={() => setTab('rooms')}>
+                      Комнаты
+                    </button>
+                    <button className="chip active" onClick={() => setTab('people')}>
+                      Люди
+                    </button>
+                    <button className="btn-secondary" onClick={loadPeopleDirectory} disabled={peopleLoading}>
+                      Обновить
+                    </button>
+                  </div>
                 </div>
 
                 <div className="panel-card" style={{ marginBottom: 16 }}>
@@ -9238,34 +8795,6 @@ export default function App() {
                 >
                   <Heart size={14} fill={favoriteHashes.has(currentTrack.hash) ? 'currentColor' : 'none'} />
                 </button>
-                <button
-                  className="icon-btn"
-                  style={{ width: 32, height: 32 }}
-                  onClick={() => {
-                    setPcTrackHash(currentTrack.hash);
-                    setPcStart(0);
-                    setTab('postcards');
-                  }}
-                  title="Сделать открытку"
-                >
-                  <Sparkles size={14} />
-                </button>
-                <button
-                  className="icon-btn"
-                  style={{ width: 32, height: 32 }}
-                  onClick={() => setTab('handoff')}
-                  title="Handoff на телефон"
-                >
-                  <ArrowRightLeft size={14} />
-                </button>
-                <button
-                  className="icon-btn"
-                  style={{ width: 32, height: 32 }}
-                  onClick={() => setPlayerOpen(true)}
-                  title="Развернуть 3D-плеер"
-                >
-                  <Maximize2 size={14} />
-                </button>
               </div>
             )}
           </div>
@@ -9488,35 +9017,11 @@ export default function App() {
                           type="button"
                           className="fs-more-item"
                           onClick={() => {
-                            setPcMoreOpen(false);
-                            setTab('handoff');
-                          }}
-                        >
-                          <ArrowRightLeft size={15} />
-                          <span>Handoff (устройства)</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
                             cycleSleepTimer();
                           }}
                         >
                           <Moon size={15} />
                           <span>{sleepRemainingMin ? `Таймер сна: ${sleepRemainingMin} мин` : 'Таймер сна'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            setPcTrackHash(currentTrack.hash);
-                            setPcStart(0);
-                            setTab('postcards');
-                          }}
-                        >
-                          <Sparkles size={15} />
-                          <span>Открытка</span>
                         </button>
                       </div>
                     )}
@@ -9823,15 +9328,19 @@ export default function App() {
           <span>Коллекция</span>
         </button>
         <button
-          className={`mobile-nav-btn ${tab === 'seeds' && !isSearchPageOpen ? 'active' : ''}`}
+          className={`mobile-nav-btn ${(tab === 'rooms' || tab === 'people') && !isSearchPageOpen ? 'active' : ''}`}
           onClick={() => {
             setGlobalSearch('');
             setDesktopSearchOpen(false);
-            setTab('seeds');
+            if (!authUser) {
+              requireAuth('Войди, чтобы открыть комнаты и друзей');
+              return;
+            }
+            setTab('rooms');
           }}
         >
-          <HardDrive size={19} />
-          <span>Сиды</span>
+          <Users size={19} />
+          <span>Комнаты</span>
         </button>
         <button
           className={`mobile-nav-btn ${tab === 'settings' && !isSearchPageOpen ? 'active' : ''}`}
