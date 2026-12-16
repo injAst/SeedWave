@@ -9810,6 +9810,7 @@ export default function App() {
         <PlayerWidgetModal
           tracks={activeQueue || tracks}
           currentTrack={currentTrack}
+          playNextQueue={playNextQueue}
           isPlaying={isPlaying}
           currentTime={currentTime}
           duration={duration}
@@ -9820,6 +9821,7 @@ export default function App() {
           covers={trackCovers}
           loadCovers={settings.loadCovers}
           ambientColors={ambientColors}
+          sleepTimerEndAt={sleepEndAt}
           onTogglePlay={togglePlay}
           onPrev={() => playAdjacent(-1)}
           onNext={() => playAdjacent(1)}
@@ -9830,6 +9832,18 @@ export default function App() {
           onToggleFavorite={handleToggleFavorite}
           onDislike={handleDislikeTrack}
           onSelectTrack={(t) => playTrack(t)}
+          onQueuePlayNext={queuePlayNext}
+          onMovePlayNext={movePlayNextItem}
+          onRemovePlayNext={removePlayNextItem}
+          onOpenLyrics={() => setLyricsOpen(true)}
+          onOpenRooms={() => setTab('rooms')}
+          onOpenHandoff={() => setTab('handoff')}
+          onOpenPostcard={(tr) => {
+            setPcTrackHash(tr.hash);
+            setPcStart(0);
+            setTab('postcards');
+          }}
+          onCycleSleepTimer={cycleSleepTimer}
           onClose={() => setPlayerOpen(false)}
         />
       )}

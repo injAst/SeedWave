@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -13,6 +13,16 @@ import {
   VolumeX,
   ChevronDown,
   ListMusic,
+  ListPlus,
+  MoreHorizontal,
+  FileText,
+  Users,
+  ArrowRightLeft,
+  Moon,
+  Sparkles,
+  ArrowUp,
+  ArrowDown,
+  X,
   Music2,
 } from 'lucide-react';
 import { RepeatMode, SwarmTrack } from '../types';
@@ -20,6 +30,7 @@ import { RepeatMode, SwarmTrack } from '../types';
 interface PlayerWidgetModalProps {
   tracks: SwarmTrack[];
   currentTrack: SwarmTrack | null;
+  playNextQueue?: SwarmTrack[];
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -30,6 +41,7 @@ interface PlayerWidgetModalProps {
   covers: Record<string, string>;
   loadCovers: boolean;
   ambientColors?: [string, string] | null;
+  sleepTimerEndAt?: number | null;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -40,6 +52,14 @@ interface PlayerWidgetModalProps {
   onToggleFavorite: (hash: string) => void;
   onDislike?: (hash: string) => void;
   onSelectTrack: (t: SwarmTrack) => void;
+  onQueuePlayNext?: (t: SwarmTrack) => void;
+  onMovePlayNext?: (idx: number, dir: -1 | 1) => void;
+  onRemovePlayNext?: (idx: number) => void;
+  onOpenLyrics?: () => void;
+  onOpenRooms?: () => void;
+  onOpenHandoff?: () => void;
+  onOpenPostcard?: (track: SwarmTrack) => void;
+  onCycleSleepTimer?: () => void;
   onClose: () => void;
 }
 
@@ -52,6 +72,7 @@ function fmt(sec: number): string {
 export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   tracks,
   currentTrack,
+  playNextQueue = [],
   isPlaying,
   currentTime,
   duration,
@@ -62,6 +83,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   covers,
   loadCovers,
   ambientColors,
+  sleepTimerEndAt,
   onTogglePlay,
   onPrev,
   onNext,
@@ -72,10 +94,19 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   onToggleFavorite,
   onDislike,
   onSelectTrack,
+  onQueuePlayNext,
+  onMovePlayNext,
+  onRemovePlayNext,
+  onOpenLyrics,
+  onOpenRooms,
+  onOpenHandoff,
+  onOpenPostcard,
+  onCycleSleepTimer,
   onClose,
 }) => {
   const [prevVol, setPrevVol] = useState(0.85);
   const [showQueue, setShowQueue] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [coverSwipeDx, setCoverSwipeDx] = useState(0);
   const [scrubPct, setScrubPct] = useState<number | null>(null);
 
@@ -94,12 +125,18 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   const glowB = ambientColors?.[1] || '#991b1b';
 
   const activeIdx = Math.max(0, tracks.findIndex((t) => t.hash === currentTrack.hash));
-  const upcomingTracks = React.useMemo(() => {
-    if (tracks.length <= 1) return tracks;
+  const upcomingTracks = useMemo(() => {
+    if (tracks.length <= 1) return [];
     const after = tracks.slice(activeIdx + 1, activeIdx + 25);
     const before = after.length < 12 ? tracks.slice(0, Math.min(activeIdx, 12 - after.length)) : [];
-    return [currentTrack, ...after, ...before];
-  }, [tracks, activeIdx, currentTrack]);
+    const queuedSet = new Set(playNextQueue.map((q) => q.hash));
+    return [...after, ...before].filter((t) => t.hash !== currentTrack.hash && !queuedSet.has(t.hash));
+  }, [tracks, activeIdx, currentTrack.hash, playNextQueue]);
+
+  const sleepRemainMin =
+    sleepTimerEndAt && sleepTimerEndAt > Date.now()
+      ? Math.max(1, Math.ceil((sleepTimerEndAt - Date.now()) / 60000))
+      : null;
 
   const toggleMute = () => {
     if (volume > 0) {
@@ -119,8 +156,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
 
   const handleSeekPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    const pct = calcPctFromClientX(e.clientX);
-    setScrubPct(pct);
+    setScrubPct(calcPctFromClientX(e.clientX));
   };
 
   const handleSeekPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -139,18 +175,24 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
     <div
       className="fs-player-backdrop"
       style={{ ['--fs-glow-a' as any]: glowA, ['--fs-glow-b' as any]: glowB }}
-      onClick={onClose}
+      onClick={() => {
+        if (menuOpen) setMenuOpen(false);
+        else onClose();
+      }}
     >
       <div className="fs-player-aura" aria-hidden="true" />
       <div
         className="fs-player-sheet"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (menuOpen) setMenuOpen(false);
+        }}
         onTouchStart={(e) => {
-          if (showQueue) return;
+          if (showQueue || menuOpen) return;
           touchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, mode: 'none' };
         }}
         onTouchMove={(e) => {
-          if (showQueue) return;
+          if (showQueue || menuOpen) return;
           const dx = e.touches[0].clientX - touchRef.current.x;
           const dy = e.touches[0].clientY - touchRef.current.y;
           if (touchRef.current.mode === 'none' && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
@@ -161,7 +203,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
           }
         }}
         onTouchEnd={(e) => {
-          if (showQueue) return;
+          if (showQueue || menuOpen) return;
           const dx = e.changedTouches[0].clientX - touchRef.current.x;
           const dy = e.changedTouches[0].clientY - touchRef.current.y;
           const mode = touchRef.current.mode;
@@ -181,52 +223,226 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
             <ChevronDown size={22} />
           </button>
           <div className="fs-top-title">
-            <span className="fs-top-kicker">СЕЙЧАС ИГРАЕТ</span>
+            <span className="fs-top-kicker">{showQueue ? 'ОЧЕРЕДЬ ВОСПРОИЗВЕДЕНИЯ' : 'СЕЙЧАС ИГРАЕТ'}</span>
             <span className="fs-top-sub">Сидов: {currentTrack.seedsCount}</span>
           </div>
-          <button
-            type="button"
-            className={`fs-top-btn ${showQueue ? 'active' : ''}`}
-            onClick={() => setShowQueue((v) => !v)}
-            aria-label="Очередь"
-            title="Далее в очереди"
-          >
-            <ListMusic size={19} />
-          </button>
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className={`fs-top-btn ${menuOpen ? 'active' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen((v) => !v);
+              }}
+              aria-label="Ещё"
+              title="Действия с треком"
+            >
+              <MoreHorizontal size={20} />
+            </button>
+
+            {menuOpen && (
+              <div className="fs-more-menu" onClick={(e) => e.stopPropagation()}>
+                {onOpenLyrics && (
+                  <button
+                    type="button"
+                    className="fs-more-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onClose();
+                      onOpenLyrics();
+                    }}
+                  >
+                    <FileText size={16} />
+                    <span>Текст песни</span>
+                  </button>
+                )}
+                {onOpenRooms && (
+                  <button
+                    type="button"
+                    className="fs-more-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onClose();
+                      onOpenRooms();
+                    }}
+                  >
+                    <Users size={16} />
+                    <span>Слушать в комнате</span>
+                  </button>
+                )}
+                {onOpenHandoff && (
+                  <button
+                    type="button"
+                    className="fs-more-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onClose();
+                      onOpenHandoff();
+                    }}
+                  >
+                    <ArrowRightLeft size={16} />
+                    <span>Handoff (передать)</span>
+                  </button>
+                )}
+                {onCycleSleepTimer && (
+                  <button
+                    type="button"
+                    className="fs-more-item"
+                    onClick={() => {
+                      onCycleSleepTimer();
+                    }}
+                  >
+                    <Moon size={16} />
+                    <span>{sleepRemainMin ? `Таймер сна: ${sleepRemainMin} мин` : 'Таймер сна'}</span>
+                  </button>
+                )}
+                {onOpenPostcard && (
+                  <button
+                    type="button"
+                    className="fs-more-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onClose();
+                      onOpenPostcard(currentTrack);
+                    }}
+                  >
+                    <Sparkles size={16} />
+                    <span>Музыкальная открытка</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {showQueue ? (
           <div className="fs-queue-panel">
-            <div className="fs-queue-head">
-              <span>Далее в очереди</span>
-              <span>{tracks.length} трек.</span>
+            {/* Currently Playing Compact Banner */}
+            <div className="fs-queue-now">
+              <div
+                className="fs-queue-cover"
+                style={{ background: cUrl ? `url(${cUrl}) center/cover` : currentTrack.coverGradient }}
+              >
+                {!cUrl && <Music2 size={15} color="rgba(255,255,255,0.85)" />}
+              </div>
+              <div className="fs-queue-meta">
+                <div className="fs-queue-title">{currentTrack.title}</div>
+                <div className="fs-queue-artist">Сейчас играет • {currentTrack.artist}</div>
+              </div>
+              <button type="button" className="fs-queue-play-mini" onClick={onTogglePlay} aria-label="Play / Pause">
+                {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+              </button>
             </div>
+
             <div className="fs-queue-list">
+              {/* Section 1: Play Next Priority Queue (reorderable & removable!) */}
+              {playNextQueue.length > 0 && (
+                <>
+                  <div className="fs-queue-section-label">
+                    <span>Играть следующим ({playNextQueue.length})</span>
+                  </div>
+                  {playNextQueue.map((t, idx) => {
+                    const thumbUrl = loadCovers ? covers[t.hash] : undefined;
+                    return (
+                      <div key={`pn-${t.hash}-${idx}`} className="fs-queue-row priority">
+                        <button
+                          type="button"
+                          className="fs-queue-row-main"
+                          onClick={() => {
+                            onRemovePlayNext?.(idx);
+                            onSelectTrack(t);
+                          }}
+                        >
+                          <div
+                            className="fs-queue-cover"
+                            style={{ background: thumbUrl ? `url(${thumbUrl}) center/cover` : t.coverGradient }}
+                          >
+                            {!thumbUrl && <Music2 size={15} color="rgba(255,255,255,0.8)" />}
+                          </div>
+                          <div className="fs-queue-meta">
+                            <div className="fs-queue-title">{t.title}</div>
+                            <div className="fs-queue-artist">{t.artist}</div>
+                          </div>
+                        </button>
+                        <div className="fs-queue-ctrls">
+                          <button
+                            type="button"
+                            className="fs-q-btn"
+                            disabled={idx === 0}
+                            onClick={() => onMovePlayNext?.(idx, -1)}
+                            title="Выше"
+                            aria-label="Выше"
+                          >
+                            <ArrowUp size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="fs-q-btn"
+                            disabled={idx === playNextQueue.length - 1}
+                            onClick={() => onMovePlayNext?.(idx, 1)}
+                            title="Ниже"
+                            aria-label="Ниже"
+                          >
+                            <ArrowDown size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="fs-q-btn danger"
+                            onClick={() => onRemovePlayNext?.(idx)}
+                            title="Убрать из очереди"
+                            aria-label="Убрать"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
+              {/* Section 2: Upcoming Tracks (tap to play or bump to Play Next) */}
+              <div className="fs-queue-section-label">
+                <span>Далее по списку</span>
+                <span>{tracks.length} трек.</span>
+              </div>
               {upcomingTracks.map((t) => {
-                const active = t.hash === currentTrack.hash;
                 const thumbUrl = loadCovers ? covers[t.hash] : undefined;
                 return (
-                  <button
-                    key={t.hash}
-                    type="button"
-                    className={`fs-queue-row ${active ? 'active' : ''}`}
-                    onClick={() => {
-                      onSelectTrack(t);
-                      setShowQueue(false);
-                    }}
-                  >
-                    <div
-                      className="fs-queue-cover"
-                      style={{ background: thumbUrl ? `url(${thumbUrl}) center/cover` : t.coverGradient }}
+                  <div key={t.hash} className="fs-queue-row">
+                    <button
+                      type="button"
+                      className="fs-queue-row-main"
+                      onClick={() => {
+                        onSelectTrack(t);
+                      }}
                     >
-                      {!thumbUrl && <Music2 size={15} color="rgba(255,255,255,0.8)" />}
+                      <div
+                        className="fs-queue-cover"
+                        style={{ background: thumbUrl ? `url(${thumbUrl}) center/cover` : t.coverGradient }}
+                      >
+                        {!thumbUrl && <Music2 size={15} color="rgba(255,255,255,0.8)" />}
+                      </div>
+                      <div className="fs-queue-meta">
+                        <div className="fs-queue-title">{t.title}</div>
+                        <div className="fs-queue-artist">{t.artist}</div>
+                      </div>
+                    </button>
+                    <div className="fs-queue-ctrls">
+                      {onQueuePlayNext && (
+                        <button
+                          type="button"
+                          className="fs-q-btn"
+                          onClick={() => onQueuePlayNext(t)}
+                          title="Играть следующим"
+                          aria-label="Играть следующим"
+                        >
+                          <ListPlus size={15} />
+                        </button>
+                      )}
+                      <span className="fs-queue-dur">{fmt(t.duration)}</span>
                     </div>
-                    <div className="fs-queue-meta">
-                      <div className="fs-queue-title">{t.title}</div>
-                      <div className="fs-queue-artist">{t.artist}</div>
-                    </div>
-                    <span className="fs-queue-dur">{fmt(t.duration)}</span>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -367,6 +583,44 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
             </div>
           </>
         )}
+
+        {/* Bottom Utility Dock (easy 1-thumb reach for Lyrics, Queue, and Rooms) */}
+        <div className="fs-bottom-dock">
+          {onOpenLyrics && (
+            <button
+              type="button"
+              className="fs-dock-pill"
+              onClick={() => {
+                onClose();
+                onOpenLyrics();
+              }}
+            >
+              <FileText size={16} />
+              <span>Текст</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`fs-dock-pill ${showQueue ? 'active' : ''}`}
+            onClick={() => setShowQueue((v) => !v)}
+          >
+            <ListMusic size={16} />
+            <span>Очередь{playNextQueue.length > 0 ? ` (${playNextQueue.length})` : ''}</span>
+          </button>
+          {onOpenRooms && (
+            <button
+              type="button"
+              className="fs-dock-pill"
+              onClick={() => {
+                onClose();
+                onOpenRooms();
+              }}
+            >
+              <Users size={16} />
+              <span>Комната</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
