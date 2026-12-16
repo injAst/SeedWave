@@ -589,6 +589,26 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void shareText(final String title, final String text) {
+            if (text == null || text.trim().isEmpty()) return;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                        sendIntent.setType("text/plain");
+                        if (title != null && !title.trim().isEmpty()) {
+                            sendIntent.putExtra(Intent.EXTRA_SUBJECT, title);
+                        }
+                        sendIntent.putExtra(Intent.EXTRA_TEXT, text);
+                        Intent chooser = Intent.createChooser(sendIntent, "Поделиться треком");
+                        startActivity(chooser);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void requestOverlayPermission() {
             runOnUiThread(new Runnable() {
                 @Override

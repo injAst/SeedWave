@@ -3688,26 +3688,65 @@ export default function App() {
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('track') : null
   );
 
+  const copyTextSilently = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // fallback below (needed on plain HTTP LAN URLs)
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const handleShareTrack = useCallback(
     async (tr: SwarmTrack) => {
       const url = `${window.location.origin}/?track=${encodeURIComponent(tr.hash)}`;
       const label = `${tr.artist} — ${tr.title}`;
-      try {
-        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && isMobileDevice) {
+      const shareBody = `Послушай в SeedWave: ${label}\n${url}`;
+
+      // 1. Always auto-copy link to clipboard immediately (works on HTTP & HTTPS!)
+      const copied = await copyTextSilently(url);
+
+      // 2. On Android APK: open native Android Share Sheet (Telegram, WhatsApp, VK, etc.)
+      const nativeBridge = (window as any).SeedWaveAndroid;
+      if (nativeBridge && typeof nativeBridge.shareText === 'function') {
+        nativeBridge.shareText(label, shareBody);
+        if (copied) showToast(`🔗 Ссылка скопирована`);
+        return;
+      }
+
+      // 3. On Mobile Browser (HTTPS): open OS native Share Sheet
+      if (isMobileDevice && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
           await navigator.share({ title: label, text: `Послушай в SeedWave: ${label}`, url });
           return;
+        } catch (err: any) {
+          if (err?.name === 'AbortError') return;
         }
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
       }
-      try {
-        await navigator.clipboard.writeText(url);
-        showToast(`🔗 Ссылка на «${label}» скопирована`);
-      } catch {
-        window.prompt('Ссылка на трек:', url);
-      }
+
+      // 4. Desktop & HTTP fallback: link is already copied automatically!
+      showToast(copied ? `🔗 Ссылка на «${label}» скопирована` : `🔗 ${url}`);
     },
-    [isMobileDevice, showToast]
+    [isMobileDevice, copyTextSilently, showToast]
   );
 
   useEffect(() => {
