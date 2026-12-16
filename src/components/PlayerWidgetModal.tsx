@@ -682,74 +682,14 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                   className="fs-icon-bare"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setMenuOpen((v) => !v);
+                    setDeviceSheetOpen(false);
+                    setMenuOpen(true);
                   }}
                   title="Ещё"
                   aria-label="Ещё"
                 >
                   <MoreVertical size={20} />
                 </button>
-
-                {menuOpen && (
-                  <div className="fs-more-menu" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="fs-more-item"
-                      onClick={() => {
-                        onToggleShuffle();
-                        setMenuOpen(false);
-                      }}
-                    >
-                      <Shuffle size={16} color={shuffle ? '#ff5c1a' : undefined} />
-                      <span>{shuffle ? 'Перемешивание: Вкл' : 'Перемешать'}</span>
-                    </button>
-                    {onOpenRooms && (
-                      <button
-                        type="button"
-                        className="fs-more-item"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onClose();
-                          onOpenRooms();
-                        }}
-                      >
-                        <Users size={16} />
-                        <span>Слушать в комнате</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="fs-more-item"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setDeviceSheetOpen(true);
-                      }}
-                    >
-                      <ArrowRightLeft size={16} />
-                      <span>Выбрать устройство</span>
-                    </button>
-                    {onCycleSleepTimer && (
-                      <button type="button" className="fs-more-item" onClick={() => onCycleSleepTimer()}>
-                        <Moon size={16} />
-                        <span>{sleepRemainMin ? `Таймер сна: ${sleepRemainMin} мин` : 'Таймер сна'}</span>
-                      </button>
-                    )}
-                    {onOpenPostcard && (
-                      <button
-                        type="button"
-                        className="fs-more-item"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onClose();
-                          onOpenPostcard(currentTrack);
-                        }}
-                      >
-                        <Sparkles size={16} />
-                        <span>Музыкальная открытка</span>
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
             </div>
 
@@ -895,6 +835,152 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               </button>
             )}
           </>
+        )}
+
+        {/* 3-DOT ACTIONS BOTTOM SHEET (matches Yandex Music bottom sheet!) */}
+        {menuOpen && (
+          <div className="fs-device-overlay" onClick={() => setMenuOpen(false)}>
+            <div className="fs-actions-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="fs-device-handle" />
+
+              {/* Track summary header */}
+              <div className="fs-actions-header">
+                <div
+                  className="fs-actions-cover"
+                  style={{ background: cUrl ? `url(${cUrl}) center/cover` : currentTrack.coverGradient }}
+                >
+                  {!cUrl && <Music2 size={22} color="rgba(255,255,255,0.85)" />}
+                </div>
+                <div className="fs-actions-meta">
+                  <div className="fs-actions-title">{currentTrack.title}</div>
+                  <div className="fs-actions-sub">
+                    {currentTrack.artist} • {fmt(totalDur)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Wave by track banner */}
+              {onStartTrackWave && (
+                <button
+                  type="button"
+                  className="fs-wave-banner"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onStartTrackWave(currentTrack);
+                  }}
+                >
+                  <span className="fs-wave-banner-kicker">Моя волна по треку</span>
+                  <span className="fs-wave-banner-title">
+                    <Play size={13} fill="currentColor" /> {currentTrack.title}
+                  </span>
+                </button>
+              )}
+
+              {/* 3 Circular Quick Actions */}
+              <div className="fs-quick-circles">
+                <button
+                  type="button"
+                  className={`fs-quick-circle-item ${isLiked ? 'active' : ''}`}
+                  onClick={() => onToggleFavorite(currentTrack.hash)}
+                >
+                  <span className="fs-quick-circle-bg">
+                    <Heart size={22} fill={isLiked ? 'currentColor' : 'none'} />
+                  </span>
+                  <span>Нравится</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="fs-quick-circle-item"
+                  onClick={() => {
+                    onQueuePlayNext?.(currentTrack);
+                    setMenuOpen(false);
+                  }}
+                >
+                  <span className="fs-quick-circle-bg">
+                    <ListPlus size={22} />
+                  </span>
+                  <span>В очередь</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`fs-quick-circle-item ${shuffle ? 'active' : ''}`}
+                  onClick={() => onToggleShuffle()}
+                >
+                  <span className="fs-quick-circle-bg">
+                    <Shuffle size={21} />
+                  </span>
+                  <span>{shuffle ? 'Вперемешку' : 'Перемешать'}</span>
+                </button>
+              </div>
+
+              {/* Action rows */}
+              <div className="fs-sheet-rows">
+                {onOpenPostcard && (
+                  <button
+                    type="button"
+                    className="fs-sheet-row"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onClose();
+                      onOpenPostcard(currentTrack);
+                    }}
+                  >
+                    <Share size={19} />
+                    <span>Поделиться открыткой</span>
+                  </button>
+                )}
+                {onOpenRooms && (
+                  <button
+                    type="button"
+                    className="fs-sheet-row"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onClose();
+                      onOpenRooms();
+                    }}
+                  >
+                    <Users size={19} />
+                    <span>Слушать в комнате</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setDeviceSheetOpen(true);
+                  }}
+                >
+                  <DeviceGlyph type={headerDeviceType} size={19} />
+                  <span>Слушать на устройстве</span>
+                </button>
+                {onCycleSleepTimer && (
+                  <button type="button" className="fs-sheet-row" onClick={() => onCycleSleepTimer()}>
+                    <Moon size={19} />
+                    <span>{sleepRemainMin ? `Таймер сна: ${sleepRemainMin} мин` : 'Таймер сна'}</span>
+                  </button>
+                )}
+
+                <div className="fs-sheet-divider" />
+
+                {onDislike && (
+                  <button
+                    type="button"
+                    className="fs-sheet-row muted"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDislike(currentTrack.hash);
+                    }}
+                  >
+                    <HeartOff size={19} />
+                    <span>Не нравится</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
         {/* DEVICE PICKER BOTTOM SHEET (Yandex-Music style «Выберите устройство»!) */}

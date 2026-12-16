@@ -6110,3 +6110,137 @@ body.tv-mode .swarm-grid {
 .fs-device-footer-btn:hover {
   background: #28282c;
 }
+
+/* 3-Dot Actions Bottom Sheet inside Full-Screen Player */
+.fs-actions-sheet {
+  width: 100%;
+  background: #141416;
+  border-top-left-radius: 22px;
+  border-top-right-radius: 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 10px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 86vh;
+  overflow-y: auto;
+  animation: fsSheetUp 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fs-actions-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.fs-actions-cover {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.fs-actions-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.fs-actions-title {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fs-actions-sub {
+  margin-top: 3px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fs-quick-circles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 2px 6px;
+}
+
+.fs-quick-circle-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fs-quick-circle-bg {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #232327;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  transition: background 0.15s ease, transform 0.12s ease, color 0.15s ease;
+}
+
+.fs-quick-circle-item:active .fs-quick-circle-bg {
+  transform: scale(0.92);
+}
+
+.fs-quick-circle-item.active .fs-quick-circle-bg {
+  background: rgba(255, 92, 26, 0.26);
+  color: #ff6a2b;
+}
+
+.fs-sheet-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fs-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  width: 100%;
+  padding: 13px 6px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.fs-sheet-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.fs-sheet-row.muted {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.fs-sheet-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.07);
+  margin: 6px 0;
+}
