@@ -1879,6 +1879,32 @@ export default function App() {
           audioRef.current?.pause();
           setIsPlaying(false);
         }
+      } else if (currentTrackRef.current?.hash === hash) {
+        // Immediately stop the disliked track and advance to the next non-disliked track
+        const list = activeQueueRef.current && activeQueueRef.current.length > 0 ? activeQueueRef.current : tracksRef.current;
+        const dislikedLookup = new Set(nextDisliked);
+        const curIdx = list.findIndex((t) => t.hash === hash);
+        let nextPick: SwarmTrack | undefined;
+        if (playNextQueueRef.current.length > 0) {
+          const [qFirst, ...qRest] = playNextQueueRef.current;
+          playNextQueueRef.current = qRest;
+          setPlayNextQueue(qRest);
+          nextPick = qFirst;
+        } else if (list.length > 1) {
+          for (let step = 1; step < list.length; step++) {
+            const cand = list[(Math.max(0, curIdx) + step) % list.length];
+            if (cand && cand.hash !== hash && !dislikedLookup.has(cand.hash)) {
+              nextPick = cand;
+              break;
+            }
+          }
+        }
+        if (nextPick) {
+          playTrack(nextPick);
+        } else {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+        }
       }
     },
     [dislikedHashes, favoriteHashes, playTrack, recentHashes, requireAuth, showToast, waveCharacter]
@@ -9844,6 +9870,12 @@ export default function App() {
             setTab('postcards');
           }}
           onCycleSleepTimer={cycleSleepTimer}
+          onStartTrackWave={(tr) => {
+            setIsWaveActive(true);
+            setPlayerOpen(false);
+            setTab('wave');
+            playTrack(tr, { keepWave: true });
+          }}
           onClose={() => setPlayerOpen(false)}
         />
       )}
