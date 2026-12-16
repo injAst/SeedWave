@@ -1364,7 +1364,6 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
-  const glowRef = useRef<HTMLDivElement | null>(null);
   const cfTouchStartX = useRef<number | null>(null);
 
   const tracksRef = useRef<SwarmTrack[]>([]);
@@ -1506,17 +1505,6 @@ export default function App() {
   );
 
   // Cursor glow tracking on desktop when 3D animations enabled
-  useEffect(() => {
-    if (!settings.enable3DAnimations) return;
-    const onMove = (e: MouseEvent) => {
-      if (glowRef.current) {
-        glowRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
-      }
-    };
-    window.addEventListener('mousemove', onMove, { passive: true });
-    return () => window.removeEventListener('mousemove', onMove);
-  }, [settings.enable3DAnimations]);
-
   // Background battery-saver mode: pause animations & UI timers when tab/app is hidden
   useEffect(() => {
     const onVis = () => setIsPageHidden(document.hidden);
@@ -3845,7 +3833,6 @@ export default function App() {
     <div className={`app-shell ${shellThemeClass}${isPageHidden ? ' app-bg-paused' : ''}`} style={shellInlineStyle}>
       <Suspense fallback={null}>
       {settings.enable3DAnimations && <div className="film-grain" aria-hidden="true" />}
-      {settings.enable3DAnimations && <div ref={glowRef} className="cursor-glow" aria-hidden="true" />}
 
       {/* Permanent Dual Audio Decks (Deck A + Deck B) for true zero-cut overlapping Crossfade */}
       <audio

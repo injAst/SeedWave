@@ -777,24 +777,7 @@ html, body, #root {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-.cursor-glow {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 300px;
-  height: 300px;
-  margin: -150px 0 0 -150px;
-  border-radius: 50%;
-  z-index: 40;
-  pointer-events: none;
-  mix-blend-mode: screen;
-  opacity: 0.34;
-  background: radial-gradient(circle, rgba(255, 107, 26, 0.45), rgba(229, 56, 59, 0.14) 45%, transparent 70%);
-  will-change: transform;
-}
-
 @media (pointer: coarse) {
-  .cursor-glow,
   .vivid-volume-box {
     display: none;
   }
@@ -4091,7 +4074,6 @@ body.tv-mode *::after {
   animation-duration: 0.01ms !important;
 }
 
-body.tv-mode .cursor-glow,
 body.tv-mode .ambient-backdrop,
 body.tv-mode .rightbar,
 body.tv-mode .sidebar,
