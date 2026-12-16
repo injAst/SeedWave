@@ -232,6 +232,8 @@ export default function App() {
   const lastReportedSecRef = useRef(-1);
   const lastReportedDurRef = useRef(0);
   const [isPageHidden, setIsPageHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
+  const miniSwipeRef = useRef<{ x: number; y: number; swiped: boolean }>({ x: 0, y: 0, swiped: false });
+  const [miniSwipeDx, setMiniSwipeDx] = useState(0);
   const [swarmLimit, setSwarmLimit] = useState(() => (typeof window !== 'undefined' && window.innerWidth <= 900 ? 36 : 60));
   const [seedsLimit, setSeedsLimit] = useState(60);
   const [likesLimit, setLikesLimit] = useState(80);
@@ -9504,12 +9506,42 @@ export default function App() {
           </div>
         </footer>
 
-        {/* SLEEK YANDEX-STYLE MOBILE MINI-PLAYER (shown on mobile on all tabs except My Wave) */}
+        {/* SLEEK YANDEX-STYLE MOBILE MINI-PLAYER (shown on mobile on all tabs except My Wave; supports swipe left/right!) */}
         <div
           className="mobile-mini-player"
           role="button"
           tabIndex={0}
+          onTouchStart={(e) => {
+            miniSwipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, swiped: false };
+          }}
+          onTouchMove={(e) => {
+            const dx = e.touches[0].clientX - miniSwipeRef.current.x;
+            const dy = e.touches[0].clientY - miniSwipeRef.current.y;
+            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+              miniSwipeRef.current.swiped = true;
+              setMiniSwipeDx(Math.max(-72, Math.min(72, dx * 0.55)));
+            }
+          }}
+          onTouchEnd={(e) => {
+            const dx = e.changedTouches[0].clientX - miniSwipeRef.current.x;
+            const wasSwiped = miniSwipeRef.current.swiped;
+            setMiniSwipeDx(0);
+            if (wasSwiped && Math.abs(dx) >= 42) {
+              if (dx < 0) playAdjacent(1);
+              else playAdjacent(-1);
+            }
+            if (wasSwiped) {
+              window.setTimeout(() => {
+                miniSwipeRef.current.swiped = false;
+              }, 80);
+            }
+          }}
+          onTouchCancel={() => {
+            miniSwipeRef.current.swiped = false;
+            setMiniSwipeDx(0);
+          }}
           onClick={() => {
+            if (miniSwipeRef.current.swiped) return;
             if (currentTrack) setPlayerOpen(true);
             else setTab('wave');
           }}
@@ -9522,18 +9554,26 @@ export default function App() {
           }}
         >
           <div
-            className="mobile-mini-cover"
+            className="mobile-mini-swipe-track"
             style={{
-              background: currentCoverUrl
-                ? `url(${currentCoverUrl}) center/cover`
-                : currentTrack?.coverGradient || 'var(--gradient)',
+              transform: miniSwipeDx ? `translate3d(${miniSwipeDx}px, 0, 0)` : undefined,
+              transition: miniSwipeDx ? 'none' : 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           >
-            {!currentCoverUrl && <Music2 size={18} color="rgba(255,255,255,0.85)" />}
-          </div>
-          <div className="mobile-mini-meta">
-            <div className="mobile-mini-title">{currentTrack?.title || 'Моя волна'}</div>
-            <div className="mobile-mini-artist">{currentTrack?.artist || 'Нажми, чтобы включить'}</div>
+            <div
+              className="mobile-mini-cover"
+              style={{
+                background: currentCoverUrl
+                  ? `url(${currentCoverUrl}) center/cover`
+                  : currentTrack?.coverGradient || 'var(--gradient)',
+              }}
+            >
+              {!currentCoverUrl && <Music2 size={18} color="rgba(255,255,255,0.85)" />}
+            </div>
+            <div className="mobile-mini-meta">
+              <div className="mobile-mini-title">{currentTrack?.title || 'Моя волна'}</div>
+              <div className="mobile-mini-artist">{currentTrack?.artist || 'Нажми, чтобы включить'}</div>
+            </div>
           </div>
           <div className="mobile-mini-btns" onClick={(e) => e.stopPropagation()}>
             {currentTrack && (
@@ -9779,6 +9819,7 @@ export default function App() {
           isLiked={currentTrack ? favoriteHashes.has(currentTrack.hash) : false}
           covers={trackCovers}
           loadCovers={settings.loadCovers}
+          ambientColors={ambientColors}
           onTogglePlay={togglePlay}
           onPrev={() => playAdjacent(-1)}
           onNext={() => playAdjacent(1)}
@@ -9787,6 +9828,7 @@ export default function App() {
           onToggleShuffle={() => setShuffle(!shuffle)}
           onCycleRepeat={() => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))}
           onToggleFavorite={handleToggleFavorite}
+          onDislike={handleDislikeTrack}
           onSelectTrack={(t) => playTrack(t)}
           onClose={() => setPlayerOpen(false)}
         />
