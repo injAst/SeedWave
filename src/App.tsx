@@ -4017,19 +4017,6 @@ export default function App() {
             </button>
 
             <button
-              className={`ym-nav-btn ${tab === 'discover' && !normalizedQuery ? 'active' : ''}`}
-              onClick={() => {
-                setGlobalSearch('');
-                setDesktopSearchOpen(false);
-                setTab('discover');
-              }}
-              title="Рой"
-            >
-              <Disc3 size={18} />
-              {!navCollapsed && <span>Рой</span>}
-            </button>
-
-            <button
               className={`ym-fav-card ${(tab === 'favorites' || tab === 'playlists' || tab === 'artists') && !normalizedQuery ? 'active' : ''}`}
               onClick={() => {
                 setGlobalSearch('');
@@ -9820,17 +9807,6 @@ export default function App() {
         >
           <SeedWaveLogo size={19} plain />
           <span>Волна</span>
-        </button>
-        <button
-          className={`mobile-nav-btn ${tab === 'discover' && !isSearchPageOpen ? 'active' : ''}`}
-          onClick={() => {
-            setGlobalSearch('');
-            setDesktopSearchOpen(false);
-            setTab('discover');
-          }}
-        >
-          <Disc3 size={19} />
-          <span>Рой</span>
         </button>
         <button
           className={`mobile-nav-btn ${(tab === 'favorites' || tab === 'playlists' || tab === 'artists') && !isSearchPageOpen ? 'active' : ''}`}
