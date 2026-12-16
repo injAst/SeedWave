@@ -15,6 +15,8 @@ interface LyricsPayload {
 interface LyricsPanelProps {
   track: SwarmTrack | null;
   currentTime: number;
+  duration?: number;
+  getAudioTime?: () => number;
   mode?: 'overlay' | 'tv';
   onSeek?: (sec: number) => void;
   onClose?: () => void;
@@ -22,23 +24,64 @@ interface LyricsPanelProps {
 
 const memLyricsCache = new Map<string, LyricsPayload>();
 
+function loadLyricOffset(hash?: string): number {
+  if (!hash) return 0;
+  try {
+    const raw = localStorage.getItem('seedwave_lyric_offsets');
+    const map = raw ? JSON.parse(raw) : {};
+    return Number(map[hash]) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveLyricOffset(hash: string, offset: number): void {
+  try {
+    const raw = localStorage.getItem('seedwave_lyric_offsets');
+    const map = raw ? JSON.parse(raw) : {};
+    map[hash] = Number(offset.toFixed(2));
+    localStorage.setItem('seedwave_lyric_offsets', JSON.stringify(map));
+  } catch {}
+}
+
 export const LyricsPanel: React.FC<LyricsPanelProps> = ({
   track,
   currentTime,
+  duration = 0,
+  getAudioTime,
   mode = 'overlay',
   onSeek,
   onClose,
 }) => {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<LyricsPayload | null>(null);
+  const [preciseTime, setPreciseTime] = useState(currentTime);
+  const [syncOffset, setSyncOffset] = useState(() => loadLyricOffset(track?.hash));
   const activeLineRef = useRef<HTMLButtonElement | HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setSyncOffset(loadLyricOffset(track?.hash));
+  }, [track?.hash]);
+
+  // High-precision 60ms lyric clock (reads exact hardware audio.currentTime for ±30ms sync!)
+  useEffect(() => {
+    if (!getAudioTime) {
+      setPreciseTime(currentTime);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setPreciseTime(getAudioTime());
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [getAudioTime, currentTime]);
 
   useEffect(() => {
     if (!track) {
       setData(null);
       return;
     }
-    const key = `${track.artist}::${track.title}`;
+    const dur = Math.round(duration || track.duration || 0);
+    const key = `${track.artist}::${track.title}::${dur}`;
     const cached = memLyricsCache.get(key);
     if (cached) {
       setData(cached);
@@ -48,7 +91,7 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
     setLoading(true);
     setData(null);
     fetch(
-      `/api/lyrics?artist=${encodeURIComponent(track.artist || '')}&title=${encodeURIComponent(track.title || '')}`
+      `/api/lyrics?artist=${encodeURIComponent(track.artist || '')}&title=${encodeURIComponent(track.title || '')}&duration=${dur}`
     )
       .then((r) => (r.ok ? r.json() : { synced: [], plain: null }))
       .then((res: LyricsPayload) => {
@@ -73,13 +116,23 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
 
   const activeIdx = useMemo(() => {
     if (!data?.synced?.length) return -1;
+    const t = preciseTime + syncOffset + 0.08;
     let idx = -1;
     for (let i = 0; i < data.synced.length; i++) {
-      if (data.synced[i].time <= currentTime + 0.35) idx = i;
+      if (data.synced[i].time <= t) idx = i;
       else break;
     }
     return idx;
-  }, [data, currentTime]);
+  }, [data, preciseTime, syncOffset]);
+
+  const nudgeOffset = (delta: number) => {
+    if (!track) return;
+    setSyncOffset((prev) => {
+      const next = Number((prev + delta).toFixed(2));
+      saveLyricOffset(track.hash, next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (activeIdx >= 0 && activeLineRef.current) {
@@ -139,11 +192,23 @@ export const LyricsPanel: React.FC<LyricsPanelProps> = ({
             </div>
             {track && <div className="lyrics-track-artist">{track.artist}</div>}
           </div>
-          {onClose && (
-            <button className="icon-btn" onClick={onClose} title="Закрыть">
-              <X size={16} />
-            </button>
-          )}
+          <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+            {data && data.synced.length > 0 && (
+              <>
+                <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={() => nudgeOffset(-0.5)} title="Текст раньше">
+                  −0.5с
+                </button>
+                <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={() => nudgeOffset(0.5)} title="Текст позже">
+                  +0.5с
+                </button>
+              </>
+            )}
+            {onClose && (
+              <button className="icon-btn" onClick={onClose} title="Закрыть">
+                <X size={16} />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="lyrics-body">

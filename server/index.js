@@ -1204,15 +1204,30 @@ function saveLyricsCache() {
 function parseLrc(lrcText) {
   if (!lrcText || typeof lrcText !== 'string') return [];
   const lines = [];
+  let offsetSec = 0;
   for (const raw of lrcText.split(/\r?\n/)) {
-    const m = raw.match(/^\s*\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/);
-    if (!m) continue;
-    const min = parseInt(m[1], 10) || 0;
-    const sec = parseInt(m[2], 10) || 0;
-    const msStr = (m[3] || '0').padEnd(3, '0').slice(0, 3);
-    const ms = parseInt(msStr, 10) || 0;
-    const text = (m[4] || '').trim();
-    if (text) lines.push({ time: min * 60 + sec + ms / 1000, text });
+    const offMatch = raw.match(/^\s*\[offset:\s*([+-]?\d+)\s*\]/i);
+    if (offMatch) {
+      offsetSec = (parseInt(offMatch[1], 10) || 0) / 1000;
+      continue;
+    }
+    // Support multi-timestamp LRC lines like "[00:45.10][01:32.40]Chorus"
+    const tagRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    const timestamps = [];
+    let m;
+    while ((m = tagRegex.exec(raw)) !== null) {
+      const min = parseInt(m[1], 10) || 0;
+      const sec = parseInt(m[2], 10) || 0;
+      const msStr = (m[3] || '0').padEnd(3, '0').slice(0, 3);
+      const ms = parseInt(msStr, 10) || 0;
+      timestamps.push(Math.max(0, min * 60 + sec + ms / 1000 - offsetSec));
+    }
+    if (timestamps.length === 0) continue;
+    const text = raw.replace(tagRegex, '').trim();
+    if (!text) continue;
+    for (const time of timestamps) {
+      lines.push({ time, text });
+    }
   }
   return lines.sort((a, b) => a.time - b.time);
 }
@@ -1220,10 +1235,12 @@ function parseLrc(lrcText) {
 app.get('/api/lyrics', async (req, res) => {
   const artist = String(req.query.artist || '').trim();
   const title = String(req.query.title || '').trim();
+  const duration = Math.round(Number(req.query.duration) || 0);
   if (!title) return res.json({ synced: [], plain: null });
 
   const cleanTitle = title.replace(/\s*[\(\[].*?[\)\]]\s*/g, ' ').replace(/\s+/g, ' ').trim();
-  const cacheKey = `${artist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
+  const durBucket = duration > 0 ? Math.round(duration / 3) * 3 : 0;
+  const cacheKey = `v2::${artist.toLowerCase()}::${cleanTitle.toLowerCase()}::${durBucket}`;
   if (lyricsCache[cacheKey]) {
     return res.json(lyricsCache[cacheKey]);
   }
@@ -1233,22 +1250,37 @@ app.get('/api/lyrics', async (req, res) => {
     const timer = setTimeout(() => controller.abort(), 5000);
     let data = null;
 
-    // 1. Exact match via LRCLIB
-    const u1 = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(cleanTitle)}`;
+    // 1. Exact match via LRCLIB WITH duration so we get the exact album/single timing!
+    const durParam = duration > 0 ? `&duration=${duration}` : '';
+    const u1 = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(cleanTitle)}${durParam}`;
     const r1 = await fetch(u1, { signal: controller.signal, headers: { 'User-Agent': 'SeedWave/2.0' } }).catch(() => null);
     if (r1 && r1.ok) {
-      data = await r1.json().catch(() => null);
+      const exact = await r1.json().catch(() => null);
+      if (exact && (exact.syncedLyrics || exact.plainLyrics)) {
+        const diff = duration > 0 && exact.duration ? Math.abs(exact.duration - duration) : 0;
+        if (diff <= 8 || !duration) data = exact;
+      }
     }
 
-    // 2. Fallback fuzzy search via LRCLIB
-    if (!data || (!data.syncedLyrics && !data.plainLyrics)) {
+    // 2. Fallback fuzzy search — pick the synced version with the CLOSEST duration!
+    if (!data || !data.syncedLyrics) {
       const q = `${artist} ${cleanTitle}`.trim();
       const u2 = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`;
       const r2 = await fetch(u2, { signal: controller.signal, headers: { 'User-Agent': 'SeedWave/2.0' } }).catch(() => null);
       if (r2 && r2.ok) {
         const arr = await r2.json().catch(() => []);
         if (Array.isArray(arr) && arr.length > 0) {
-          data = arr.find((x) => x && x.syncedLyrics) || arr.find((x) => x && x.plainLyrics) || null;
+          const withSynced = arr.filter((x) => x && x.syncedLyrics);
+          if (withSynced.length > 0) {
+            if (duration > 0) {
+              withSynced.sort(
+                (a, b) => Math.abs((a.duration || 0) - duration) - Math.abs((b.duration || 0) - duration)
+              );
+            }
+            data = withSynced[0];
+          } else if (!data) {
+            data = arr.find((x) => x && x.plainLyrics) || null;
+          }
         }
       }
     }
@@ -1257,9 +1289,9 @@ app.get('/api/lyrics', async (req, res) => {
     const result = {
       synced: data?.syncedLyrics ? parseLrc(data.syncedLyrics) : [],
       plain: data?.plainLyrics ? String(data.plainLyrics).trim() : null,
+      matchedDuration: data?.duration || null,
     };
 
-    // Cache hits (and avoid hammering for misses during same session)
     if (result.synced.length > 0 || result.plain) {
       lyricsCache[cacheKey] = result;
       saveLyricsCache();

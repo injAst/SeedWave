@@ -4511,7 +4511,13 @@ export default function App() {
                       )}
 
                       {tvLyricsOpen && (
-                        <LyricsPanel track={currentTrack} currentTime={currentTime} mode="tv" />
+                        <LyricsPanel
+                          track={currentTrack}
+                          currentTime={currentTime}
+                          duration={duration}
+                          getAudioTime={() => audioRef.current?.currentTime ?? currentTime}
+                          mode="tv"
+                        />
                       )}
 
                       {!tvCinemaIdle && !tvLyricsOpen && (
@@ -4661,6 +4667,7 @@ export default function App() {
             }}
             onOpenHandoff={() => setTab('handoff')}
             lyricsMode={waveLyricsInline}
+            getAudioTime={() => audioRef.current?.currentTime ?? currentTime}
             onOpenLyrics={() => setWaveLyricsInline((v) => !v)}
             onOpenCarMode={() => setCarModeOpen(true)}
             onCycleSleepTimer={cycleSleepTimer}
@@ -8964,6 +8971,8 @@ export default function App() {
         <LyricsPanel
           track={currentTrack}
           currentTime={currentTime}
+          duration={duration}
+          getAudioTime={() => audioRef.current?.currentTime ?? currentTime}
           mode="overlay"
           onSeek={handleSeek}
           onClose={() => setLyricsOpen(false)}

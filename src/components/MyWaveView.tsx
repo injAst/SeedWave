@@ -63,6 +63,7 @@ interface MyWaveViewProps {
   onCreateRoom?: () => void;
   onOpenHandoff?: () => void;
   lyricsMode?: boolean;
+  getAudioTime?: () => number;
   onOpenLyrics?: () => void;
   onOpenCarMode?: () => void;
   onCycleSleepTimer?: () => void;
@@ -121,6 +122,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   onCreateRoom,
   onOpenHandoff,
   lyricsMode = false,
+  getAudioTime,
   onOpenLyrics,
   onOpenCarMode,
   onCycleSleepTimer,
@@ -142,6 +144,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     synced: Array<{ time: number; text: string }>;
     plain: string | null;
   }>({ loading: false, synced: [], plain: null });
+  const [lyricClock, setLyricClock] = useState(currentTime);
+  const [lyricOffset, setLyricOffset] = useState(0);
   const capsuleRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef(false);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
@@ -173,13 +177,42 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     return () => window.removeEventListener('click', onDocClick);
   }, [moreOpen]);
 
-  // Fetch synced/plain lyrics when inline Lyrics Mode is active on My Wave
+  // Load saved per-track lyric sync offset
+  useEffect(() => {
+    if (!currentTrack?.hash) {
+      setLyricOffset(0);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem('seedwave_lyric_offsets');
+      const map = raw ? JSON.parse(raw) : {};
+      setLyricOffset(Number(map[currentTrack.hash]) || 0);
+    } catch {
+      setLyricOffset(0);
+    }
+  }, [currentTrack?.hash]);
+
+  // High-precision 60ms lyric clock while inline Lyrics Mode is open (±30ms accuracy!)
+  useEffect(() => {
+    if (!lyricsMode) return;
+    if (!getAudioTime) {
+      setLyricClock(currentTime);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setLyricClock(getAudioTime());
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [lyricsMode, getAudioTime, currentTime]);
+
+  // Fetch synced/plain lyrics WITH exact track duration so we match the right version!
   useEffect(() => {
     if (!lyricsMode || !currentTrack) return;
     let alive = true;
+    const dur = Math.round(duration || currentTrack.duration || 0);
     setInlineLyrics({ loading: true, synced: [], plain: null });
     fetch(
-      `/api/lyrics?artist=${encodeURIComponent(currentTrack.artist || '')}&title=${encodeURIComponent(currentTrack.title || '')}`
+      `/api/lyrics?artist=${encodeURIComponent(currentTrack.artist || '')}&title=${encodeURIComponent(currentTrack.title || '')}&duration=${dur}`
     )
       .then((r) => (r.ok ? r.json() : { synced: [], plain: null }))
       .then((res) => {
@@ -196,17 +229,32 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     return () => {
       alive = false;
     };
-  }, [lyricsMode, currentTrack?.hash, currentTrack?.artist, currentTrack?.title]);
+  }, [lyricsMode, currentTrack?.hash, currentTrack?.artist, currentTrack?.title, duration]);
 
   const activeLyricIdx = useMemo(() => {
     if (!inlineLyrics.synced.length) return -1;
+    const t = lyricClock + lyricOffset + 0.08;
     let idx = -1;
     for (let i = 0; i < inlineLyrics.synced.length; i++) {
-      if (inlineLyrics.synced[i].time <= currentTime + 0.35) idx = i;
+      if (inlineLyrics.synced[i].time <= t) idx = i;
       else break;
     }
     return idx;
-  }, [inlineLyrics.synced, currentTime]);
+  }, [inlineLyrics.synced, lyricClock, lyricOffset]);
+
+  const nudgeInlineOffset = (delta: number) => {
+    if (!currentTrack?.hash) return;
+    setLyricOffset((prev) => {
+      const next = Number((prev + delta).toFixed(2));
+      try {
+        const raw = localStorage.getItem('seedwave_lyric_offsets');
+        const map = raw ? JSON.parse(raw) : {};
+        map[currentTrack.hash] = next;
+        localStorage.setItem('seedwave_lyric_offsets', JSON.stringify(map));
+      } catch {}
+      return next;
+    });
+  };
 
   const calcScrubSec = (clientX: number): number | null => {
     const el = capsuleRef.current;
@@ -674,13 +722,26 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                           <button
                             key={`${realIdx}-${line.time}`}
                             className={`wave-lyric-row ${isCur ? 'active' : isPast ? 'past' : 'next'}`}
-                            onClick={() => onSeek?.(line.time)}
+                            onClick={() => onSeek?.(Math.max(0, line.time - lyricOffset))}
                           >
                             {line.text}
                           </button>
                         );
                       });
                     })()}
+                    <div className="wave-lyric-sync-bar">
+                      <button className="wave-sync-pill" onClick={() => nudgeInlineOffset(-0.5)} title="Сдвинуть текст раньше">
+                        −0.5с
+                      </button>
+                      {lyricOffset !== 0 && (
+                        <button className="wave-sync-pill" onClick={() => nudgeInlineOffset(-lyricOffset)} title="Сбросить сдвиг">
+                          {lyricOffset > 0 ? `+${lyricOffset}с` : `${lyricOffset}с`}
+                        </button>
+                      )}
+                      <button className="wave-sync-pill" onClick={() => nudgeInlineOffset(0.5)} title="Сдвинуть текст позже">
+                        +0.5с
+                      </button>
+                    </div>
                   </div>
                 ) : inlineLyrics.plain ? (
                   <div className="wave-lyric-plain-scroll">{inlineLyrics.plain}</div>

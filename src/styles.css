@@ -4816,3 +4816,33 @@ body.tv-mode .swarm-grid {
   0% { opacity: 0; transform: translateY(-28px) scale(1.45); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+.wave-lyric-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0.42;
+  transition: opacity 0.2s ease;
+}
+
+.wave-inline-lyrics:hover .wave-lyric-sync-bar {
+  opacity: 0.92;
+}
+
+.wave-sync-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 14, 22, 0.52);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wave-sync-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
