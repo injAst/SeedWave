@@ -3449,6 +3449,14 @@ wss.on('connection', (ws) => {
         if (typeof msg.isPlaying === 'boolean') room.isPlaying = msg.isPlaying;
         if (typeof msg.position === 'number') room.position = msg.position;
         const trackChanged = prevTrackHash !== room.currentTrackHash;
+        if (trackChanged && Array.isArray(room.queue) && room.queue.length > 0) {
+          // Remove the track that just started playing (and the previous track if still listed) from the upcoming queue
+          room.queue = room.queue.filter((h) => h !== room.currentTrackHash && h !== prevTrackHash);
+          if (room.queueVotes) {
+            if (room.currentTrackHash) delete room.queueVotes[room.currentTrackHash];
+            if (prevTrackHash) delete room.queueVotes[prevTrackHash];
+          }
+        }
         const startingFresh = room.isPlaying && (trackChanged || !wasPlaying);
         // Coordinated 260ms future launch timestamp when >1 device is in the room so EVERY device hits beat #1 simultaneously!
         const leadMs = startingFresh && !msg.force && getRoomTotalMembers(room) > 1 ? 260 : 0;

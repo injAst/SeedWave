@@ -1880,6 +1880,14 @@ export default function App() {
 
   const playAdjacent = useCallback(
     (dir: 1 | -1) => {
+      if (dir === 1 && roomRef.current && roomRef.current.queue.length > 0) {
+        const nextHash = roomRef.current.queue.find((h) => h !== currentTrackRef.current?.hash);
+        const nextRoomTrack = nextHash ? tracksRef.current.find((t) => t.hash === nextHash) : undefined;
+        if (nextRoomTrack) {
+          playTrack(nextRoomTrack);
+          return;
+        }
+      }
       if (dir === 1 && playNextQueueRef.current.length > 0) {
         const [nextQueued, ...rest] = playNextQueueRef.current;
         playNextQueueRef.current = rest;
@@ -2665,7 +2673,8 @@ export default function App() {
         const isHost = !activeRoom.hostPeerId || activeRoom.hostPeerId === myPeerId;
         if (!isHost) return;
         if (activeRoom.queue.length > 0) {
-          const nextTrack = tracksRef.current.find((t) => t.hash === activeRoom.queue[0]);
+          const nextHash = activeRoom.queue.find((h) => h !== currentTrackRef.current?.hash);
+          const nextTrack = nextHash ? tracksRef.current.find((t) => t.hash === nextHash) : undefined;
           if (nextTrack) {
             playTrack(nextTrack);
             return;
