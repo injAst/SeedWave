@@ -7885,6 +7885,35 @@ export default function App() {
                       className="btn-secondary"
                       disabled={adminBusy}
                       onClick={async () => {
+                        setAdminBusy(true);
+                        try {
+                          const res = await fetch('/api/admin/scan-music-folder', {
+                            method: 'POST',
+                            headers: { Authorization: `Bearer ${authToken}` },
+                          });
+                          const d = await res.json();
+                          if (res.ok) {
+                            if ((d.newTracks || 0) > 0 || (d.newArtists || 0) > 0 || (d.updatedPhotos || 0) > 0) {
+                              showToast(
+                                `📥 Импорт Music: +${d.newTracks || 0} трек., +${d.newArtists || 0} арт., фото: ${d.updatedPhotos || 0}`
+                              );
+                            } else {
+                              showToast('✅ Папка Music актуальна — новых треков нет');
+                            }
+                            loadAdminOverview();
+                          }
+                        } finally {
+                          setAdminBusy(false);
+                        }
+                      }}
+                    >
+                      📥 Сканировать папку Music
+                    </button>
+
+                    <button
+                      className="btn-secondary"
+                      disabled={adminBusy}
+                      onClick={async () => {
                         try {
                           const res = await fetch('/api/admin/backup', {
                             headers: { Authorization: `Bearer ${authToken}` },

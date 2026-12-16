@@ -4284,10 +4284,488 @@ if (fs.existsSync(DIST_DIR)) {
   });
 }
 
+// ==================== AUTO-WATCH MUSIC FOLDER (C:\Users\...\Downloads\Music) ====================
+const MUSIC_WATCH_DIR =
+  process.env.SEEDWAVE_MUSIC_DIR ||
+  path.join(os.homedir(), 'Downloads', 'Music');
+const WATCH_AUDIO_RE = /\.(mp3|m4a|flac|wav|ogg|opus|aac|webm)$/i;
+const watchedFileSig = new Map(); // fullPath -> `${size}:${mtimeMs}`
+let musicScanRunning = false;
+let musicScanTimer = null;
+
+function getWatchMimeType(filename) {
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === '.m4a' || ext === '.mp4' || ext === '.aac') return 'audio/mp4';
+  if (ext === '.flac') return 'audio/flac';
+  if (ext === '.ogg' || ext === '.opus') return 'audio/ogg';
+  if (ext === '.wav') return 'audio/wav';
+  if (ext === '.webm') return 'audio/webm';
+  return 'audio/mpeg';
+}
+
+function estimateWatchDuration(buf, filename) {
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === '.mp3') {
+    let offset = 0;
+    if (buf.length > 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+      const size =
+        ((buf[6] & 0x7f) << 21) |
+        ((buf[7] & 0x7f) << 14) |
+        ((buf[8] & 0x7f) << 7) |
+        (buf[9] & 0x7f);
+      offset = 10 + size;
+    }
+    const bitratesV1L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+    const sampleRatesV1 = [44100, 48000, 32000, 0];
+    const limit = Math.min(buf.length - 4, offset + 16384);
+    for (let i = offset; i < limit; i++) {
+      if (buf[i] === 0xff && (buf[i + 1] & 0xe0) === 0xe0) {
+        const versionBits = (buf[i + 1] >> 3) & 0x03;
+        const layerBits = (buf[i + 1] >> 1) & 0x03;
+        const brIdx = (buf[i + 2] >> 4) & 0x0f;
+        const srIdx = (buf[i + 2] >> 2) & 0x03;
+        if (versionBits === 3 && layerBits === 1 && brIdx > 0 && brIdx < 15 && srIdx < 3) {
+          const kbps = bitratesV1L3[brIdx];
+          const sr = sampleRatesV1[srIdx];
+          for (const xOff of [i + 36, i + 21]) {
+            if (xOff + 12 < buf.length) {
+              const tag = buf.toString('ascii', xOff, xOff + 4);
+              if (tag === 'Xing' || tag === 'Info') {
+                const flags = buf.readUInt32BE(xOff + 4);
+                if (flags & 0x01) {
+                  const frames = buf.readUInt32BE(xOff + 8);
+                  if (frames > 0 && sr > 0) return Number(((frames * 1152) / sr).toFixed(2));
+                }
+              }
+            }
+          }
+          const audioBytes = Math.max(1, buf.length - i);
+          return Number(((audioBytes * 8) / (kbps * 1000)).toFixed(2));
+        }
+      }
+    }
+    return Number(((buf.length * 8) / (256 * 1000)).toFixed(2));
+  }
+  const kbps = ext === '.flac' ? 850 : ext === '.opus' || ext === '.ogg' ? 160 : 256;
+  return Math.max(15, Number(((buf.length * 8) / (kbps * 1000)).toFixed(2)));
+}
+
+function makeWatchPeaks(seedHex) {
+  const peaks = [];
+  for (let i = 0; i < 8; i++) {
+    const byte = parseInt(seedHex.slice((i * 4) % seedHex.length, ((i * 4) % seedHex.length) + 2), 16) || 120;
+    peaks.push(Math.round((0.22 + ((byte % 100) / 100) * 0.72) * 100) / 100);
+  }
+  return peaks;
+}
+
+function saveWatchMediaFile(buf, ext, prefix = 'cov') {
+  const cleanExt = ext.replace(/^\./, '').toLowerCase() === 'jpeg' ? 'jpg' : ext.replace(/^\./, '').toLowerCase();
+  const cHash = `${prefix}-${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)}`;
+  const filename = `${cHash}.${cleanExt}`;
+  const fullPath = path.join(MEDIA_DIR, filename);
+  if (!fs.existsSync(fullPath)) {
+    fs.writeFileSync(fullPath, buf);
+  }
+  coverFiles[cHash] = filename;
+  return { coverHash: cHash, filename, mediaUrl: `/api/media/${filename}` };
+}
+
+function findWatchCoverInDir(dirPath) {
+  for (const name of ['cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp', 'folder.jpg']) {
+    const p = path.join(dirPath, name);
+    if (fs.existsSync(p)) {
+      try {
+        const buf = fs.readFileSync(p);
+        if (buf.length > 0) return saveWatchMediaFile(buf, path.extname(name), 'cov');
+      } catch {}
+    }
+  }
+  return null;
+}
+
+function cleanWatchTrackTitle(filename, artistName) {
+  const escaped = artistName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const reArtist = new RegExp(`^${escaped}\\s*[-–—]\\s*`, 'i');
+  return filename
+    .replace(/\.[^.]+$/, '')
+    .replace(/^\d+\s*[-._)]\s*/, '')
+    .replace(reArtist, '')
+    .trim();
+}
+
+function scanMusicWatchFolder(forceFull = false) {
+  if (musicScanRunning) return { ok: true, skipped: true };
+  if (!fs.existsSync(MUSIC_WATCH_DIR)) return { ok: true, missingDir: true };
+  musicScanRunning = true;
+
+  let newTracks = 0;
+  let newArtists = 0;
+  let updatedPhotos = 0;
+  let newPlaylists = 0;
+  let needsRetrySoon = false;
+  let libDirty = false;
+  let artDirty = false;
+  let covDirty = false;
+  let plDirty = false;
+  let bindDirty = false;
+  const touchedArtistNames = [];
+
+  try {
+    const primaryAdmin = users.find((u) => isSuperAdminUser(u)) || users.find((u) => isAdminUser(u)) || users[0];
+    const ownerUserId = primaryAdmin?.id || 'server-auto';
+    const ownerSpace = primaryAdmin ? `user:${primaryAdmin.id}` : null;
+
+    const artistDirs = fs
+      .readdirSync(MUSIC_WATCH_DIR, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+
+    for (const artistName of artistDirs) {
+      const artistDir = path.join(MUSIC_WATCH_DIR, artistName);
+      let entries;
+      try {
+        entries = fs.readdirSync(artistDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      const albumDirs = entries
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+      const rootAudioFiles = entries
+        .filter((d) => !d.isDirectory() && WATCH_AUDIO_RE.test(d.name))
+        .map((d) => d.name)
+        .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+
+      let artistRec = artists.find((a) => a.name.trim().toLowerCase() === artistName.trim().toLowerCase());
+
+      // Check artist.png (wavePhotoUrl)
+      const artistPngPath = path.join(artistDir, 'artist.png');
+      let pendingWavePhotoUrl = artistRec?.wavePhotoUrl;
+      if (fs.existsSync(artistPngPath)) {
+        try {
+          const st = fs.statSync(artistPngPath);
+          const sig = `${st.size}:${Math.floor(st.mtimeMs)}`;
+          if (Date.now() - st.mtimeMs < 2000 && !forceFull) {
+            needsRetrySoon = true;
+          } else if (forceFull || watchedFileSig.get(artistPngPath) !== sig || !artistRec?.wavePhotoUrl) {
+            const buf = fs.readFileSync(artistPngPath);
+            if (buf.length > 0) {
+              const saved = saveWatchMediaFile(buf, 'png', 'wave');
+              pendingWavePhotoUrl = saved.mediaUrl;
+              watchedFileSig.set(artistPngPath, sig);
+              covDirty = true;
+              if (artistRec && artistRec.wavePhotoUrl !== saved.mediaUrl) {
+                artistRec.wavePhotoUrl = saved.mediaUrl;
+                artDirty = true;
+                updatedPhotos++;
+              }
+            }
+          }
+        } catch {}
+      }
+
+      // Quickly check if any audio file in this artist folder is new/changed (avoid reading unchanged files)
+      const folderJobs = [];
+      if (rootAudioFiles.length > 0) folderJobs.push({ folderPath: artistDir, files: rootAudioFiles, playlistName: null });
+      for (const alb of albumDirs) {
+        const albPath = path.join(artistDir, alb);
+        try {
+          const albFiles = fs
+            .readdirSync(albPath)
+            .filter((f) => WATCH_AUDIO_RE.test(f))
+            .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+          if (albFiles.length > 0) folderJobs.push({ folderPath: albPath, files: albFiles, playlistName: alb });
+        } catch {}
+      }
+
+      let artistHasNewAudio = false;
+      for (const job of folderJobs) {
+        for (const f of job.files) {
+          const fp = path.join(job.folderPath, f);
+          try {
+            const st = fs.statSync(fp);
+            const sig = `${st.size}:${Math.floor(st.mtimeMs)}`;
+            if (Date.now() - st.mtimeMs < 2500 && !forceFull) {
+              needsRetrySoon = true;
+              continue;
+            }
+            if (forceFull || watchedFileSig.get(fp) !== sig) {
+              artistHasNewAudio = true;
+              break;
+            }
+          } catch {}
+        }
+        if (artistHasNewAudio) break;
+      }
+
+      if (!artistHasNewAudio && artistRec) continue;
+
+      // Lazy cover lookup only when artist is new or has new audio
+      let artistCoverObj = findWatchCoverInDir(artistDir);
+      if (!artistCoverObj) {
+        for (const alb of albumDirs) {
+          artistCoverObj = findWatchCoverInDir(path.join(artistDir, alb));
+          if (artistCoverObj) break;
+        }
+      }
+      if (artistCoverObj) covDirty = true;
+
+      if (!artistRec) {
+        artistRec = {
+          id: `art-${crypto.randomBytes(4).toString('hex')}`,
+          name: artistName,
+          bio: '',
+          avatarDataUrl: artistCoverObj?.mediaUrl || undefined,
+          wavePhotoUrl: pendingWavePhotoUrl || undefined,
+          vibe: 'energy',
+          createdAt: Date.now(),
+          createdBy: ownerUserId,
+        };
+        artists.push(artistRec);
+        artDirty = true;
+        newArtists++;
+      } else if (!artistRec.avatarDataUrl && artistCoverObj?.mediaUrl) {
+        artistRec.avatarDataUrl = artistCoverObj.mediaUrl;
+        artDirty = true;
+      }
+
+      let addedForThisArtist = 0;
+
+      for (const job of folderJobs) {
+        const covObj = findWatchCoverInDir(job.folderPath) || artistCoverObj;
+        const coverHash = covObj?.coverHash || null;
+        if (covObj) covDirty = true;
+        const folderHashes = [];
+
+        for (const file of job.files) {
+          const fp = path.join(job.folderPath, file);
+          let st;
+          try {
+            st = fs.statSync(fp);
+          } catch {
+            continue;
+          }
+          if (st.size < 1024) continue;
+          if (Date.now() - st.mtimeMs < 2500 && !forceFull) {
+            needsRetrySoon = true;
+            continue;
+          }
+          const sig = `${st.size}:${Math.floor(st.mtimeMs)}`;
+          if (!forceFull && watchedFileSig.get(fp) === sig) continue;
+
+          let buf;
+          try {
+            buf = fs.readFileSync(fp);
+          } catch {
+            continue;
+          }
+          const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 32);
+          watchedFileSig.set(fp, sig);
+          folderHashes.push(hash);
+
+          const destBin = path.join(LIBRARY_FILES_DIR, `${hash}.bin`);
+          if (!fs.existsSync(destBin)) {
+            fs.writeFileSync(destBin, buf);
+          }
+
+          if (!libraryTracks[hash]) {
+            const title = cleanWatchTrackTitle(file, artistName);
+            const duration = estimateWatchDuration(buf, file);
+            const chunkSize = 32768;
+            const meta = {
+              hash,
+              title,
+              artist: artistName,
+              artistId: artistRec.id,
+              duration,
+              size: buf.length,
+              mimeType: getWatchMimeType(file),
+              chunkSize,
+              totalChunks: Math.max(1, Math.ceil(buf.length / chunkSize)),
+              vibe: 'energy',
+              bpm: 116,
+              coverGradient: 'linear-gradient(145deg, #ff4d1a 0%, #991b1b 55%, #181012 100%)',
+              hasCover: Boolean(coverHash),
+              coverHash: coverHash || undefined,
+              waveformPeaks: makeWatchPeaks(hash),
+              uploadedBy: ownerUserId,
+            };
+            libraryTracks[hash] = meta;
+            if (!swarmTracks.has(hash)) {
+              swarmTracks.set(hash, {
+                meta,
+                seeders: new Set([SERVER_SEED_ID]),
+                leechers: new Set(),
+                addedAt: Date.now(),
+              });
+            } else {
+              swarmTracks.get(hash).seeders.add(SERVER_SEED_ID);
+            }
+            if (deletedTracks[hash]) {
+              delete deletedTracks[hash];
+              saveJson(FILES.deletedTracks, deletedTracks);
+            }
+            newTracks++;
+            addedForThisArtist++;
+            libDirty = true;
+          }
+
+          if (coverHash && !trackCoverRefs[hash]) {
+            trackCoverRefs[hash] = coverHash;
+            covDirty = true;
+          }
+          if (!trackBindings[hash]) {
+            trackBindings[hash] = { artistId: artistRec.id, artist: artistName };
+            bindDirty = true;
+          }
+        }
+
+        if (ownerSpace && job.playlistName && folderHashes.length >= 2) {
+          const existingPl = playlists.find(
+            (p) =>
+              p.space === ownerSpace &&
+              p.name.trim().toLowerCase() === job.playlistName.trim().toLowerCase() &&
+              (p.description || '').toLowerCase().includes(artistName.toLowerCase())
+          );
+          if (existingPl) {
+            const merged = Array.from(new Set([...(existingPl.trackHashes || []), ...folderHashes]));
+            if (merged.length !== (existingPl.trackHashes || []).length) {
+              existingPl.trackHashes = merged;
+              existingPl.updatedAt = Date.now();
+              plDirty = true;
+            }
+          } else {
+            playlists.push({
+              id: `pl-${crypto.randomBytes(4).toString('hex')}`,
+              space: ownerSpace,
+              name: job.playlistName,
+              description: `Альбом • ${artistName}`,
+              coverDataUrl: covObj?.mediaUrl || undefined,
+              coverGradient: 'linear-gradient(135deg, #ff4d1a, #7f1d1d)',
+              trackHashes: folderHashes,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            });
+            plDirty = true;
+            newPlaylists++;
+          }
+        }
+      }
+
+      if (addedForThisArtist > 0) {
+        touchedArtistNames.push(`${artistName} (+${addedForThisArtist})`);
+      }
+    }
+
+    if (libDirty) saveJson(FILES.library, libraryTracks);
+    if (artDirty) {
+      saveJson(FILES.artists, artists);
+      broadcastArtists();
+    }
+    if (covDirty) saveCoversStore();
+    if (bindDirty) saveJson(FILES.bindings, trackBindings);
+    if (plDirty && ownerSpace) {
+      saveJson(FILES.playlists, playlists);
+      broadcastSpacePlaylists(ownerSpace);
+    }
+    if (libDirty || newTracks > 0) {
+      broadcastSwarm();
+    }
+
+    if (newTracks > 0 || newArtists > 0 || updatedPhotos > 0) {
+      const msg = `📥 Авто-импорт Music: +${newTracks} трек., +${newArtists} арт., фото=${updatedPhotos}${
+        touchedArtistNames.length > 0 ? ` (${touchedArtistNames.slice(0, 6).join(', ')})` : ''
+      }`;
+      console.log(msg);
+      pushAdminLog('info', msg);
+    }
+  } catch (err) {
+    console.error('Music folder watch scan error:', err.message);
+  } finally {
+    musicScanRunning = false;
+    if (needsRetrySoon) {
+      scheduleMusicScan(4500);
+    }
+  }
+
+  return { ok: true, newTracks, newArtists, updatedPhotos, newPlaylists };
+}
+
+function scheduleMusicScan(delayMs = 4500) {
+  if (musicScanTimer) clearTimeout(musicScanTimer);
+  musicScanTimer = setTimeout(() => {
+    musicScanTimer = null;
+    scanMusicWatchFolder(false);
+  }, delayMs);
+}
+
+function startMusicFolderWatcher() {
+  if (!fs.existsSync(MUSIC_WATCH_DIR)) {
+    console.log(`📁 Music watch folder not found (skipped): ${MUSIC_WATCH_DIR}`);
+    return;
+  }
+  // Prime file signatures quickly without reading file bytes (0ms overhead for already imported files!)
+  try {
+    const artistDirs = fs.readdirSync(MUSIC_WATCH_DIR, { withFileTypes: true }).filter((d) => d.isDirectory());
+    const knownArtists = new Set(artists.map((a) => a.name.trim().toLowerCase()));
+    for (const d of artistDirs) {
+      const aDir = path.join(MUSIC_WATCH_DIR, d.name);
+      const artistKnown = knownArtists.has(d.name.trim().toLowerCase());
+      if (!artistKnown) continue; // Leave unknown artist unprimed so initial scan imports it!
+      const walkPrime = (dir) => {
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+          const fp = path.join(dir, ent.name);
+          if (ent.isDirectory()) walkPrime(fp);
+          else if (WATCH_AUDIO_RE.test(ent.name) || ent.name.toLowerCase() === 'artist.png') {
+            try {
+              const st = fs.statSync(fp);
+              watchedFileSig.set(fp, `${st.size}:${Math.floor(st.mtimeMs)}`);
+            } catch {}
+          }
+        }
+      };
+      try { walkPrime(aDir); } catch {}
+    }
+  } catch {}
+
+  // Run one lightweight check 3s after boot to catch any newly added artist folders
+  scheduleMusicScan(3000);
+
+  // Native Windows recursive filesystem watcher
+  try {
+    fs.watch(MUSIC_WATCH_DIR, { recursive: true }, (_eventType, filename) => {
+      if (!filename) return;
+      if (WATCH_AUDIO_RE.test(filename) || /artist\.png|cover\.(jpg|jpeg|png|webp)/i.test(filename) || !path.extname(filename)) {
+        scheduleMusicScan(5000);
+      }
+    });
+    console.log(`👀 Auto-watching Music folder: ${MUSIC_WATCH_DIR}`);
+  } catch (err) {
+    console.warn(`⚠️ fs.watch fallback to polling for ${MUSIC_WATCH_DIR}:`, err.message);
+  }
+
+  // Fallback periodic poll every 30s (catches network copies/moves that don't emit fs.watch)
+  setInterval(() => {
+    scanMusicWatchFolder(false);
+  }, 30000);
+}
+
+app.post('/api/admin/scan-music-folder', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+  const result = scanMusicWatchFolder(true);
+  res.json(result);
+});
+
 server.listen(PORT, '0.0.0.0', () => {
   const ips = getLocalIPs();
   console.log(`\n🌊 SeedWave P2P Server v2.0 running on http://localhost:${PORT}`);
   if (ips.length > 0) {
     console.log(`📱 Open on phone (same Wi-Fi): ${ips.map((ip) => `http://${ip}:${PORT}`).join(', ')}`);
   }
+  startMusicFolderWatcher();
 });
