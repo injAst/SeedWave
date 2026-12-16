@@ -7711,6 +7711,44 @@ export default function App() {
                       className="btn-secondary"
                       disabled={adminBusy}
                       onClick={async () => {
+                        if (
+                          !window.confirm(
+                            'Найти и удалить все повторяющиеся треки разом?\nОстанутся лучшие копии, а лайки и плейлисты сохранятся.'
+                          )
+                        ) {
+                          return;
+                        }
+                        setAdminBusy(true);
+                        try {
+                          const res = await fetch('/api/admin/deduplicate-tracks', {
+                            method: 'POST',
+                            headers: { Authorization: `Bearer ${authToken}` },
+                          });
+                          const d = await res.json();
+                          if (res.ok) {
+                            if (d.removedCount > 0) {
+                              showToast(
+                                `♻️ Удалено повторов: ${d.removedCount} (освобождено ${formatBytes(d.freedBytes || 0)})`
+                              );
+                            } else {
+                              showToast('✅ Повторяющихся треков не найдено');
+                            }
+                            loadAdminOverview();
+                          } else {
+                            showToast(d.error || 'Ошибка удаления повторов');
+                          }
+                        } finally {
+                          setAdminBusy(false);
+                        }
+                      }}
+                    >
+                      ♻️ Удалить повторяющиеся треки
+                    </button>
+
+                    <button
+                      className="btn-secondary"
+                      disabled={adminBusy}
+                      onClick={async () => {
                         try {
                           const res = await fetch('/api/admin/backup', {
                             headers: { Authorization: `Bearer ${authToken}` },

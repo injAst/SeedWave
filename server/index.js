@@ -2032,6 +2032,180 @@ app.post('/api/admin/cleanup', (req, res) => {
   res.json({ ok: true, removedOrphanCovers, removedOrphanFiles, removedBrokenTracks });
 });
 
+app.post('/api/admin/deduplicate-tracks', (req, res) => {
+  const admin = requireAdmin(req, res);
+  if (!admin) return;
+
+  const normPart = (s) =>
+    cleanLabel(String(s || ''))
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/['"`´’]/g, '')
+      .replace(/[^a-zа-я0-9]+/gi, ' ')
+      .trim();
+
+  // Count how many users liked each hash so we prefer keeping liked copies
+  const favCounts = new Map();
+  for (const list of Object.values(favoritesBySpace)) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const h = typeof item === 'string' ? item : item?.hash;
+      if (h) favCounts.set(h, (favCounts.get(h) || 0) + 1);
+    }
+  }
+
+  // Group all known library + swarm tracks by normalized (artist + title)
+  const groups = new Map();
+  const allHashes = new Set([...Object.keys(libraryTracks), ...swarmTracks.keys()]);
+  for (const hash of allHashes) {
+    const meta = libraryTracks[hash] || swarmTracks.get(hash)?.meta;
+    if (!meta || isDemoTrackMeta(meta)) continue;
+    const binding = trackBindings[hash];
+    const artist = binding?.artist || meta.artist || '';
+    const title = meta.title || '';
+    const normT = normPart(title);
+    if (!normT) continue;
+    const key = `${normPart(artist)}::${normT}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ hash, meta, binding });
+  }
+
+  const remap = new Map(); // dupHash -> keepHash
+  let removedCount = 0;
+  let freedBytes = 0;
+  let duplicateGroups = 0;
+
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    duplicateGroups++;
+
+    list.sort((a, b) => {
+      const aFile = fs.existsSync(path.join(LIBRARY_FILES_DIR, `${a.hash}.bin`)) ? 1 : 0;
+      const bFile = fs.existsSync(path.join(LIBRARY_FILES_DIR, `${b.hash}.bin`)) ? 1 : 0;
+      if (bFile !== aFile) return bFile - aFile;
+
+      const aCov = Boolean(trackCoverRefs[a.hash] || a.meta.coverHash || a.meta.hasCover) ? 1 : 0;
+      const bCov = Boolean(trackCoverRefs[b.hash] || b.meta.coverHash || b.meta.hasCover) ? 1 : 0;
+      if (bCov !== aCov) return bCov - aCov;
+
+      const aArt = Boolean(a.binding?.artistId || a.meta.artistId) ? 1 : 0;
+      const bArt = Boolean(b.binding?.artistId || b.meta.artistId) ? 1 : 0;
+      if (bArt !== aArt) return bArt - aArt;
+
+      const aFav = favCounts.get(a.hash) || 0;
+      const bFav = favCounts.get(b.hash) || 0;
+      if (bFav !== aFav) return bFav - aFav;
+
+      return (b.meta.size || 0) - (a.meta.size || 0);
+    });
+
+    const keeper = list[0];
+    for (let i = 1; i < list.length; i++) {
+      const dup = list[i];
+      remap.set(dup.hash, keeper.hash);
+
+      // Copy cover ref to keeper if keeper lacked one
+      if (!trackCoverRefs[keeper.hash] && trackCoverRefs[dup.hash]) {
+        trackCoverRefs[keeper.hash] = trackCoverRefs[dup.hash];
+        if (libraryTracks[keeper.hash]) {
+          libraryTracks[keeper.hash].hasCover = true;
+          libraryTracks[keeper.hash].coverHash = trackCoverRefs[dup.hash];
+        }
+      }
+
+      const binPath = path.join(LIBRARY_FILES_DIR, `${dup.hash}.bin`);
+      try {
+        if (fs.existsSync(binPath)) {
+          freedBytes += fs.statSync(binPath).size || 0;
+          fs.unlinkSync(binPath);
+        }
+      } catch {}
+
+      delete libraryTracks[dup.hash];
+      swarmTracks.delete(dup.hash);
+      delete trackCoverRefs[dup.hash];
+      delete trackBindings[dup.hash];
+      deletedTracks[dup.hash] = Date.now();
+      removedCount++;
+    }
+  }
+
+  if (removedCount > 0) {
+    // Migrate favorites from removed duplicate hashes -> keeper hashes
+    let favDirty = false;
+    for (const [space, list] of Object.entries(favoritesBySpace)) {
+      if (!Array.isArray(list)) continue;
+      const seen = new Set();
+      const next = [];
+      let changed = false;
+      for (const item of list) {
+        const isStr = typeof item === 'string';
+        const rawHash = isStr ? item : item?.hash;
+        if (!rawHash) continue;
+        const mapped = remap.get(rawHash) || rawHash;
+        if (mapped !== rawHash) changed = true;
+        if (seen.has(mapped)) {
+          changed = true;
+          continue;
+        }
+        seen.add(mapped);
+        next.push(isStr ? mapped : { ...item, hash: mapped });
+      }
+      if (changed) {
+        favoritesBySpace[space] = next;
+        favDirty = true;
+        broadcastSpaceFavorites(space);
+      }
+    }
+
+    // Migrate playlists from removed duplicate hashes -> keeper hashes
+    let plDirty = false;
+    for (const pl of playlists) {
+      if (!Array.isArray(pl.trackHashes)) continue;
+      const seen = new Set();
+      const next = [];
+      let changed = false;
+      for (const h of pl.trackHashes) {
+        const mapped = remap.get(h) || h;
+        if (mapped !== h) changed = true;
+        if (seen.has(mapped)) {
+          changed = true;
+          continue;
+        }
+        seen.add(mapped);
+        next.push(mapped);
+      }
+      if (changed) {
+        pl.trackHashes = next;
+        pl.updatedAt = Date.now();
+        plDirty = true;
+        if (pl.space) broadcastSpacePlaylists(pl.space);
+      }
+    }
+
+    saveJson(FILES.library, libraryTracks, true);
+    saveJson(FILES.bindings, trackBindings, true);
+    saveJson(FILES.deletedTracks, deletedTracks, true);
+    saveCoversStore();
+    if (favDirty) saveJson(FILES.favorites, favoritesBySpace, true);
+    if (plDirty) saveJson(FILES.playlists, playlists, true);
+    broadcastSwarm();
+
+    pushAdminLog(
+      'warn',
+      `Админ @${admin.user.username} удалил повторяющиеся треки: ${removedCount} шт. (${duplicateGroups} групп, освобождено ${Math.round(freedBytes / 1048576)} МБ)`
+    );
+  }
+
+  res.json({
+    ok: true,
+    removedCount,
+    duplicateGroups,
+    freedBytes,
+    remainingTracks: Object.keys(libraryTracks).length,
+  });
+});
+
 app.get('/api/admin/backup', (req, res) => {
   const admin = requireAdmin(req, res);
   if (!admin) return;
