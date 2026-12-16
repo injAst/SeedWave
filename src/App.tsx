@@ -748,12 +748,15 @@ export default function App() {
       }
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === 'MediaPause' || e.key === 'MediaStop') {
-        e.preventDefault();
-        actionsRef.current?.togglePlay();
-        return;
-      }
+    let mediaHold: {
+      dir: 1 | -1;
+      timer: number | null;
+      interval: number | null;
+      didSeek: boolean;
+      lastSeekAt: number;
+    } | null = null;
+
+    const getMediaSkipDir = (e: KeyboardEvent): 1 | -1 | 0 => {
       if (
         e.key === 'MediaTrackNext' ||
         e.key === 'MediaFastForward' ||
@@ -764,9 +767,7 @@ export default function App() {
         e.keyCode === 90 ||
         e.keyCode === 87
       ) {
-        e.preventDefault();
-        actionsRef.current?.playAdjacent(1);
-        return;
+        return 1;
       }
       if (
         e.key === 'MediaTrackPrevious' ||
@@ -778,8 +779,77 @@ export default function App() {
         e.keyCode === 89 ||
         e.keyCode === 88
       ) {
+        return -1;
+      }
+      return 0;
+    };
+
+    const stepTvSeek = (dir: 1 | -1) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      const dur = audio.duration || currentTrackRef.current?.duration || 0;
+      const nextPos = Math.max(0, Math.min(dur > 0 ? dur - 0.5 : audio.currentTime + 5, audio.currentTime + dir * 5));
+      audio.currentTime = nextPos;
+      setCurrentTime(nextPos);
+      if (roomRef.current) {
+        engineRef.current?.syncRoom({
+          currentTrackHash: currentTrackRef.current?.hash || null,
+          isPlaying: !audio.paused,
+          position: nextPos,
+        });
+      }
+      actionsRef.current?.showToast(`${dir > 0 ? '⏩' : '⏪'} ${formatTime(nextPos)}`);
+    };
+
+    const clearMediaHold = () => {
+      if (!mediaHold) return;
+      if (mediaHold.timer) window.clearTimeout(mediaHold.timer);
+      if (mediaHold.interval) window.clearInterval(mediaHold.interval);
+      mediaHold = null;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === 'MediaPause' || e.key === 'MediaStop') {
         e.preventDefault();
-        actionsRef.current?.playAdjacent(-1);
+        actionsRef.current?.togglePlay();
+        return;
+      }
+      const skipDir = getMediaSkipDir(e);
+      if (skipDir !== 0) {
+        e.preventDefault();
+        if (!mediaHold || mediaHold.dir !== skipDir) {
+          clearMediaHold();
+          mediaHold = {
+            dir: skipDir,
+            timer: window.setTimeout(() => {
+              if (!mediaHold) return;
+              mediaHold.didSeek = true;
+              mediaHold.lastSeekAt = Date.now();
+              stepTvSeek(skipDir);
+              mediaHold.interval = window.setInterval(() => {
+                if (!mediaHold) return;
+                mediaHold.lastSeekAt = Date.now();
+                stepTvSeek(skipDir);
+              }, 220);
+            }, 360),
+            interval: null,
+            didSeek: false,
+            lastSeekAt: 0,
+          };
+        } else if (e.repeat) {
+          if (!mediaHold.didSeek) {
+            if (mediaHold.timer) {
+              window.clearTimeout(mediaHold.timer);
+              mediaHold.timer = null;
+            }
+            mediaHold.didSeek = true;
+            mediaHold.lastSeekAt = Date.now();
+            stepTvSeek(skipDir);
+          } else if (Date.now() - mediaHold.lastSeekAt >= 180) {
+            mediaHold.lastSeekAt = Date.now();
+            stepTvSeek(skipDir);
+          }
+        }
         return;
       }
 
@@ -884,10 +954,27 @@ export default function App() {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      const skipDir = getMediaSkipDir(e);
+      if (skipDir === 0) return;
+      e.preventDefault();
+      if (mediaHold) {
+        const wasSeek = mediaHold.didSeek;
+        const dir = mediaHold.dir;
+        clearMediaHold();
+        if (!wasSeek) {
+          actionsRef.current?.playAdjacent(dir);
+        }
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
     return () => {
+      clearMediaHold();
       document.body.classList.remove('tv-mode');
       delete (window as any).__seedwaveTVKey;
+      window.removeEventListener('keyup', onKeyUp);
       delete (window as any).__seedwaveTVVoice;
       window.removeEventListener('keydown', onKeyDown);
     };
