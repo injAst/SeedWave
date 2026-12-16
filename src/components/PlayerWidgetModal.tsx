@@ -164,6 +164,12 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   const [deviceSheetOpen, setDeviceSheetOpen] = useState(false);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const sheetDragRef = useRef<{ startY: number; startTime: number; active: boolean }>({
+    startY: 0,
+    startTime: 0,
+    active: false,
+  });
   const [coverSwipeDx, setCoverSwipeDx] = useState(0);
   const [scrubPct, setScrubPct] = useState<number | null>(null);
 
@@ -311,6 +317,44 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
     const targetY = vp.clientHeight * 0.44 - (row.offsetTop + row.offsetHeight / 2);
     setLyricScrollY(targetY);
   }, [showLyrics, activeLyricIdx, inlineLyrics.synced.length]);
+
+  const handleSheetTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const el = e.currentTarget;
+    if (el.scrollTop > 2) {
+      sheetDragRef.current.active = false;
+      return;
+    }
+    sheetDragRef.current = {
+      startY: e.touches[0].clientY,
+      startTime: Date.now(),
+      active: true,
+    };
+  };
+
+  const handleSheetTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (!sheetDragRef.current.active) return;
+    const dy = e.touches[0].clientY - sheetDragRef.current.startY;
+    if (dy > 0) {
+      setSheetDragY(Math.min(420, dy));
+    } else {
+      setSheetDragY(0);
+    }
+  };
+
+  const handleSheetTouchEnd = (e: React.TouchEvent<HTMLDivElement>, closeFn: () => void) => {
+    e.stopPropagation();
+    if (!sheetDragRef.current.active) return;
+    const dy = e.changedTouches[0].clientY - sheetDragRef.current.startY;
+    const elapsed = Math.max(1, Date.now() - sheetDragRef.current.startTime);
+    const velocity = dy / elapsed;
+    sheetDragRef.current.active = false;
+    setSheetDragY(0);
+    if (dy >= 85 || (dy >= 35 && velocity > 0.45)) {
+      closeFn();
+    }
+  };
 
   const toggleMute = () => {
     if (volume > 0) {
@@ -837,10 +881,24 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
           </>
         )}
 
-        {/* 3-DOT ACTIONS BOTTOM SHEET (matches Yandex Music bottom sheet!) */}
+        {/* 3-DOT ACTIONS BOTTOM SHEET (matches Yandex Music bottom sheet + swipe-down gesture!) */}
         {menuOpen && (
           <div className="fs-device-overlay" onClick={() => setMenuOpen(false)}>
-            <div className="fs-actions-sheet" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="fs-actions-sheet"
+              style={{
+                transform: sheetDragY > 0 ? `translate3d(0, ${sheetDragY}px, 0)` : undefined,
+                transition: sheetDragY > 0 ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={handleSheetTouchStart}
+              onTouchMove={handleSheetTouchMove}
+              onTouchEnd={(e) => handleSheetTouchEnd(e, () => setMenuOpen(false))}
+              onTouchCancel={() => {
+                sheetDragRef.current.active = false;
+                setSheetDragY(0);
+              }}
+            >
               <div className="fs-device-handle" />
 
               {/* Track summary header */}
@@ -983,10 +1041,24 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
           </div>
         )}
 
-        {/* DEVICE PICKER BOTTOM SHEET (Yandex-Music style «Выберите устройство»!) */}
+        {/* DEVICE PICKER BOTTOM SHEET (Yandex-Music style «Выберите устройство» + swipe-down gesture!) */}
         {deviceSheetOpen && (
           <div className="fs-device-overlay" onClick={() => setDeviceSheetOpen(false)}>
-            <div className="fs-device-sheet" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="fs-device-sheet"
+              style={{
+                transform: sheetDragY > 0 ? `translate3d(0, ${sheetDragY}px, 0)` : undefined,
+                transition: sheetDragY > 0 ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={handleSheetTouchStart}
+              onTouchMove={handleSheetTouchMove}
+              onTouchEnd={(e) => handleSheetTouchEnd(e, () => setDeviceSheetOpen(false))}
+              onTouchCancel={() => {
+                sheetDragRef.current.active = false;
+                setSheetDragY(0);
+              }}
+            >
               <div className="fs-device-handle" />
               <h3 className="fs-device-title">Выберите устройство</h3>
               <div className="fs-device-list">
