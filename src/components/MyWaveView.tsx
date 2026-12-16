@@ -158,6 +158,12 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [shaking, setShaking] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [moreDragY, setMoreDragY] = useState(0);
+  const moreDragRef = useRef<{ startY: number; startTime: number; active: boolean }>({
+    startY: 0,
+    startTime: 0,
+    active: false,
+  });
   const [tuneOpen, setTuneOpen] = useState(false);
   const [scrubSec, setScrubSec] = useState<number | null>(null);
   const [inlineLyrics, setInlineLyrics] = useState<{
@@ -193,13 +199,35 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     if (volume > 0) prevVolRef.current = volume;
   }, [volume]);
 
-  // Close 3-dot popover when clicking anywhere outside
-  useEffect(() => {
-    if (!moreOpen) return;
-    const onDocClick = () => setMoreOpen(false);
-    window.addEventListener('click', onDocClick);
-    return () => window.removeEventListener('click', onDocClick);
-  }, [moreOpen]);
+  // Swipe-down gesture handlers for the My Wave bottom actions sheet
+  const handleMoreTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.currentTarget.scrollTop > 2) {
+      moreDragRef.current.active = false;
+      return;
+    }
+    moreDragRef.current = { startY: e.touches[0].clientY, startTime: Date.now(), active: true };
+  };
+
+  const handleMoreTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (!moreDragRef.current.active) return;
+    const dy = e.touches[0].clientY - moreDragRef.current.startY;
+    setMoreDragY(dy > 0 ? Math.min(420, dy) : 0);
+  };
+
+  const handleMoreTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (!moreDragRef.current.active) return;
+    const dy = e.changedTouches[0].clientY - moreDragRef.current.startY;
+    const elapsed = Math.max(1, Date.now() - moreDragRef.current.startTime);
+    const velocity = dy / elapsed;
+    moreDragRef.current.active = false;
+    setMoreDragY(0);
+    if (dy >= 85 || (dy >= 35 && velocity > 0.45)) {
+      setMoreOpen(false);
+    }
+  };
 
   // Load saved per-track lyric sync offset
   useEffect(() => {
@@ -1068,90 +1096,11 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                         title="Ещё"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setMoreOpen((v) => !v);
+                          setMoreOpen(true);
                         }}
                       >
                         <MoreHorizontal size={17} />
                       </button>
-                      {moreOpen && (
-                        <div className="wave-more-popover" onClick={(e) => e.stopPropagation()}>
-                          {onOpenLyrics && currentTrack && (
-                            <button
-                              className="wave-more-item"
-                              onClick={() => {
-                                setMoreOpen(false);
-                                onOpenLyrics();
-                              }}
-                            >
-                              <Mic2 size={15} />
-                              <span>{lyricsMode ? 'Скрыть текст (обложка)' : 'Текст песни'}</span>
-                            </button>
-                          )}
-                          {onCycleSleepTimer && (
-                            <button
-                              className="wave-more-item"
-                              onClick={() => {
-                                onCycleSleepTimer();
-                              }}
-                            >
-                              <Timer size={15} />
-                              <span>
-                                {sleepRemainingMin
-                                  ? `Таймер сна: ${sleepRemainingMin} мин`
-                                  : 'Таймер сна (выкл)'}
-                              </span>
-                            </button>
-                          )}
-                          {onOpenCarMode && (
-                            <button
-                              className="wave-more-item"
-                              onClick={() => {
-                                setMoreOpen(false);
-                                onOpenCarMode();
-                              }}
-                            >
-                              <Car size={15} />
-                              <span>Режим «В машине»</span>
-                            </button>
-                          )}
-                          {canRate && onOpenRooms && (
-                            <button
-                              className="wave-more-item"
-                              onClick={() => {
-                                setMoreOpen(false);
-                                onOpenRooms();
-                              }}
-                            >
-                              <Users size={15} />
-                              <span>Слушать в комнате</span>
-                            </button>
-                          )}
-                          {canRate && onCreateRoom && (
-                            <button
-                              className="wave-more-item"
-                              onClick={() => {
-                                setMoreOpen(false);
-                                onCreateRoom();
-                              }}
-                            >
-                              <Radio size={15} />
-                              <span>Создать эфир с друзьями</span>
-                            </button>
-                          )}
-                          {canRate && onOpenHandoff && (
-                            <button
-                              className="wave-more-item"
-                              onClick={() => {
-                                setMoreOpen(false);
-                                onOpenHandoff();
-                              }}
-                            >
-                              <ArrowRightLeft size={15} />
-                              <span>Handoff (передача на устройства)</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1266,6 +1215,163 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           </>
         )}
       </div>
+
+      {/* MY WAVE 3-DOT BOTTOM ACTION SHEET (unified with Player bottom sheet + swipe-down gesture!) */}
+      {moreOpen && (
+        <div
+          className="fs-device-overlay"
+          style={{ position: 'fixed', zIndex: 280 }}
+          onClick={() => setMoreOpen(false)}
+        >
+          <div
+            className="fs-actions-sheet"
+            style={{
+              maxWidth: isMobileViewport ? '100%' : 460,
+              transform: moreDragY > 0 ? `translate3d(0, ${moreDragY}px, 0)` : undefined,
+              transition: moreDragY > 0 ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={handleMoreTouchStart}
+            onTouchMove={handleMoreTouchMove}
+            onTouchEnd={handleMoreTouchEnd}
+            onTouchCancel={() => {
+              moreDragRef.current.active = false;
+              setMoreDragY(0);
+            }}
+          >
+            <div className="fs-device-handle" />
+
+            {currentTrack && (
+              <div className="fs-actions-header">
+                <div
+                  className="fs-actions-cover"
+                  style={{ background: coverUrl ? `url(${coverUrl}) center/cover` : currentTrack.coverGradient }}
+                />
+                <div className="fs-actions-meta">
+                  <div className="fs-actions-title">{currentTrack.title}</div>
+                  <div className="fs-actions-sub">
+                    {currentTrack.artist} • {fmtSec(duration || currentTrack.duration)}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="fs-quick-circles">
+              {canRate && onToggleLike && currentTrack && (
+                <button
+                  type="button"
+                  className={`fs-quick-circle-item ${isLiked ? 'active' : ''}`}
+                  onClick={() => onToggleLike()}
+                >
+                  <span className="fs-quick-circle-bg">
+                    <Heart size={22} fill={isLiked ? 'currentColor' : 'none'} />
+                  </span>
+                  <span>Нравится</span>
+                </button>
+              )}
+
+              {onOpenLyrics && currentTrack && (
+                <button
+                  type="button"
+                  className={`fs-quick-circle-item ${lyricsMode ? 'active' : ''}`}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenLyrics();
+                  }}
+                >
+                  <span className="fs-quick-circle-bg">
+                    <Mic2 size={21} />
+                  </span>
+                  <span>{lyricsMode ? 'Обложка' : 'Текст'}</span>
+                </button>
+              )}
+
+              {onOpenCarMode && (
+                <button
+                  type="button"
+                  className="fs-quick-circle-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenCarMode();
+                  }}
+                >
+                  <span className="fs-quick-circle-bg">
+                    <Car size={21} />
+                  </span>
+                  <span>В машине</span>
+                </button>
+              )}
+            </div>
+
+            <div className="fs-sheet-rows">
+              {canRate && onOpenRooms && (
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenRooms();
+                  }}
+                >
+                  <Users size={19} />
+                  <span>Слушать в комнате</span>
+                </button>
+              )}
+              {canRate && onCreateRoom && (
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onCreateRoom();
+                  }}
+                >
+                  <Radio size={19} />
+                  <span>Создать эфир с друзьями</span>
+                </button>
+              )}
+              {canRate && onOpenHandoff && (
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenHandoff();
+                  }}
+                >
+                  <ArrowRightLeft size={19} />
+                  <span>Handoff (передача на устройства)</span>
+                </button>
+              )}
+              {onCycleSleepTimer && (
+                <button type="button" className="fs-sheet-row" onClick={() => onCycleSleepTimer()}>
+                  <Timer size={19} />
+                  <span>
+                    {sleepRemainingMin ? `Таймер сна: ${sleepRemainingMin} мин` : 'Таймер сна (выкл)'}
+                  </span>
+                </button>
+              )}
+
+              {canRate && onDislike && currentTrack && (
+                <>
+                  <div className="fs-sheet-divider" />
+                  <button
+                    type="button"
+                    className="fs-sheet-row muted"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onDislike();
+                    }}
+                  >
+                    <HeartOff size={19} />
+                    <span>Не нравится</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };
