@@ -6694,3 +6694,117 @@ body.tv-mode .swarm-grid {
   opacity: 0;
   cursor: pointer;
 }
+
+/* ============================================================
+   ARTIST-SPOTLIGHT MY WAVE & FLUID WINDOW-SCALED TYPOGRAPHY
+   ============================================================ */
+
+.wave-artist-spotlight-name {
+  font-size: clamp(26px, 3.3vw, 52px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+  text-align: center;
+  line-height: 1.1;
+  max-width: min(92vw, 680px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 6px 28px rgba(0, 0, 0, 0.45);
+  z-index: 6;
+  margin-bottom: -4px;
+}
+
+.wave-artist-spotlight-stage {
+  position: relative;
+  width: min(350px, 76vw);
+  height: min(330px, 44vh);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.wave-artist-portrait-wrap {
+  width: min(300px, 68vw);
+  height: min(300px, 40vh);
+  border-radius: 36px 36px 0 0;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  -webkit-mask-image: linear-gradient(to bottom, #000 54%, rgba(0, 0, 0, 0.55) 78%, transparent 98%);
+  mask-image: linear-gradient(to bottom, #000 54%, rgba(0, 0, 0, 0.55) 78%, transparent 98%);
+}
+
+.wave-artist-portrait-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.55));
+}
+
+.wave-spotlight-mini-cover {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(58px, 5.2vw, 76px);
+  height: clamp(58px, 5.2vw, 76px);
+  border-radius: 14px;
+  background-size: cover;
+  background-position: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  z-index: 6;
+}
+
+.wave-bottom-insight {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: clamp(12px, 0.9vw, 14.5px);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* Fluid window-proportional typography on Desktop PC (bigger window -> larger crisp text!) */
+@media (min-width: 769px) {
+  .collection-title {
+    font-size: clamp(24px, 2.1vw, 38px);
+  }
+
+  .collection-sec-title {
+    font-size: clamp(16px, 1.25vw, 22px);
+  }
+
+  .track-title,
+  .collection-mini-title,
+  .pc-ym-title {
+    font-size: clamp(13.5px, 0.96vw, 17px);
+  }
+
+  .track-meta,
+  .collection-mini-artist,
+  .pc-ym-artist {
+    font-size: clamp(12px, 0.84vw, 14.5px);
+  }
+
+  .nav-btn {
+    font-size: clamp(13.5px, 0.94vw, 16px);
+  }
+
+  .wave-capsule-label {
+    font-size: clamp(13.5px, 1.05vw, 17.5px);
+  }
+
+  .swarm-tile-title {
+    font-size: clamp(13px, 0.95vw, 16.5px);
+  }
+}

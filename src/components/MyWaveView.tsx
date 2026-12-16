@@ -37,6 +37,9 @@ interface MyWaveViewProps {
   analyser: AnalyserNode | null;
   currentTrack: SwarmTrack | null;
   coverUrl?: string;
+  currentArtistAvatar?: string | null;
+  activeArtistWaveName?: string | null;
+  onClearArtistWave?: () => void;
   ambientColors?: [string, string] | null;
   isPlaying: boolean;
   isWaveActive: boolean;
@@ -105,6 +108,9 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   analyser,
   currentTrack,
   coverUrl,
+  currentArtistAvatar = null,
+  activeArtistWaveName = null,
+  onClearArtistWave,
   ambientColors,
   isPlaying,
   isWaveActive,
@@ -739,13 +745,9 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           </div>
         )}
 
-        {/* MAIN CENTERPIECE: Clean Title + Larger Floating Cover + Snug Capsule & Controls */}
-        <div className="wave-hero-cluster">
-          <div className="wave-hero-heading">
-            Моя <span className="serif-italic">волна</span>
-          </div>
-
-          {!isTVMode && (waveSeedTrack || waveTrackReason) && (
+        {/* MAIN CENTERPIECE: Artist-Spotlight Header + Atmospheric Portrait / Cover + Snug Capsule & Controls */}
+        <div className={`wave-hero-cluster ${!lyricsMode && !isTVMode && currentTrack && currentArtistAvatar ? 'has-spotlight' : ''}`}>
+          {!isTVMode && (waveSeedTrack || activeArtistWaveName) ? (
             <div className="wave-meta-subrow" onClick={(e) => e.stopPropagation()}>
               {waveSeedTrack ? (
                 <button
@@ -757,9 +759,25 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   <span>По треку: {waveSeedTrack.title}</span>
                   <X size={13} />
                 </button>
-              ) : waveTrackReason ? (
-                <span className="wave-reason-badge">{waveTrackReason}</span>
+              ) : activeArtistWaveName ? (
+                <button
+                  type="button"
+                  className="wave-seed-chip"
+                  onClick={() => onClearArtistWave?.()}
+                  title="Сбросить волну по артисту"
+                >
+                  <span>В стиле: {activeArtistWaveName}</span>
+                  <X size={13} />
+                </button>
               ) : null}
+            </div>
+          ) : null}
+
+          {!isTVMode && currentTrack && !lyricsMode ? (
+            <div className="wave-artist-spotlight-name">{currentTrack.artist}</div>
+          ) : (
+            <div className="wave-hero-heading">
+              Моя <span className="serif-italic">волна</span>
             </div>
           )}
 
@@ -902,6 +920,28 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   <div className="wave-lyric-status">
                     Текст для «{currentTrack.artist} — {currentTrack.title}» не найден
                   </div>
+                )}
+              </div>
+            ) : !isTVMode && currentArtistAvatar ? (
+              /* Artist-Spotlight Portrait emerging from Liquid Aura + Docked Track Cover perched above capsule! */
+              <div className="wave-artist-spotlight-stage">
+                <div
+                  key={`art-${currentTrack.hash}`}
+                  className={`wave-artist-portrait-wrap ${slideDir === 'prev' ? 'wave-enter-prev' : 'wave-enter-next'}`}
+                >
+                  <img
+                    src={currentArtistAvatar}
+                    alt={currentTrack.artist}
+                    className="wave-artist-portrait-img"
+                    draggable={false}
+                  />
+                </div>
+                {coverUrl && (
+                  <div
+                    key={`cov-${currentTrack.hash}`}
+                    className="wave-spotlight-mini-cover"
+                    style={{ backgroundImage: `url(${coverUrl})` }}
+                  />
                 )}
               </div>
             ) : (
@@ -1135,6 +1175,13 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                     >
                       <SkipForward size={20} />
                     </button>
+                  </div>
+                )}
+
+                {!isTVMode && waveTrackReason && currentTrack && !lyricsMode && (
+                  <div className="wave-bottom-insight" onClick={(e) => e.stopPropagation()}>
+                    <Sparkles size={13} color="#ff8c42" />
+                    <span>{waveTrackReason}</span>
                   </div>
                 )}
               </>

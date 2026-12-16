@@ -319,12 +319,27 @@ export default function App() {
   const [pcVolOpen, setPcVolOpen] = useState(false);
   const pcVolTimerRef = useRef<number | null>(null);
   const [prevVol, setPrevVol] = useState(0.85);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
 
-  // Persist volume across restarts
+  // Persist volume across restarts AND apply immediately to BOTH audio decks (never drifts on track switch!)
   useEffect(() => {
+    volumeRef.current = volume;
     try {
       localStorage.setItem('seedwave_volume', String(volume));
     } catch {}
+    if (xfadeActiveRef.current) return;
+    const tr = currentTrackRef.current;
+    const normScale =
+      isConsumerDevice && settingsRef.current.normalizeVolume !== false && tr?.waveformPeaks?.length
+        ? (() => {
+            const avg = tr.waveformPeaks.reduce((s, v) => s + v, 0) / tr.waveformPeaks.length;
+            return avg > 0.62 ? Math.max(0.74, 0.58 / avg) : 1;
+          })()
+        : 1;
+    const targetVol = Math.max(0, Math.min(1, volume * normScale));
+    if (deckARef.current) deckARef.current.volume = targetVol;
+    if (deckBRef.current) deckBRef.current.volume = targetVol;
   }, [volume]);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
@@ -1617,11 +1632,12 @@ export default function App() {
       }
       xfadeActiveRef.current = false;
       xfadePreparedRef.current = null;
+      const liveVol = volumeRef.current;
       const standby = audio === deckARef.current ? deckBRef.current : deckARef.current;
       if (standby) {
         standby.pause();
         standby.removeAttribute('src');
-        standby.volume = volume;
+        standby.volume = liveVol;
       }
       // Mobile/TV gentle ReplayGain peak normalization (when WebAudio compressor is bypassed)
       const normScale =
@@ -1631,7 +1647,7 @@ export default function App() {
               return avg > 0.62 ? Math.max(0.74, 0.58 / avg) : 1;
             })()
           : 1;
-      audio.volume = Math.max(0, Math.min(1, volume * normScale));
+      audio.volume = Math.max(0, Math.min(1, liveVol * normScale));
 
       ensureAudioGraph();
       const autoPlay = opts?.autoPlay ?? true;
@@ -2627,7 +2643,7 @@ export default function App() {
     const decks = [deckA, deckB].filter((d): d is HTMLAudioElement => Boolean(d));
     if (decks.length === 0) return;
     if (audioRef.current && !xfadeActiveRef.current) {
-      audioRef.current.volume = volume;
+      audioRef.current.volume = volumeRef.current;
     }
 
     const getNextCrossfadeCandidate = (): SwarmTrack | null => {
@@ -2799,17 +2815,18 @@ export default function App() {
               const durationMs = Math.max(1200, Math.min(cfSec, timeLeft) * 1000);
               const stepFade = (now: number) => {
                 if (!xfadeActiveRef.current) return;
+                const liveBaseVol = Math.max(0, Math.min(1, volumeRef.current));
                 const p = Math.min(1, (now - startTs) / durationMs);
                 const angle = p * Math.PI * 0.5;
-                outDeck.volume = Math.max(0, Math.min(1, baseVol * Math.cos(angle)));
-                inDeck.volume = Math.max(0.001, Math.min(1, baseVol * Math.sin(angle)));
+                outDeck.volume = Math.max(0, Math.min(1, liveBaseVol * Math.cos(angle)));
+                inDeck.volume = Math.max(0.001, Math.min(1, liveBaseVol * Math.sin(angle)));
                 if (p < 1) {
                   xfadeRafRef.current = requestAnimationFrame(stepFade);
                 } else {
                   outDeck.pause();
                   outDeck.removeAttribute('src');
-                  outDeck.volume = baseVol;
-                  inDeck.volume = baseVol;
+                  outDeck.volume = liveBaseVol;
+                  inDeck.volume = liveBaseVol;
                   xfadeActiveRef.current = false;
                   xfadePreparedRef.current = null;
                   xfadeRafRef.current = 0;
@@ -2901,13 +2918,8 @@ export default function App() {
       playAdjacent(1);
     };
 
-    const onVolumeChange = (ev: Event) => {
-      const audio = ev.currentTarget as HTMLAudioElement;
-      if (audio !== audioRef.current || xfadeActiveRef.current) return;
-      if (Number.isFinite(audio.volume)) {
-        const nextVol = audio.muted ? 0 : Number(audio.volume.toFixed(2));
-        setVolume((prev) => (Math.abs(prev - nextVol) >= 0.01 ? nextVol : prev));
-      }
+    const onVolumeChange = (_ev: Event) => {
+      // Volume state is driven strictly by our UI slider / hotkeys and persisted via volumeRef (never overwritten by deck swaps or normalization!)
     };
 
     const onKeyVolume = (e: KeyboardEvent) => {
@@ -5051,6 +5063,22 @@ export default function App() {
             analyser={analyserState}
             currentTrack={currentTrack}
             coverUrl={currentCoverUrl}
+            currentArtistAvatar={
+              currentTrack
+                ? artists.find(
+                    (a) =>
+                      (currentTrack.artistId && a.id === currentTrack.artistId) ||
+                      a.name.trim().toLowerCase() === (currentTrack.artist || '').trim().toLowerCase()
+                  )?.avatarDataUrl || null
+                : null
+            }
+            activeArtistWaveName={
+              activeArtistWaveId ? artists.find((a) => a.id === activeArtistWaveId)?.name || null : null
+            }
+            onClearArtistWave={() => {
+              setActiveArtistWaveId(null);
+              setActiveQueue(null);
+            }}
             ambientColors={ambientColors}
             isPlaying={isPlaying}
             isWaveActive={isWaveActive}
