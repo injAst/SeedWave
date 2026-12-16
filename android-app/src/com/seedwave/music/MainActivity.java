@@ -51,6 +51,20 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private long lastBackPress = 0;
+    private int lastSafeTopDp = 0;
+    private int lastSafeBottomDp = 0;
+
+    private void injectSafeAreaVars() {
+        if (webView == null) return;
+        final String js = "document.documentElement.style.setProperty('--android-safe-top','" + lastSafeTopDp + "px');"
+            + "document.documentElement.style.setProperty('--android-safe-bottom','" + lastSafeBottomDp + "px');";
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView != null) webView.evaluateJavascript(js, null);
+            }
+        });
+    }
 
     private String lastTitle = "SeedWave";
     private String lastArtist = "Музыка";
@@ -83,13 +97,42 @@ public class MainActivity extends Activity {
 
         Window win = getWindow();
         win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        win.setStatusBarColor(Color.parseColor("#09090B"));
-        win.setNavigationBarColor(Color.parseColor("#09090B"));
+        win.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        win.setStatusBarColor(Color.TRANSPARENT);
+        win.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            win.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = win.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            win.setAttributes(lp);
+        }
+        win.getDecorView().setSystemUiVisibility(
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        );
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#09090B"));
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         setContentView(webView);
+
+        // Read real Android status/nav bar insets in dp so CSS keeps headers clear of camera cutout while bg stays 100% edge-to-edge
+        webView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets insets) {
+                float density = getResources().getDisplayMetrics().density;
+                if (density <= 0f) density = 1f;
+                int topDp = Math.round(insets.getSystemWindowInsetTop() / density);
+                int bottomDp = Math.round(insets.getSystemWindowInsetBottom() / density);
+                lastSafeTopDp = topDp;
+                lastSafeBottomDp = bottomDp;
+                injectSafeAreaVars();
+                return insets;
+            }
+        });
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -121,6 +164,12 @@ public class MainActivity extends Activity {
                     }
                 }
                 return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                injectSafeAreaVars();
             }
 
             @Override

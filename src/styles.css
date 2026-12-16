@@ -3665,7 +3665,7 @@ html, body, #root {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 14px;
+    padding: calc(10px + max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px))) 14px 10px;
     margin: -12px -13px 12px;
     border-bottom: 1px solid var(--border);
     background: rgba(10, 9, 11, 0.92);
@@ -3676,7 +3676,7 @@ html, body, #root {
   }
 
   .main-area {
-    padding: 12px 13px calc(var(--mobile-nav-h) + 92px + env(safe-area-inset-bottom, 0px));
+    padding: 12px 13px calc(var(--mobile-nav-h) + 92px + max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px)));
   }
 
   .global-topbar {
@@ -4025,7 +4025,7 @@ html, body, #root {
   .player-dock-outer {
     left: 0;
     right: 0;
-    bottom: calc(var(--mobile-nav-h) + 8px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-nav-h) + 8px + max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px)));
     padding: 0 10px;
   }
 
@@ -4044,12 +4044,12 @@ html, body, #root {
     left: 0;
     right: 0;
     bottom: 0;
-    height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+    height: calc(var(--mobile-nav-h) + max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px)));
     background: rgba(11, 10, 12, 0.96);
     backdrop-filter: blur(24px);
     border-top: 1px solid var(--border);
     z-index: 130;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
   }
 
   .mobile-nav.guest-nav {
@@ -6003,7 +6003,7 @@ body.tv-mode .swarm-grid {
     border-radius: 0;
     border: none;
     box-shadow: none;
-    padding: calc(14px + env(safe-area-inset-top, 0px)) 20px calc(18px + env(safe-area-inset-bottom, 0px));
+    padding: calc(14px + max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px))) 20px calc(18px + max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px)));
     justify-content: space-between;
   }
 
@@ -6054,7 +6054,7 @@ body.tv-mode .swarm-grid {
   border-top-left-radius: 22px;
   border-top-right-radius: 22px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 16px calc(20px + max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px)));
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -6165,7 +6165,7 @@ body.tv-mode .swarm-grid {
   border-top-left-radius: 22px;
   border-top-right-radius: 22px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 10px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 18px calc(22px + max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px)));
   display: flex;
   flex-direction: column;
   gap: 16px;
