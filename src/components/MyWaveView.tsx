@@ -14,6 +14,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   HeartOff,
   Timer,
@@ -21,8 +22,9 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import { SwarmTrack, WaveCharacter } from '../types';
+import { SwarmTrack, WaveCharacter, WaveLanguage } from '../types';
 import { SeedWaveLogo } from './SeedWaveLogo';
 
 export interface WaveArtistChip {
@@ -63,6 +65,14 @@ interface MyWaveViewProps {
   onCreateRoom?: () => void;
   onOpenHandoff?: () => void;
   onOpenPlayer?: () => void;
+  waveLanguage?: WaveLanguage;
+  waveUnheardOnly?: boolean;
+  waveSeedTrack?: SwarmTrack | null;
+  waveTrackReason?: string | null;
+  onChangeLanguage?: (lang: WaveLanguage) => void;
+  onToggleUnheardOnly?: () => void;
+  onClearSeedTrack?: () => void;
+  onOpenArtistMixer?: () => void;
   lyricsMode?: boolean;
   getAudioTime?: () => number;
   onOpenLyrics?: () => void;
@@ -123,6 +133,14 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   onCreateRoom,
   onOpenHandoff,
   onOpenPlayer,
+  waveLanguage = 'all',
+  waveUnheardOnly = false,
+  waveSeedTrack = null,
+  waveTrackReason = null,
+  onChangeLanguage,
+  onToggleUnheardOnly,
+  onClearSeedTrack,
+  onOpenArtistMixer,
   lyricsMode = false,
   getAudioTime,
   onOpenLyrics,
@@ -140,6 +158,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   const [shaking, setShaking] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [tuneOpen, setTuneOpen] = useState(false);
   const [scrubSec, setScrubSec] = useState<number | null>(null);
   const [inlineLyrics, setInlineLyrics] = useState<{
     loading: boolean;
@@ -683,6 +702,78 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           <div className="wave-hero-heading">
             Моя <span className="serif-italic">волна</span>
           </div>
+
+          {!isTVMode && (
+            <div className="wave-meta-subrow" onClick={(e) => e.stopPropagation()}>
+              {waveSeedTrack ? (
+                <button
+                  type="button"
+                  className="wave-seed-chip"
+                  onClick={() => onClearSeedTrack?.()}
+                  title="Сбросить волну по треку"
+                >
+                  <span>По треку: {waveSeedTrack.title}</span>
+                  <X size={13} />
+                </button>
+              ) : waveTrackReason ? (
+                <span className="wave-reason-badge">{waveTrackReason}</span>
+              ) : null}
+
+              <button
+                type="button"
+                className={`wave-tune-trigger ${tuneOpen || waveLanguage !== 'all' || waveUnheardOnly ? 'active' : ''}`}
+                onClick={() => setTuneOpen((v) => !v)}
+                title="Настроить волну"
+              >
+                <SlidersHorizontal size={13} />
+                <span>Настроить</span>
+              </button>
+            </div>
+          )}
+
+          {!isTVMode && tuneOpen && (
+            <div className="wave-tune-bar" onClick={(e) => e.stopPropagation()}>
+              <div className="wave-tune-group">
+                {(
+                  [
+                    { id: 'all', label: 'Все' },
+                    { id: 'ru', label: 'Русское' },
+                    { id: 'foreign', label: 'Иностранное' },
+                  ] as Array<{ id: WaveLanguage; label: string }>
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`wave-tune-pill ${waveLanguage === item.id ? 'active' : ''}`}
+                    onClick={() => onChangeLanguage?.(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div className="wave-tune-group">
+                <button
+                  type="button"
+                  className={`wave-tune-pill ${waveUnheardOnly ? 'active' : ''}`}
+                  onClick={() => onToggleUnheardOnly?.()}
+                >
+                  <Sparkles size={12} /> Ещё не слышал
+                </button>
+                {onOpenArtistMixer && (
+                  <button
+                    type="button"
+                    className="wave-tune-pill"
+                    onClick={() => {
+                      setTuneOpen(false);
+                      onOpenArtistMixer();
+                    }}
+                  >
+                    <Users size={12} /> Из артистов
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div
             ref={centerRef}

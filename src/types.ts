@@ -2,6 +2,7 @@ export type VibeId = 'all' | 'night' | 'focus' | 'chill' | 'energy' | 'rain';
 export type VisualizerMode = 'aurora' | 'radial' | 'bars' | 'mesh';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type WaveCharacter = 'mix' | 'discovery' | 'chill' | 'energetic';
+export type WaveLanguage = 'all' | 'ru' | 'foreign';
 
 export interface AuthUser {
   id: string;

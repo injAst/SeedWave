@@ -76,12 +76,20 @@ import {
   VibeId,
   VisualizerMode,
   WaveCharacter,
+  WaveLanguage,
 } from './types';
 import { P2PEngine } from './p2p/p2pEngine';
 import { clearCoversDB, saveCoverToDB, saveTrackToDB } from './p2p/storage';
 import { compressImageToDataUrl, extractAmbientColors, hashCoverDataUrl } from './audio/coverUtils';
 import { analyzeFolderBundle, CollectedFile, collectDroppedFiles, fromFileList } from './audio/folderImport';
-import { buildWaveQueue, EMPTY_WAVE_SIGNALS, WaveSignals } from './audio/waveEngine';
+import {
+  buildWaveQueue,
+  computeTrackEnergy,
+  getWaveTrackReason,
+  loadWaveSignals,
+  saveWaveSignals,
+  WaveSignals,
+} from './audio/waveEngine';
 import {
   formatDurationHuman,
   ListeningStats,
@@ -1152,46 +1160,59 @@ export default function App() {
   // My Wave state + full Back/Forward history stack (up to 200 tracks)
   const [isWaveActive, setIsWaveActive] = useState(false);
   const [waveCharacter, setWaveCharacter] = useState<WaveCharacter>('mix');
-  const [waveSignals, setWaveSignals] = useState<WaveSignals>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('seedwave_wave_signals') || 'null');
-      if (saved && typeof saved === 'object') {
-        return {
-          skippedTracks: saved.skippedTracks || {},
-          artistAffinity: saved.artistAffinity || {},
-          preferredBpm: typeof saved.preferredBpm === 'number' ? saved.preferredBpm : undefined,
-        };
-      }
-    } catch {
-      // ignore
-    }
-    return EMPTY_WAVE_SIGNALS;
+  const [waveLanguage, setWaveLanguage] = useState<WaveLanguage>(() => {
+    const saved = localStorage.getItem('seedwave_wave_lang');
+    return saved === 'ru' || saved === 'foreign' ? saved : 'all';
   });
+  const [waveUnheardOnly, setWaveUnheardOnly] = useState(false);
+  const [waveSeedTrackHash, setWaveSeedTrackHash] = useState<string | null>(null);
+  const [waveSignals, setWaveSignals] = useState<WaveSignals>(() => loadWaveSignals());
   const recordWaveBehavior = useCallback((track: SwarmTrack | null, kind: 'skip' | 'complete') => {
     if (!track) return;
     setWaveSignals((prev) => {
       const nextSkipped = { ...prev.skippedTracks };
       const nextAff = { ...prev.artistAffinity };
+      const nextCooldowns = { ...(prev.artistCooldownUntil || {}) };
       const artistKey = (track.artist || '').trim().toLowerCase();
+      let nextLastSkipArtist = prev.lastSkipArtist;
+      let nextLastSkipStreak = prev.lastSkipStreak || 0;
+
       if (kind === 'skip') {
         nextSkipped[track.hash] = Math.min(4, (nextSkipped[track.hash] || 0) + 1);
-        if (artistKey) nextAff[artistKey] = Math.max(-5, (nextAff[artistKey] || 0) - 1);
+        if (artistKey) {
+          nextAff[artistKey] = Math.max(-5, (nextAff[artistKey] || 0) - 1);
+          if (prev.lastSkipArtist === artistKey) {
+            nextLastSkipStreak = (prev.lastSkipStreak || 1) + 1;
+            if (nextLastSkipStreak >= 2) {
+              // 2 consecutive skips of the same artist -> cool down for 2 hours!
+              nextCooldowns[artistKey] = Date.now() + 2 * 60 * 60 * 1000;
+            }
+          } else {
+            nextLastSkipArtist = artistKey;
+            nextLastSkipStreak = 1;
+          }
+        }
         if (track.artistId) nextAff[track.artistId] = Math.max(-5, (nextAff[track.artistId] || 0) - 1);
       } else {
         if (nextSkipped[track.hash]) delete nextSkipped[track.hash];
-        if (artistKey) nextAff[artistKey] = Math.min(10, (nextAff[artistKey] || 0) + 1.5);
+        if (artistKey) {
+          nextAff[artistKey] = Math.min(10, (nextAff[artistKey] || 0) + 1.5);
+          if (nextCooldowns[artistKey]) delete nextCooldowns[artistKey];
+        }
         if (track.artistId) nextAff[track.artistId] = Math.min(10, (nextAff[track.artistId] || 0) + 1.5);
+        nextLastSkipArtist = undefined;
+        nextLastSkipStreak = 0;
       }
       const next: WaveSignals = {
         skippedTracks: nextSkipped,
         artistAffinity: nextAff,
+        artistCooldownUntil: nextCooldowns,
+        lastSkipArtist: nextLastSkipArtist,
+        lastSkipStreak: nextLastSkipStreak,
         preferredBpm: kind === 'complete' && track.bpm ? track.bpm : prev.preferredBpm,
+        preferredEnergy: kind === 'complete' ? computeTrackEnergy(track) : prev.preferredEnergy,
       };
-      try {
-        localStorage.setItem('seedwave_wave_signals', JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveWaveSignals(next);
       return next;
     });
   }, []);
@@ -1328,6 +1349,11 @@ export default function App() {
   const dislikedSet = useMemo(() => new Set(dislikedHashes), [dislikedHashes]);
   useEffect(() => { dislikedSetRef.current = dislikedSet; }, [dislikedSet]);
 
+  const waveSeedTrack = useMemo(
+    () => (waveSeedTrackHash ? tracks.find((t) => t.hash === waveSeedTrackHash) || null : null),
+    [tracks, waveSeedTrackHash]
+  );
+
   const waveQueue = useMemo(
     () =>
       buildWaveQueue(
@@ -1335,6 +1361,12 @@ export default function App() {
           tracks,
           currentHash: currentTrack?.hash || null,
           character: waveCharacter,
+          language: waveLanguage,
+          unheardOnly: waveUnheardOnly,
+          seedTrackHash: waveSeedTrackHash,
+          playlists,
+          playCounts: listeningStats.trackSeconds,
+          lastPlayedAt: listeningStats.lastPlayedAt,
           favoriteHashes,
           dislikedHashes: dislikedSet,
           recentHashes,
@@ -1343,7 +1375,48 @@ export default function App() {
         },
         10
       ),
-    [tracks, currentTrack?.hash, waveCharacter, favoriteHashes, dislikedSet, recentHashes, waveSessionSeed, waveSignals]
+    [
+      tracks,
+      currentTrack?.hash,
+      waveCharacter,
+      waveLanguage,
+      waveUnheardOnly,
+      waveSeedTrackHash,
+      playlists,
+      listeningStats.trackSeconds,
+      listeningStats.lastPlayedAt,
+      favoriteHashes,
+      dislikedSet,
+      recentHashes,
+      waveSessionSeed,
+      waveSignals,
+    ]
+  );
+
+  const waveTrackReason = useMemo(
+    () =>
+      isWaveActive
+        ? getWaveTrackReason(currentTrack, {
+            character: waveCharacter,
+            language: waveLanguage,
+            unheardOnly: waveUnheardOnly,
+            seedTrack: waveSeedTrack,
+            playCounts: listeningStats.trackSeconds,
+            lastPlayedAt: listeningStats.lastPlayedAt,
+            signals: waveSignals,
+          })
+        : null,
+    [
+      isWaveActive,
+      currentTrack,
+      waveCharacter,
+      waveLanguage,
+      waveUnheardOnly,
+      waveSeedTrack,
+      listeningStats.trackSeconds,
+      listeningStats.lastPlayedAt,
+      waveSignals,
+    ]
   );
 
   useEffect(() => {
@@ -5049,6 +5122,60 @@ export default function App() {
             }}
             onOpenHandoff={() => setTab('handoff')}
             onOpenPlayer={() => currentTrack && setPlayerOpen(true)}
+            waveLanguage={waveLanguage}
+            waveUnheardOnly={waveUnheardOnly}
+            waveSeedTrack={waveSeedTrack}
+            waveTrackReason={waveTrackReason}
+            onChangeLanguage={(lang) => {
+              setWaveLanguage(lang);
+              localStorage.setItem('seedwave_wave_lang', lang);
+              setWaveSeedTrackHash(null);
+              const nextPool = buildWaveQueue(
+                {
+                  tracks,
+                  currentHash: null,
+                  character: waveCharacter,
+                  language: lang,
+                  unheardOnly: waveUnheardOnly,
+                  playlists,
+                  playCounts: listeningStats.trackSeconds,
+                  favoriteHashes,
+                  dislikedHashes: dislikedSet,
+                  recentHashes: [],
+                  signals: waveSignals,
+                },
+                5
+              );
+              if (nextPool[0]) playTrack(nextPool[0], { keepWave: true });
+            }}
+            onToggleUnheardOnly={() => {
+              const nextVal = !waveUnheardOnly;
+              setWaveUnheardOnly(nextVal);
+              setWaveSeedTrackHash(null);
+              const nextPool = buildWaveQueue(
+                {
+                  tracks,
+                  currentHash: null,
+                  character: waveCharacter,
+                  language: waveLanguage,
+                  unheardOnly: nextVal,
+                  playlists,
+                  playCounts: listeningStats.trackSeconds,
+                  favoriteHashes,
+                  dislikedHashes: dislikedSet,
+                  recentHashes: [],
+                  signals: waveSignals,
+                },
+                5
+              );
+              if (nextPool[0]) playTrack(nextPool[0], { keepWave: true });
+              showToast(nextVal ? '✨ Только треки, которые ты ещё не слышал' : 'Фильтр «Ещё не слышал» выключен');
+            }}
+            onClearSeedTrack={() => {
+              setWaveSeedTrackHash(null);
+              showToast('Возврат к общей «Моей волне»');
+            }}
+            onOpenArtistMixer={() => setMultiArtistModalOpen(true)}
             lyricsMode={waveLyricsInline}
             getAudioTime={() => audioRef.current?.currentTime ?? currentTime}
             onOpenLyrics={() => setWaveLyricsInline((v) => !v)}
@@ -9876,10 +10003,13 @@ export default function App() {
           }}
           onCycleSleepTimer={cycleSleepTimer}
           onStartTrackWave={(tr) => {
+            setActiveArtistWaveId(null);
+            setWaveSeedTrackHash(tr.hash);
             setIsWaveActive(true);
             setPlayerOpen(false);
             setTab('wave');
             playTrack(tr, { keepWave: true });
+            showToast(`🌊 Волна по треку «${tr.title}»`);
           }}
           onClose={() => setPlayerOpen(false)}
         />
