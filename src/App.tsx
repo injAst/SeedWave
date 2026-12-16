@@ -114,6 +114,7 @@ const PlaylistsView = lazy(() => import('./components/PlaylistsView').then((m) =
 const ArtistsView = lazy(() => import('./components/ArtistsView').then((m) => ({ default: m.ArtistsView })));
 const PlayerWidgetModal = lazy(() => import('./components/PlayerWidgetModal').then((m) => ({ default: m.PlayerWidgetModal })));
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
+const YearWrapModal = lazy(() => import('./components/YearWrapModal').then((m) => ({ default: m.YearWrapModal })));
 
 type TabId =
   | 'wave'
@@ -334,6 +335,7 @@ export default function App() {
   const [pcQueueOpen, setPcQueueOpen] = useState(false);
   const [pcSoundOpen, setPcSoundOpen] = useState(false);
   const [pcHandoffOpen, setPcHandoffOpen] = useState(false);
+  const [yearWrapOpen, setYearWrapOpen] = useState(false);
   const pcBarScrubRef = useRef(false);
   const pcVolTimerRef = useRef<number | null>(null);
   const [prevVol, setPrevVol] = useState(0.85);
@@ -4336,6 +4338,22 @@ export default function App() {
             </div>
           </div>
         )}
+        {/* Desktop Top-Right Sticker Badge "2026" (Yandex Music / Discord Checkpoint style) */}
+        {!isTVDevice && !isMobileDevice && (
+          <button
+            type="button"
+            className="year-wrap-corner-badge"
+            onClick={() => setYearWrapOpen(true)}
+            title="Итоги года 2026"
+            aria-label="Итоги года 2026"
+          >
+            <span className="year-wrap-sticker">
+              <span>20</span>
+              <span>26</span>
+            </span>
+          </button>
+        )}
+
         {/* Mobile Header */}
         <div className="mobile-header">
           <div className="brand" style={{ padding: 0 }}>
@@ -4348,6 +4366,18 @@ export default function App() {
             </div>
           </div>
           <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="year-wrap-mobile-btn"
+              onClick={() => setYearWrapOpen(true)}
+              title="Итоги года 2026"
+              aria-label="Итоги года 2026"
+            >
+              <span className="year-wrap-sticker sm">
+                <span>20</span>
+                <span>26</span>
+              </span>
+            </button>
             <button
               className={`icon-btn ${desktopSearchOpen || normalizedQuery ? 'active' : ''}`}
               onClick={() => {
@@ -10381,6 +10411,30 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* YEAR IN REVIEW 2026 STORIES MODAL (Discord Checkpoint + Yandex Music style) */}
+      {yearWrapOpen && (
+        <YearWrapModal
+          year={2026}
+          userName={authUser?.displayName || 'Меломан'}
+          userAvatar={authUser?.avatarDataUrl}
+          listeningStats={listeningStats}
+          tracks={tracks}
+          favoriteTracks={favoriteTracks}
+          artists={artists}
+          covers={trackCovers}
+          onPlayTrack={(t) => playTrack(t)}
+          onPlayTopPlaylist={(topList) => {
+            if (topList.length === 0) return;
+            setActiveQueue(topList);
+            setShuffle(false);
+            playTrack(topList[0]);
+            showToast(`🔥 Включён твой плейлист 2026 (${topList.length} трек.)`);
+          }}
+          onToast={showToast}
+          onClose={() => setYearWrapOpen(false)}
+        />
       )}
 
       {/* MUSICAL POSTCARD MODAL */}
