@@ -6779,8 +6779,110 @@ body.tv-mode .swarm-grid {
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 
-/* Fluid window-proportional typography on Desktop PC (bigger window -> larger crisp text!) */
-@media (min-width: 769px) {
+/* Fluid window-proportional typography & layout scaling on Desktop PC (bigger window -> bigger sidebar, wave wheel, and crisp text!) */
+@media (min-width: 861px) {
+  .app-shell {
+    --rail-w: clamp(212px, 16vw, 290px);
+  }
+  .app-shell.nav-collapsed {
+    --rail-w: clamp(68px, 5vw, 88px);
+  }
+  .ym-rail::before {
+    width: clamp(440px, 30vw, 620px);
+  }
+  .ym-brand-text {
+    font-size: clamp(18px, 1.38vw, 27px);
+  }
+  .ym-brand-btn > svg,
+  .ym-brand-btn > img {
+    width: clamp(28px, 2.1vw, 40px);
+    height: clamp(28px, 2.1vw, 40px);
+  }
+  .ym-nav-list {
+    gap: clamp(2px, 0.28vw, 7px);
+  }
+  .ym-nav-btn {
+    font-size: clamp(14.5px, 1.08vw, 19.5px);
+    padding: clamp(9px, 0.72vw, 13px) clamp(10px, 0.8vw, 15px);
+    gap: clamp(12px, 0.95vw, 17px);
+  }
+  .ym-nav-btn svg {
+    width: clamp(18px, 1.35vw, 24px);
+    height: clamp(18px, 1.35vw, 24px);
+    flex-shrink: 0;
+  }
+  .ym-fav-card {
+    padding: clamp(7px, 0.6vw, 11px) clamp(10px, 0.8vw, 15px);
+    gap: clamp(11px, 0.9vw, 16px);
+  }
+  .ym-fav-thumb {
+    width: clamp(24px, 1.85vw, 34px);
+    height: clamp(24px, 1.85vw, 34px);
+    border-radius: clamp(7px, 0.55vw, 10px);
+  }
+  .ym-fav-thumb svg {
+    width: clamp(12px, 0.95vw, 17px);
+    height: clamp(12px, 0.95vw, 17px);
+  }
+  .ym-fav-title {
+    font-size: clamp(14.5px, 1.08vw, 19px);
+  }
+  .ym-fav-sub {
+    font-size: clamp(11px, 0.82vw, 14px);
+  }
+  .ym-count {
+    font-size: clamp(12px, 0.9vw, 15.5px);
+  }
+  .ym-avatar {
+    width: clamp(34px, 2.5vw, 48px);
+    height: clamp(34px, 2.5vw, 48px);
+    font-size: clamp(13px, 1vw, 18px);
+  }
+  .ym-account-name {
+    font-size: clamp(14px, 1.05vw, 18.5px);
+  }
+  .ym-account-sub {
+    font-size: clamp(11.5px, 0.85vw, 14.5px);
+  }
+  .host-promo-card {
+    padding: clamp(13px, 1vw, 18px) clamp(12px, 0.95vw, 16px);
+    gap: clamp(5px, 0.4vw, 8px);
+  }
+  .host-promo-title {
+    font-size: clamp(13.5px, 1vw, 17.5px);
+  }
+  .host-promo-sub {
+    font-size: clamp(11.5px, 0.82vw, 14px);
+  }
+  .host-promo-btn {
+    font-size: clamp(13px, 0.95vw, 16px);
+    padding: clamp(8px, 0.6vw, 11px) 14px;
+  }
+
+  /* My Wave Semicircle Preset Wheel scales smoothly with window size */
+  .wave-arc-wheel {
+    width: clamp(248px, 19vw, 370px);
+    --arc-step-y: clamp(68px, 6.2vmin, 108px);
+    --arc-curve-x: clamp(12px, 1.1vmin, 22px);
+  }
+  .wave-arc-item {
+    gap: clamp(12px, 1vw, 18px);
+  }
+  .wave-arc-badge {
+    width: clamp(42px, 3.4vmin, 64px);
+    height: clamp(42px, 3.4vmin, 64px);
+  }
+  .wave-arc-badge svg {
+    width: clamp(19px, 1.55vmin, 29px);
+    height: clamp(19px, 1.55vmin, 29px);
+  }
+  .wave-arc-label {
+    font-size: clamp(14.5px, 1.15vw, 21.5px);
+  }
+  .wave-arc-sub {
+    font-size: clamp(11.5px, 0.86vw, 15.5px);
+  }
+
   .collection-title {
     font-size: clamp(24px, 2.1vw, 38px);
   }
@@ -6799,10 +6901,6 @@ body.tv-mode .swarm-grid {
   .collection-mini-artist,
   .pc-ym-artist {
     font-size: clamp(12px, 0.84vw, 14.5px);
-  }
-
-  .nav-btn {
-    font-size: clamp(13.5px, 0.94vw, 16px);
   }
 
   .wave-capsule-label {

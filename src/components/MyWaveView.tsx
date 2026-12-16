@@ -752,9 +752,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             {wheelItems.map((item, idx) => {
               const d = idx - wheelCenter;
               if (Math.abs(d) > 3.6) return null;
-              const y = d * 70;
-              // Parabolic arc curving gently outward toward center, receding inward at top/bottom
-              const x = -(d * d) * 12;
               const scale = Math.max(0.76, 1 - Math.abs(d) * 0.065);
               const opacity = Math.max(0.14, 1 - Math.abs(d) * 0.24);
               const active = isItemActive(item);
@@ -764,7 +761,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                   key={item.key}
                   className={`wave-arc-item ${active ? 'active' : ''} ${item.kind === 'shake' && shaking ? 'shaking' : ''}`}
                   style={{
-                    transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})`,
+                    transform: `translate3d(calc(${-(d * d)} * var(--arc-curve-x, 12px)), calc(${d} * var(--arc-step-y, 70px)), 0) scale(${scale})`,
                     opacity,
                   }}
                   onClick={(e) => handleSelectWheelItem(item, idx, e)}
