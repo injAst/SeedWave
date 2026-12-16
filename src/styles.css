@@ -572,6 +572,9 @@ html, body, #root {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 18px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .collection-mini-track {
@@ -581,7 +584,16 @@ html, body, #root {
   padding: 6px 8px;
   border-radius: 10px;
   cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   transition: background 0.15s ease;
+}
+
+.collection-mini-track .icon-btn {
+  flex-shrink: 0;
 }
 
 .collection-mini-track:hover {
@@ -3402,6 +3414,11 @@ html, body, #root {
   background: rgba(20, 18, 19, 0.68);
   border: 1px solid var(--border);
   cursor: pointer;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   transition: all 0.16s ease;
 }
 
@@ -3722,8 +3739,27 @@ html, body, #root {
     padding: 10px 13px calc(var(--mobile-nav-h) + 10px + env(safe-area-inset-bottom, 0px));
   }
 
+  .collection-hub,
+  .collection-section,
+  .search-page,
+  .track-list {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
   .collection-likes-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .collection-mini-track {
+    gap: 8px;
+    padding: 6px 4px;
+  }
+
+  .collection-mini-dur {
+    font-size: 11px;
   }
 
   .collection-title {
@@ -3880,9 +3916,20 @@ html, body, #root {
   }
 
   .track-card {
-    grid-template-columns: 42px minmax(0, 1fr) auto;
-    gap: 9px;
-    padding: 9px 10px;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 8px 9px;
+  }
+
+  .track-actions {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .track-actions .icon-btn {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
   }
 
   .track-seed-col {
