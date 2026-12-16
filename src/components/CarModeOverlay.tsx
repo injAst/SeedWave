@@ -1,5 +1,5 @@
 import React from 'react';
-import { Car, Heart, Pause, Play, SkipBack, SkipForward, ThumbsDown, X } from 'lucide-react';
+import { Car, Heart, HeartOff, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
 import { SwarmTrack } from '../types';
 
 interface CarModeOverlayProps {
@@ -62,7 +62,7 @@ export const CarModeOverlay: React.FC<CarModeOverlayProps> = ({
       {canRate && track && (
         <div className="car-mode-rate">
           <button className="car-rate-btn" onClick={onDislike}>
-            <ThumbsDown size={28} />
+            <HeartOff size={28} />
             <span>Не моё</span>
           </button>
           <button className={`car-rate-btn ${isLiked ? 'liked' : ''}`} onClick={onToggleLike}>

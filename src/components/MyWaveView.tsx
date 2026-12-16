@@ -15,7 +15,7 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
-  ThumbsDown,
+  HeartOff,
   Timer,
   UserCircle2,
   Users,
@@ -914,7 +914,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                         onDislike();
                       }}
                     >
-                      <ThumbsDown size={16} />
+                      <HeartOff size={16} />
                     </button>
                   ) : null}
 

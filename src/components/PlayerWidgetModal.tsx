@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -18,6 +18,9 @@ import {
   FileText,
   Users,
   Monitor,
+  Smartphone,
+  Tv,
+  Check,
   ArrowRightLeft,
   Moon,
   Sparkles,
@@ -27,12 +30,15 @@ import {
   X,
   Music2,
 } from 'lucide-react';
-import { RepeatMode, SwarmTrack } from '../types';
+import { LinkedDevice, RepeatMode, SwarmTrack } from '../types';
 
 interface PlayerWidgetModalProps {
   tracks: SwarmTrack[];
   currentTrack: SwarmTrack | null;
   playNextQueue?: SwarmTrack[];
+  devices?: LinkedDevice[];
+  myPeerId?: string;
+  myDeviceType?: 'desktop' | 'mobile' | 'tv';
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -44,6 +50,7 @@ interface PlayerWidgetModalProps {
   loadCovers: boolean;
   ambientColors?: [string, string] | null;
   sleepTimerEndAt?: number | null;
+  getAudioTime?: () => number;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -57,9 +64,9 @@ interface PlayerWidgetModalProps {
   onQueuePlayNext?: (t: SwarmTrack) => void;
   onMovePlayNext?: (idx: number, dir: -1 | 1) => void;
   onRemovePlayNext?: (idx: number) => void;
-  onOpenLyrics?: () => void;
   onOpenRooms?: () => void;
   onOpenHandoff?: () => void;
+  onTransferToDevice?: (peerId: string, deviceName: string) => void;
   onOpenPostcard?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   onStartTrackWave?: (track: SwarmTrack) => void;
@@ -72,10 +79,52 @@ function fmt(sec: number): string {
   return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
 }
 
+/**
+ * Computes a 100% opaque solid RGB color blended with dark #101015 in JS
+ * (never relies on CSS color-mix(), which older Android WebViews ignore and fall back to transparent!)
+ */
+function computeSolidThemeBg(rawColor: string | undefined, mixWeight = 0.42): string {
+  const baseR = 16;
+  const baseG = 16;
+  const baseB = 21;
+  if (!rawColor) return '#121218';
+  let r = baseR;
+  let g = baseG;
+  let b = baseB;
+  const hex = rawColor.trim().match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    r = parseInt(hex[1].slice(0, 2), 16);
+    g = parseInt(hex[1].slice(2, 4), 16);
+    b = parseInt(hex[1].slice(4, 6), 16);
+  } else {
+    const rgb = rawColor.trim().match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (rgb) {
+      r = Math.min(255, Number(rgb[1]));
+      g = Math.min(255, Number(rgb[2]));
+      b = Math.min(255, Number(rgb[3]));
+    } else {
+      return '#121218';
+    }
+  }
+  const outR = Math.round(r * mixWeight + baseR * (1 - mixWeight));
+  const outG = Math.round(g * mixWeight + baseG * (1 - mixWeight));
+  const outB = Math.round(b * mixWeight + baseB * (1 - mixWeight));
+  return `rgb(${outR}, ${outG}, ${outB})`;
+}
+
+function DeviceGlyph({ type, size = 20 }: { type: 'desktop' | 'mobile' | 'tv'; size?: number }) {
+  if (type === 'tv') return <Tv size={size} />;
+  if (type === 'mobile') return <Smartphone size={size} />;
+  return <Monitor size={size} />;
+}
+
 export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   tracks,
   currentTrack,
   playNextQueue = [],
+  devices = [],
+  myPeerId,
+  myDeviceType = 'desktop',
   isPlaying,
   currentTime,
   duration,
@@ -87,6 +136,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   loadCovers,
   ambientColors,
   sleepTimerEndAt,
+  getAudioTime,
   onTogglePlay,
   onPrev,
   onNext,
@@ -100,9 +150,9 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   onQueuePlayNext,
   onMovePlayNext,
   onRemovePlayNext,
-  onOpenLyrics,
   onOpenRooms,
   onOpenHandoff,
+  onTransferToDevice,
   onOpenPostcard,
   onCycleSleepTimer,
   onStartTrackWave,
@@ -110,12 +160,92 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
 }) => {
   const [prevVol, setPrevVol] = useState(0.85);
   const [showQueue, setShowQueue] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [deviceSheetOpen, setDeviceSheetOpen] = useState(false);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [coverSwipeDx, setCoverSwipeDx] = useState(0);
   const [scrubPct, setScrubPct] = useState<number | null>(null);
 
+  // Inline synced lyrics (identical to My Wave!)
+  const [inlineLyrics, setInlineLyrics] = useState<{
+    loading: boolean;
+    synced: Array<{ time: number; text: string }>;
+    plain: string | null;
+  }>({ loading: false, synced: [], plain: null });
+  const [lyricClock, setLyricClock] = useState(currentTime);
+  const [lyricOffset, setLyricOffset] = useState(0);
+
   const touchRef = useRef<{ x: number; y: number; mode: 'none' | 'h' | 'v' }>({ x: 0, y: 0, mode: 'none' });
   const seekBarRef = useRef<HTMLDivElement | null>(null);
+
+  // Load saved per-track lyric sync offset
+  useEffect(() => {
+    if (!currentTrack?.hash) {
+      setLyricOffset(0);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem('seedwave_lyric_offsets');
+      const map = raw ? JSON.parse(raw) : {};
+      setLyricOffset(Number(map[currentTrack.hash]) || 0);
+    } catch {
+      setLyricOffset(0);
+    }
+  }, [currentTrack?.hash]);
+
+  // High-precision 60ms lyric clock while inline Lyrics Mode is open
+  useEffect(() => {
+    if (!showLyrics) return;
+    if (!getAudioTime) {
+      setLyricClock(currentTime);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setLyricClock(getAudioTime());
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [showLyrics, getAudioTime, currentTime]);
+
+  // Fetch synced/plain lyrics with exact track duration
+  useEffect(() => {
+    if (!showLyrics || !currentTrack) return;
+    let alive = true;
+    const dur = Math.round(duration || currentTrack.duration || 0);
+    setInlineLyrics({ loading: true, synced: [], plain: null });
+    fetch(
+      `/api/lyrics?artist=${encodeURIComponent(currentTrack.artist || '')}&title=${encodeURIComponent(currentTrack.title || '')}&duration=${dur}`
+    )
+      .then((r) => (r.ok ? r.json() : { synced: [], plain: null }))
+      .then((res) => {
+        if (!alive) return;
+        setInlineLyrics({
+          loading: false,
+          synced: Array.isArray(res?.synced) ? res.synced : [],
+          plain: res?.plain || null,
+        });
+      })
+      .catch(() => {
+        if (alive) setInlineLyrics({ loading: false, synced: [], plain: null });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [showLyrics, currentTrack?.hash, currentTrack?.artist, currentTrack?.title, duration]);
+
+  const adjustLyricOffset = (delta: number) => {
+    if (!currentTrack?.hash) return;
+    setLyricOffset((prev) => {
+      const next = Math.round((prev + delta) * 10) / 10;
+      try {
+        const raw = localStorage.getItem('seedwave_lyric_offsets');
+        const map = raw ? JSON.parse(raw) : {};
+        map[currentTrack.hash] = next;
+        localStorage.setItem('seedwave_lyric_offsets', JSON.stringify(map));
+      } catch {}
+      return next;
+    });
+  };
 
   if (!currentTrack) return null;
 
@@ -125,8 +255,9 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   const displayTime = scrubPct !== null ? (scrubPct / 100) * totalDur : currentTime;
   const volPct = Math.round(volume * 100);
   const cUrl = loadCovers ? covers[currentTrack.hash] : undefined;
-  const glowA = ambientColors?.[0] || '#3a2218';
-  const glowB = ambientColors?.[1] || '#1c1824';
+
+  const solidSheetBg = computeSolidThemeBg(ambientColors?.[0], 0.44);
+  const solidBackdropBg = computeSolidThemeBg(ambientColors?.[0], 0.28);
 
   const activeIdx = Math.max(0, tracks.findIndex((t) => t.hash === currentTrack.hash));
   const upcomingTracks = useMemo(() => {
@@ -141,6 +272,26 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
     sleepTimerEndAt && sleepTimerEndAt > Date.now()
       ? Math.max(1, Math.ceil((sleepTimerEndAt - Date.now()) / 60000))
       : null;
+
+  // Active header device icon (adapts to PC, Phone, or TV!)
+  const activeDeviceObj = selectedDeviceId ? devices.find((d) => d.peerId === selectedDeviceId) : null;
+  const headerDeviceType: 'desktop' | 'mobile' | 'tv' = activeDeviceObj?.deviceType || myDeviceType;
+  const localDeviceLabel =
+    myDeviceType === 'tv' ? 'Этот ТВ' : myDeviceType === 'mobile' ? 'Этот телефон' : 'Этот ПК';
+  const otherDevices = devices.filter((d) => d.peerId !== myPeerId);
+
+  // Synced active lyric index
+  const activeLyricIdx = useMemo(() => {
+    const lines = inlineLyrics.synced;
+    if (!lines.length) return -1;
+    const t = lyricClock + lyricOffset;
+    let idx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (t >= lines[i].time) idx = i;
+      else break;
+    }
+    return idx;
+  }, [inlineLyrics.synced, lyricClock, lyricOffset]);
 
   const toggleMute = () => {
     if (volume > 0) {
@@ -178,35 +329,37 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   return (
     <div
       className="fs-player-backdrop"
-      style={{ ['--fs-glow-a' as any]: glowA, ['--fs-glow-b' as any]: glowB }}
+      style={{ backgroundColor: solidBackdropBg }}
       onClick={() => {
-        if (menuOpen) setMenuOpen(false);
+        if (deviceSheetOpen) setDeviceSheetOpen(false);
+        else if (menuOpen) setMenuOpen(false);
         else onClose();
       }}
     >
       <div
         className="fs-player-sheet"
+        style={{ backgroundColor: solidSheetBg }}
         onClick={(e) => {
           e.stopPropagation();
           if (menuOpen) setMenuOpen(false);
         }}
         onTouchStart={(e) => {
-          if (showQueue || menuOpen) return;
+          if (showQueue || menuOpen || deviceSheetOpen) return;
           touchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, mode: 'none' };
         }}
         onTouchMove={(e) => {
-          if (showQueue || menuOpen) return;
+          if (showQueue || menuOpen || deviceSheetOpen) return;
           const dx = e.touches[0].clientX - touchRef.current.x;
           const dy = e.touches[0].clientY - touchRef.current.y;
           if (touchRef.current.mode === 'none' && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
             touchRef.current.mode = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
           }
-          if (touchRef.current.mode === 'h') {
+          if (touchRef.current.mode === 'h' && !showLyrics) {
             setCoverSwipeDx(Math.max(-90, Math.min(90, dx * 0.55)));
           }
         }}
         onTouchEnd={(e) => {
-          if (showQueue || menuOpen) return;
+          if (showQueue || menuOpen || deviceSheetOpen) return;
           const dx = e.changedTouches[0].clientX - touchRef.current.x;
           const dy = e.changedTouches[0].clientY - touchRef.current.y;
           const mode = touchRef.current.mode;
@@ -220,30 +373,33 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
           }
         }}
       >
-        {/* Top bar: ChevronDown · Source & status · Handoff/Cast */}
+        {/* Top bar: ChevronDown · Source & status · Dynamic Device Picker Button */}
         <div className="fs-player-top">
           <button type="button" className="fs-top-plain-btn" onClick={onClose} aria-label="Свернуть плеер">
             <ChevronDown size={24} />
           </button>
           <div className="fs-top-title">
-            <span className="fs-top-kicker-main">{showQueue ? 'Очередь треков' : 'SeedWave'}</span>
-            <span className="fs-top-sub-accent">Сидов в сети: {currentTrack.seedsCount}</span>
+            <span className="fs-top-kicker-main">
+              {showQueue ? 'Очередь треков' : showLyrics ? 'Текст песни' : 'SeedWave'}
+            </span>
+            <span className="fs-top-sub-accent">
+              {activeDeviceObj
+                ? `играет ${activeDeviceObj.deviceName}`
+                : `Сидов в сети: ${currentTrack.seedsCount}`}
+            </span>
           </div>
           <button
             type="button"
             className="fs-top-plain-btn cast"
-            onClick={() => {
-              if (onOpenHandoff) {
-                onClose();
-                onOpenHandoff();
-              } else {
-                setShowQueue((v) => !v);
-              }
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen(false);
+              setDeviceSheetOpen(true);
             }}
-            aria-label="Передать на устройство (Handoff)"
-            title="Передать на устройство (Handoff)"
+            aria-label="Выбрать устройство"
+            title="Выбрать устройство воспроизведения"
           >
-            <Monitor size={21} />
+            <DeviceGlyph type={headerDeviceType} size={21} />
           </button>
         </div>
 
@@ -372,23 +528,119 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
           </div>
         ) : (
           <>
-            {/* Hero Cover */}
-            <div className="fs-cover-stage">
-              <div
-                className={`fs-cover-card ${isPlaying ? 'playing' : 'paused'}`}
-                style={{
-                  background: cUrl ? `url(${cUrl}) center/cover` : currentTrack.coverGradient,
-                  transform: coverSwipeDx
-                    ? `translate3d(${coverSwipeDx}px, 0, 0) scale(${isPlaying ? 1 : 0.95})`
-                    : undefined,
-                }}
-              >
-                {!cUrl && <Music2 size={64} color="rgba(255,255,255,0.82)" />}
+            {/* Center Stage: EITHER Inline Synced Lyrics (identical to My Wave!) OR Hero Cover */}
+            {showLyrics ? (
+              <div className="fs-lyrics-stage">
+                <div className="wave-inline-lyrics" style={{ width: '100%', height: '100%' }}>
+                  {inlineLyrics.loading ? (
+                    <div className="wave-lyric-empty">Ищу текст песни...</div>
+                  ) : inlineLyrics.synced.length > 0 ? (
+                    <>
+                      <div className="wave-lyric-stage">
+                        {inlineLyrics.synced.map((line, i) => {
+                          const dist = i - activeLyricIdx;
+                          if (dist < -3 || dist > 5) return null;
+                          const cls =
+                            dist === 0
+                              ? 'active'
+                              : dist === 1
+                                ? 'next'
+                                : dist === 2
+                                  ? 'near'
+                                  : dist === -1
+                                    ? 'past-1'
+                                    : dist <= -2
+                                      ? 'past-far'
+                                      : 'far';
+                          const yPx =
+                            dist === 0
+                              ? 0
+                              : dist === 1
+                                ? 56
+                                : dist === 2
+                                  ? 106
+                                  : dist > 2
+                                    ? 106 + (dist - 2) * 44
+                                    : dist === -1
+                                      ? -54
+                                      : -54 + (dist + 1) * 40;
+                          return (
+                            <button
+                              key={`${line.time}-${i}`}
+                              type="button"
+                              className={`wave-lyric-line ${cls}`}
+                              style={{ transform: `translate3d(0, ${yPx}px, 0)` }}
+                              onClick={() => onSeek(Math.max(0, line.time - lyricOffset))}
+                            >
+                              {line.text}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="wave-lyric-sync-bar">
+                        <button
+                          type="button"
+                          className="wave-sync-pill"
+                          onClick={() => adjustLyricOffset(-0.5)}
+                        >
+                          −0.5с
+                        </button>
+                        {lyricOffset !== 0 && (
+                          <button
+                            type="button"
+                            className="wave-sync-pill"
+                            onClick={() => adjustLyricOffset(-lyricOffset)}
+                          >
+                            {lyricOffset > 0 ? `+${lyricOffset.toFixed(1)}с` : `${lyricOffset.toFixed(1)}с`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="wave-sync-pill"
+                          onClick={() => adjustLyricOffset(0.5)}
+                        >
+                          +0.5с
+                        </button>
+                      </div>
+                    </>
+                  ) : inlineLyrics.plain ? (
+                    <div className="wave-lyric-plain">{inlineLyrics.plain}</div>
+                  ) : (
+                    <div className="wave-lyric-empty">Текст для этого трека пока не найден</div>
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="fs-cover-stage">
+                <div
+                  className={`fs-cover-card ${isPlaying ? 'playing' : 'paused'}`}
+                  style={{
+                    background: cUrl ? `url(${cUrl}) center/cover` : currentTrack.coverGradient,
+                    transform: coverSwipeDx
+                      ? `translate3d(${coverSwipeDx}px, 0, 0) scale(${isPlaying ? 1 : 0.95})`
+                      : undefined,
+                  }}
+                >
+                  {!cUrl && <Music2 size={64} color="rgba(255,255,255,0.82)" />}
+                </div>
+              </div>
+            )}
 
-            {/* Title & Artist + Share + 3 Dots */}
+            {/* Title & Artist (+ Docked Mini-Cover when Lyrics are open!) + Share + 3 Dots */}
             <div className="fs-meta-row">
+              {showLyrics && (
+                <button
+                  type="button"
+                  className="fs-docked-cover"
+                  onClick={() => setShowLyrics(false)}
+                  title="Вернуть обложку"
+                  style={{
+                    background: cUrl ? `url(${cUrl}) center/cover` : currentTrack.coverGradient,
+                  }}
+                >
+                  {!cUrl && <Music2 size={18} color="#fff" />}
+                </button>
+              )}
               <div className="fs-meta-text">
                 <h2 className="fs-track-title">{currentTrack.title}</h2>
                 <div className="fs-track-artist">{currentTrack.artist}</div>
@@ -448,20 +700,17 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                         <span>Слушать в комнате</span>
                       </button>
                     )}
-                    {onOpenHandoff && (
-                      <button
-                        type="button"
-                        className="fs-more-item"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onClose();
-                          onOpenHandoff();
-                        }}
-                      >
-                        <ArrowRightLeft size={16} />
-                        <span>Передать на устройство</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="fs-more-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setDeviceSheetOpen(true);
+                      }}
+                    >
+                      <ArrowRightLeft size={16} />
+                      <span>Выбрать устройство</span>
+                    </button>
                     {onCycleSleepTimer && (
                       <button type="button" className="fs-more-item" onClick={() => onCycleSleepTimer()}>
                         <Moon size={16} />
@@ -508,7 +757,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               </div>
             </div>
 
-            {/* Primary 5-Button Transport: Dislike · Prev · Play/Pause · Next · Like */}
+            {/* Primary 5-Button Transport: Dislike (HeartOff) · Prev · Play/Pause · Next · Like */}
             <div className="fs-transport">
               <button
                 type="button"
@@ -557,7 +806,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               </button>
             </div>
 
-            {/* 3 Rounded Pill Utility Buttons (Repeat · Lyrics · Queue) */}
+            {/* 3 Rounded Pill Utility Buttons (Repeat · Inline Lyrics · Queue) */}
             <div className="fs-pills-row">
               <button
                 type="button"
@@ -570,13 +819,8 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               </button>
               <button
                 type="button"
-                className="fs-pill-btn"
-                onClick={() => {
-                  if (onOpenLyrics) {
-                    onClose();
-                    onOpenLyrics();
-                  }
-                }}
+                className={`fs-pill-btn ${showLyrics ? 'active' : ''}`}
+                onClick={() => setShowLyrics((v) => !v)}
                 title="Текст песни"
                 aria-label="Текст песни"
               >
@@ -585,7 +829,10 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               <button
                 type="button"
                 className={`fs-pill-btn ${playNextQueue.length > 0 ? 'active' : ''}`}
-                onClick={() => setShowQueue(true)}
+                onClick={() => {
+                  setShowLyrics(false);
+                  setShowQueue(true);
+                }}
                 title="Очередь треков"
                 aria-label="Очередь треков"
               >
@@ -613,7 +860,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
             </div>
 
             {/* Bottom Banner: Моя волна по треку */}
-            {onStartTrackWave && (
+            {onStartTrackWave && !showLyrics && (
               <button
                 type="button"
                 className="fs-wave-banner"
@@ -626,6 +873,68 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               </button>
             )}
           </>
+        )}
+
+        {/* DEVICE PICKER BOTTOM SHEET (Yandex-Music style «Выберите устройство»!) */}
+        {deviceSheetOpen && (
+          <div className="fs-device-overlay" onClick={() => setDeviceSheetOpen(false)}>
+            <div className="fs-device-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="fs-device-handle" />
+              <h3 className="fs-device-title">Выберите устройство</h3>
+              <div className="fs-device-list">
+                <button
+                  type="button"
+                  className={`fs-device-row ${!selectedDeviceId ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedDeviceId(null);
+                    setDeviceSheetOpen(false);
+                  }}
+                >
+                  <span className="fs-device-icon">
+                    <DeviceGlyph type={myDeviceType} size={20} />
+                  </span>
+                  <span className="fs-device-name">{localDeviceLabel}</span>
+                  {!selectedDeviceId && <Check size={19} className="fs-device-check" />}
+                </button>
+
+                {otherDevices.map((d) => {
+                  const isSelected = selectedDeviceId === d.peerId;
+                  return (
+                    <button
+                      key={d.peerId}
+                      type="button"
+                      className={`fs-device-row ${isSelected ? 'active' : ''}`}
+                      onClick={() => {
+                        setSelectedDeviceId(d.peerId);
+                        onTransferToDevice?.(d.peerId, d.deviceName);
+                        setDeviceSheetOpen(false);
+                      }}
+                    >
+                      <span className="fs-device-icon">
+                        <DeviceGlyph type={d.deviceType} size={20} />
+                      </span>
+                      <span className="fs-device-name">{d.deviceName}</span>
+                      {isSelected && <Check size={19} className="fs-device-check" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {onOpenHandoff && (
+                <button
+                  type="button"
+                  className="fs-device-footer-btn"
+                  onClick={() => {
+                    setDeviceSheetOpen(false);
+                    onClose();
+                    onOpenHandoff();
+                  }}
+                >
+                  Подключить устройство / Handoff
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>

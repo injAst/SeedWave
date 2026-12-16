@@ -40,7 +40,7 @@ import {
   Waves,
   X,
   FolderOpen,
-  ThumbsDown,
+  HeartOff,
   Lock,
   LogIn,
   Car,
@@ -4818,7 +4818,7 @@ export default function App() {
                               playAdjacent(1);
                             }}
                           >
-                            <ThumbsDown size={19} />
+                            <HeartOff size={19} />
                           </button>
                         )}
                         <button
@@ -9460,7 +9460,7 @@ export default function App() {
                     }}
                     title="Не моё (скрыть из волны)"
                   >
-                    <ThumbsDown size={13.5} />
+                    <HeartOff size={13.5} />
                   </button>
                 )}
               </>
@@ -9611,7 +9611,7 @@ export default function App() {
                   aria-label="Не нравится"
                   title="Не нравится"
                 >
-                  <ThumbsDown size={18} />
+                  <HeartOff size={18} />
                 </button>
                 <button
                   type="button"
@@ -9837,6 +9837,9 @@ export default function App() {
           tracks={activeQueue || tracks}
           currentTrack={currentTrack}
           playNextQueue={playNextQueue}
+          devices={devices}
+          myPeerId={engineRef.current?.peerId}
+          myDeviceType={isTVDevice ? 'tv' : isMobileDevice ? 'mobile' : 'desktop'}
           isPlaying={isPlaying}
           currentTime={currentTime}
           duration={duration}
@@ -9848,6 +9851,7 @@ export default function App() {
           loadCovers={settings.loadCovers}
           ambientColors={ambientColors}
           sleepTimerEndAt={sleepEndAt}
+          getAudioTime={() => audioRef.current?.currentTime || 0}
           onTogglePlay={togglePlay}
           onPrev={() => playAdjacent(-1)}
           onNext={() => playAdjacent(1)}
@@ -9861,9 +9865,9 @@ export default function App() {
           onQueuePlayNext={queuePlayNext}
           onMovePlayNext={movePlayNextItem}
           onRemovePlayNext={removePlayNextItem}
-          onOpenLyrics={() => setLyricsOpen(true)}
           onOpenRooms={() => setTab('rooms')}
           onOpenHandoff={() => setTab('handoff')}
+          onTransferToDevice={handleTransferToDevice}
           onOpenPostcard={(tr) => {
             setPcTrackHash(tr.hash);
             setPcStart(0);
