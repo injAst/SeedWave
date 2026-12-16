@@ -431,7 +431,7 @@ export function createClusterManager(ctx) {
     syncingMediaPeers.add(peerUrl);
     try {
       const stores = getStores();
-      const localCovers = stores.coverBlobs || {};
+      const localCovers = stores.coverFiles || stores.coverBlobs || {};
       const missingCovers = (Array.isArray(coreState.coverHashes) ? coreState.coverHashes : []).filter(
         (h) => h && !localCovers[h]
       );

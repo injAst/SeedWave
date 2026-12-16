@@ -14,6 +14,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(__dirname, 'data');
+const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const LIBRARY_DIR = path.join(DATA_DIR, 'library');
 const LIBRARY_FILES_DIR = path.join(LIBRARY_DIR, 'files');
 const SERVER_SEED_ID = 'server-seed';
@@ -37,6 +38,9 @@ const FILES = {
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
+if (!fs.existsSync(MEDIA_DIR)) {
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+}
 if (!fs.existsSync(LIBRARY_FILES_DIR)) {
   fs.mkdirSync(LIBRARY_FILES_DIR, { recursive: true });
 }
@@ -52,13 +56,55 @@ function loadJson(filePath, fallback) {
   return fallback;
 }
 
-function saveJson(filePath, data) {
+// Debounced, crash-safe asynchronous JSON persistence (never blocks WebSocket rooms or HTTP requests!)
+const pendingJsonWrites = new Map(); // filePath -> { timer, data }
+function writeJsonAtomicSync(filePath, data) {
   try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+    const tmp = `${filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data), 'utf-8');
+    fs.renameSync(tmp, filePath);
   } catch (err) {
     console.error(`Failed to save ${path.basename(filePath)}:`, err);
   }
 }
+
+function saveJson(filePath, data, immediate = false) {
+  const existing = pendingJsonWrites.get(filePath);
+  if (existing?.timer) clearTimeout(existing.timer);
+  if (immediate) {
+    pendingJsonWrites.delete(filePath);
+    writeJsonAtomicSync(filePath, data);
+    return;
+  }
+  const timer = setTimeout(() => {
+    const entry = pendingJsonWrites.get(filePath);
+    if (!entry) return;
+    pendingJsonWrites.delete(filePath);
+    const tmp = `${filePath}.tmp`;
+    const serialized = JSON.stringify(entry.data);
+    fs.promises
+      .writeFile(tmp, serialized, 'utf-8')
+      .then(() => fs.promises.rename(tmp, filePath))
+      .catch((err) => console.error(`Failed to async-save ${path.basename(filePath)}:`, err));
+  }, 300);
+  pendingJsonWrites.set(filePath, { timer, data });
+}
+
+function flushAllPendingJsonSync() {
+  for (const [filePath, entry] of pendingJsonWrites.entries()) {
+    if (entry.timer) clearTimeout(entry.timer);
+    writeJsonAtomicSync(filePath, entry.data);
+  }
+  pendingJsonWrites.clear();
+}
+process.on('SIGINT', () => {
+  flushAllPendingJsonSync();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  flushAllPendingJsonSync();
+  process.exit(0);
+});
 
 const app = express();
 app.use(express.json({ limit: '4mb' }));
@@ -352,26 +398,173 @@ function hashCoverStr(dataUrl) {
   return `cov-${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-// Auto-deduplicate legacy flat covers.json on startup into content-addressed { blobs, refs }
-let coverBlobs = {};
-let trackCoverRefs = {};
-if (rawCoversStore && typeof rawCoversStore === 'object' && rawCoversStore.blobs && rawCoversStore.refs) {
-  coverBlobs = rawCoversStore.blobs;
-  trackCoverRefs = rawCoversStore.refs;
-} else if (rawCoversStore && typeof rawCoversStore === 'object') {
-  for (const [trackHash, dataUrl] of Object.entries(rawCoversStore)) {
-    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
-      const cHash = hashCoverStr(dataUrl);
-      coverBlobs[cHash] = dataUrl;
-      trackCoverRefs[trackHash] = cHash;
-    }
-  }
-  saveJson(FILES.covers, { blobs: coverBlobs, refs: trackCoverRefs });
+// Binary Media Store (server/data/media/<hash>.<ext>) — keeps 70MB+ of base64 covers/avatars OUT of JSON and RAM!
+const MIME_TO_EXT = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+const EXT_TO_MIME = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+};
+
+let coverFiles = {}; // coverHash -> filename (e.g. "cov-1234abcd.jpg")
+let trackCoverRefs = {}; // trackHash -> coverHash
+
+function safeMediaFilename(raw) {
+  return String(raw || '').replace(/[^a-zA-Z0-9._-]/g, '');
 }
 
-function saveCoversStore() {
-  saveJson(FILES.covers, { blobs: coverBlobs, refs: trackCoverRefs });
+function persistDataUrlToMedia(dataUrl, preferredHash = null) {
+  if (typeof dataUrl !== 'string') return null;
+  if (dataUrl.startsWith('/api/media/')) {
+    const filename = safeMediaFilename(dataUrl.slice('/api/media/'.length));
+    const cHash = filename.replace(/\.[^.]+$/, '');
+    if (filename && fs.existsSync(path.join(MEDIA_DIR, filename))) {
+      coverFiles[cHash] = filename;
+      return { coverHash: cHash, filename, mediaUrl: `/api/media/${filename}` };
+    }
+    return null;
+  }
+  const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const ext = MIME_TO_EXT[mime] || 'jpg';
+  const cHash = safeTrackHash(preferredHash || hashCoverStr(dataUrl));
+  if (!cHash) return null;
+  const filename = `${cHash}.${ext}`;
+  const fullPath = path.join(MEDIA_DIR, filename);
+  if (!fs.existsSync(fullPath)) {
+    try {
+      fs.writeFileSync(fullPath, Buffer.from(match[2], 'base64'));
+    } catch (err) {
+      console.error(`Failed to write media ${filename}:`, err);
+      return null;
+    }
+  }
+  coverFiles[cHash] = filename;
+  return { coverHash: cHash, filename, mediaUrl: `/api/media/${filename}` };
 }
+
+function hasCoverHash(cHash) {
+  const filename = coverFiles[cHash];
+  return Boolean(filename && fs.existsSync(path.join(MEDIA_DIR, filename)));
+}
+
+function readCoverDataUrl(cHash) {
+  const filename = coverFiles[cHash];
+  if (!filename) return null;
+  const fullPath = path.join(MEDIA_DIR, filename);
+  if (!fs.existsSync(fullPath)) return null;
+  try {
+    const ext = path.extname(filename).slice(1).toLowerCase();
+    const mime = EXT_TO_MIME[ext] || 'image/jpeg';
+    const b64 = fs.readFileSync(fullPath).toString('base64');
+    return `data:${mime};base64,${b64}`;
+  } catch {
+    return null;
+  }
+}
+
+function readMediaUrlAsDataUrl(urlOrData) {
+  if (typeof urlOrData !== 'string') return null;
+  if (urlOrData.startsWith('data:image/')) return urlOrData;
+  if (urlOrData.startsWith('/api/media/')) {
+    const filename = safeMediaFilename(urlOrData.slice('/api/media/'.length));
+    const fullPath = path.join(MEDIA_DIR, filename);
+    if (!filename || !fs.existsSync(fullPath)) return null;
+    try {
+      const ext = path.extname(filename).slice(1).toLowerCase();
+      const mime = EXT_TO_MIME[ext] || 'image/jpeg';
+      return `data:${mime};base64,${fs.readFileSync(fullPath).toString('base64')}`;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function saveCoversStore(immediate = false) {
+  saveJson(FILES.covers, { version: 2, files: coverFiles, refs: trackCoverRefs }, immediate);
+}
+
+// One-time automatic migration: move legacy base64 blobs from covers.json / playlists.json / artists.json / users.json to server/data/media/
+(() => {
+  let migratedCovers = 0;
+  if (rawCoversStore && typeof rawCoversStore === 'object' && rawCoversStore.version === 2 && rawCoversStore.files) {
+    coverFiles = rawCoversStore.files;
+    trackCoverRefs = rawCoversStore.refs || {};
+  } else if (rawCoversStore && typeof rawCoversStore === 'object' && rawCoversStore.blobs && rawCoversStore.refs) {
+    trackCoverRefs = rawCoversStore.refs;
+    for (const [cHash, dataUrl] of Object.entries(rawCoversStore.blobs)) {
+      if (persistDataUrlToMedia(dataUrl, cHash)) migratedCovers++;
+    }
+    saveCoversStore(true);
+  } else if (rawCoversStore && typeof rawCoversStore === 'object') {
+    for (const [trackHash, dataUrl] of Object.entries(rawCoversStore)) {
+      const saved = persistDataUrlToMedia(dataUrl);
+      if (saved) {
+        trackCoverRefs[trackHash] = saved.coverHash;
+        migratedCovers++;
+      }
+    }
+    saveCoversStore(true);
+  }
+  // Free the parsed rawCoversStore object immediately so GC reclaims ~34 MB!
+  rawCoversStore = null;
+
+  // Migrate playlist base64 covers -> /api/media/<hash>.<ext>
+  let plMigrated = 0;
+  for (const p of playlists) {
+    if (typeof p?.coverDataUrl === 'string' && p.coverDataUrl.startsWith('data:image/')) {
+      const saved = persistDataUrlToMedia(p.coverDataUrl);
+      if (saved) {
+        p.coverDataUrl = saved.mediaUrl;
+        plMigrated++;
+      }
+    }
+  }
+  if (plMigrated > 0) saveJson(FILES.playlists, playlists, true);
+
+  // Migrate artist base64 avatars -> /api/media/<hash>.<ext>
+  let artMigrated = 0;
+  for (const a of artists) {
+    if (typeof a?.avatarDataUrl === 'string' && a.avatarDataUrl.startsWith('data:image/')) {
+      const saved = persistDataUrlToMedia(a.avatarDataUrl);
+      if (saved) {
+        a.avatarDataUrl = saved.mediaUrl;
+        artMigrated++;
+      }
+    }
+  }
+  if (artMigrated > 0) saveJson(FILES.artists, artists, true);
+
+  // Migrate user base64 avatars -> /api/media/<hash>.<ext>
+  let usrMigrated = 0;
+  for (const u of users) {
+    if (typeof u?.avatarDataUrl === 'string' && u.avatarDataUrl.startsWith('data:image/')) {
+      const saved = persistDataUrlToMedia(u.avatarDataUrl);
+      if (saved) {
+        u.avatarDataUrl = saved.mediaUrl;
+        usrMigrated++;
+      }
+    }
+  }
+  if (usrMigrated > 0) saveJson(FILES.users, users, true);
+
+  if (migratedCovers + plMigrated + artMigrated + usrMigrated > 0) {
+    saveCoversStore(true);
+    console.log(
+      `🖼️ Migrated media to binary files: covers=${migratedCovers}, playlists=${plMigrated}, artists=${artMigrated}, users=${usrMigrated}`
+    );
+  }
+})();
 
 // Seed persisted server library into swarm immediately on startup
 registerServerLibraryInSwarm();
@@ -461,16 +654,26 @@ function getSwarmSnapshot() {
   };
 }
 
+let cachedSwarmPayload = null;
+function getSwarmPayloadString() {
+  if (!cachedSwarmPayload) {
+    cachedSwarmPayload = JSON.stringify(getSwarmSnapshot());
+  }
+  return cachedSwarmPayload;
+}
+
 let broadcastSwarmTimer = null;
 function broadcastSwarmNow() {
   broadcastSwarmTimer = null;
-  const payload = JSON.stringify(getSwarmSnapshot());
+  cachedSwarmPayload = null;
+  const payload = getSwarmPayloadString();
   for (const peer of peers.values()) {
     if (peer.ws.readyState === WebSocket.OPEN) peer.ws.send(payload);
   }
 }
 
 function broadcastSwarm() {
+  cachedSwarmPayload = null;
   if (broadcastSwarmTimer) return;
   broadcastSwarmTimer = setTimeout(broadcastSwarmNow, 80);
 }
@@ -1143,7 +1346,13 @@ app.patch('/api/auth/profile', (req, res) => {
     user.bio = bio.trim().slice(0, 240);
   }
   if (typeof avatarDataUrl === 'string') {
-    user.avatarDataUrl = avatarDataUrl.startsWith('data:image/') ? avatarDataUrl : undefined;
+    const savedAv = avatarDataUrl.startsWith('data:image/')
+      ? persistDataUrlToMedia(avatarDataUrl)?.mediaUrl
+      : avatarDataUrl.startsWith('/api/media/')
+        ? avatarDataUrl
+        : undefined;
+    user.avatarDataUrl = savedAv;
+    if (savedAv) saveCoversStore();
   }
   if (typeof newPassword === 'string' && newPassword.length >= 4) {
     const salt = crypto.randomBytes(16).toString('hex');
@@ -1428,7 +1637,7 @@ app.get('/api/admin/overview', (req, res) => {
 
   const referencedCoverHashes = new Set(Object.values(trackCoverRefs));
   let orphanCoversCount = 0;
-  for (const ch of Object.keys(coverBlobs)) {
+  for (const ch of Object.keys(coverFiles)) {
     if (!referencedCoverHashes.has(ch)) orphanCoversCount++;
   }
 
@@ -1462,7 +1671,7 @@ app.get('/api/admin/overview', (req, res) => {
       activeRoomsCount: activeRooms.length,
       onlineClusterNodes: 1 + clusterManager.getOnlinePeerUrls().length,
       artistsCount: artists.length,
-      coversCount: Object.keys(coverBlobs).length,
+      coversCount: Object.keys(coverFiles).length,
       orphanCoversCount,
     },
     users: users.map((u) => ({
@@ -1590,12 +1799,13 @@ app.patch('/api/admin/tracks/:hash', express.json({ limit: '6mb' }), (req, res) 
     meta.artistId = artistId.trim() || undefined;
   }
   if (typeof coverDataUrl === 'string' && coverDataUrl.startsWith('data:image/')) {
-    const cHash = computeCoverHash(coverDataUrl);
-    coverBlobs[cHash] = coverDataUrl;
-    trackCoverRefs[hash] = cHash;
-    meta.hasCover = true;
-    meta.coverHash = cHash;
-    saveCoversStore();
+    const saved = persistDataUrlToMedia(coverDataUrl);
+    if (saved) {
+      trackCoverRefs[hash] = saved.coverHash;
+      meta.hasCover = true;
+      meta.coverHash = saved.coverHash;
+      saveCoversStore();
+    }
   }
 
   libraryTracks[hash] = meta;
@@ -1772,9 +1982,28 @@ app.post('/api/admin/cleanup', (req, res) => {
     }
   }
   const activeCoverHashes = new Set(Object.values(trackCoverRefs));
-  for (const cHash of Object.keys(coverBlobs)) {
+  for (const a of artists) {
+    if (typeof a?.avatarDataUrl === 'string' && a.avatarDataUrl.startsWith('/api/media/')) {
+      activeCoverHashes.add(a.avatarDataUrl.slice('/api/media/'.length).replace(/\.[^.]+$/, ''));
+    }
+  }
+  for (const p of playlists) {
+    if (typeof p?.coverDataUrl === 'string' && p.coverDataUrl.startsWith('/api/media/')) {
+      activeCoverHashes.add(p.coverDataUrl.slice('/api/media/'.length).replace(/\.[^.]+$/, ''));
+    }
+  }
+  for (const u of users) {
+    if (typeof u?.avatarDataUrl === 'string' && u.avatarDataUrl.startsWith('/api/media/')) {
+      activeCoverHashes.add(u.avatarDataUrl.slice('/api/media/'.length).replace(/\.[^.]+$/, ''));
+    }
+  }
+  for (const cHash of Object.keys(coverFiles)) {
     if (!activeCoverHashes.has(cHash)) {
-      delete coverBlobs[cHash];
+      const fn = coverFiles[cHash];
+      if (fn) {
+        try { fs.unlinkSync(path.join(MEDIA_DIR, fn)); } catch {}
+      }
+      delete coverFiles[cHash];
       removedOrphanCovers++;
     }
   }
@@ -1801,7 +2030,7 @@ app.get('/api/admin/backup', (req, res) => {
     playlists,
     favoritesBySpace,
     dislikesBySpace,
-    coverBlobs,
+    coverFiles,
     trackCoverRefs,
     trackBindings,
     postcards,
@@ -1842,7 +2071,9 @@ app.post('/api/admin/restore', express.json({ limit: '50mb' }), (req, res) => {
     saveJson(FILES.dislikes, dislikesBySpace);
   }
   if (data.coverBlobs && typeof data.coverBlobs === 'object') {
-    coverBlobs = data.coverBlobs;
+    for (const [cHash, dataUrl] of Object.entries(data.coverBlobs)) {
+      persistDataUrlToMedia(dataUrl, cHash);
+    }
     if (data.trackCoverRefs && typeof data.trackCoverRefs === 'object') {
       trackCoverRefs = data.trackCoverRefs;
     }
@@ -2185,7 +2416,7 @@ const clusterManager = createClusterManager({
     playlists,
     favoritesBySpace,
     dislikesBySpace,
-    coverBlobs,
+    coverFiles,
     trackCoverRefs,
     trackBindings,
     postcards,
@@ -2258,18 +2489,26 @@ const clusterManager = createClusterManager({
       let artistsDirty = false;
       for (const ra of remote.artists) {
         if (!ra?.id) continue;
+        let normAv = ra.avatarDataUrl;
+        if (typeof normAv === 'string' && normAv.startsWith('data:image/')) {
+          const saved = persistDataUrlToMedia(normAv);
+          if (saved) normAv = saved.mediaUrl;
+        }
         const existing = artists.find((a) => a.id === ra.id);
         if (!existing) {
-          artists.push(ra);
+          artists.push({ ...ra, avatarDataUrl: normAv });
           artistsDirty = true;
           changed = true;
-        } else if (!existing.avatarDataUrl && ra.avatarDataUrl) {
-          existing.avatarDataUrl = ra.avatarDataUrl;
+        } else if (!existing.avatarDataUrl && normAv) {
+          existing.avatarDataUrl = normAv;
           artistsDirty = true;
           changed = true;
         }
       }
-      if (artistsDirty) saveJson(FILES.artists, artists);
+      if (artistsDirty) {
+        saveJson(FILES.artists, artists);
+        saveCoversStore();
+      }
     }
 
     // 3. Playlists (merge by id, newest updatedAt wins; preserve/backfill coverDataUrl)
@@ -2277,25 +2516,33 @@ const clusterManager = createClusterManager({
       let plDirty = false;
       for (const rp of remote.playlists) {
         if (!rp?.id) continue;
+        let normCov = rp.coverDataUrl;
+        if (typeof normCov === 'string' && normCov.startsWith('data:image/')) {
+          const saved = persistDataUrlToMedia(normCov);
+          if (saved) normCov = saved.mediaUrl;
+        }
         const idx = playlists.findIndex((p) => p.id === rp.id);
         if (idx === -1) {
-          playlists.push(rp);
+          playlists.push({ ...rp, coverDataUrl: normCov });
           plDirty = true;
           changed = true;
         } else {
           const cur = playlists[idx];
           if ((rp.updatedAt || 0) > (cur.updatedAt || 0)) {
-            playlists[idx] = { ...rp, coverDataUrl: rp.coverDataUrl || cur.coverDataUrl };
+            playlists[idx] = { ...rp, coverDataUrl: normCov || cur.coverDataUrl };
             plDirty = true;
             changed = true;
-          } else if (!cur.coverDataUrl && rp.coverDataUrl) {
-            cur.coverDataUrl = rp.coverDataUrl;
+          } else if (!cur.coverDataUrl && normCov) {
+            cur.coverDataUrl = normCov;
             plDirty = true;
             changed = true;
           }
         }
       }
-      if (plDirty) saveJson(FILES.playlists, playlists);
+      if (plDirty) {
+        saveJson(FILES.playlists, playlists);
+        saveCoversStore();
+      }
     }
 
     // 4. Favorites per user space (union by hash)
@@ -2336,20 +2583,21 @@ const clusterManager = createClusterManager({
       if (disDirty) saveJson(FILES.dislikes, dislikesBySpace);
     }
 
-    // 6. Content-addressed Covers (union)
+    // 6. Content-addressed Covers (union into binary media store)
     let covDirty = false;
     if (remote.coverBlobs && typeof remote.coverBlobs === 'object') {
       for (const [cHash, dataUrl] of Object.entries(remote.coverBlobs)) {
-        if (!coverBlobs[cHash] && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
-          coverBlobs[cHash] = dataUrl;
-          covDirty = true;
-          changed = true;
+        if (!hasCoverHash(cHash) && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+          if (persistDataUrlToMedia(dataUrl, cHash)) {
+            covDirty = true;
+            changed = true;
+          }
         }
       }
     }
     if (remote.trackCoverRefs && typeof remote.trackCoverRefs === 'object') {
       for (const [tHash, cHash] of Object.entries(remote.trackCoverRefs)) {
-        if (!trackCoverRefs[tHash] && cHash && coverBlobs[cHash]) {
+        if (!trackCoverRefs[tHash] && cHash && hasCoverHash(cHash)) {
           trackCoverRefs[tHash] = cHash;
           covDirty = true;
           changed = true;
@@ -2483,7 +2731,7 @@ app.get('/api/cluster/state-core', (req, res) => {
     favoritesBySpace,
     dislikesBySpace,
     trackCoverRefs,
-    coverHashes: Object.keys(coverBlobs),
+    coverHashes: Object.keys(coverFiles),
     trackBindings,
     libraryTracks,
     deletedTracks,
@@ -2504,17 +2752,20 @@ app.post('/api/cluster/media-batch', express.json({ limit: '2mb' }), (req, res) 
   const { coverHashes = [], artistIds = [], playlistIds = [] } = req.body || {};
   const outCovers = {};
   for (const h of Array.isArray(coverHashes) ? coverHashes.slice(0, 30) : []) {
-    if (coverBlobs[h]) outCovers[h] = coverBlobs[h];
+    const dataUrl = readCoverDataUrl(h);
+    if (dataUrl) outCovers[h] = dataUrl;
   }
   const outArtists = [];
   for (const id of Array.isArray(artistIds) ? artistIds.slice(0, 20) : []) {
     const a = artists.find((x) => x.id === id);
-    if (a?.avatarDataUrl) outArtists.push({ id: a.id, avatarDataUrl: a.avatarDataUrl });
+    const dataUrl = a?.avatarDataUrl ? readMediaUrlAsDataUrl(a.avatarDataUrl) : null;
+    if (dataUrl) outArtists.push({ id: a.id, avatarDataUrl: dataUrl });
   }
   const outPlaylists = [];
   for (const id of Array.isArray(playlistIds) ? playlistIds.slice(0, 20) : []) {
     const p = playlists.find((x) => x.id === id);
-    if (p?.coverDataUrl) outPlaylists.push({ id: p.id, coverDataUrl: p.coverDataUrl });
+    const dataUrl = p?.coverDataUrl ? readMediaUrlAsDataUrl(p.coverDataUrl) : null;
+    if (dataUrl) outPlaylists.push({ id: p.id, coverDataUrl: dataUrl });
   }
   res.json({ coverBlobs: outCovers, artists: outArtists, playlists: outPlaylists });
 });
@@ -2527,7 +2778,6 @@ app.get('/api/cluster/state', (_req, res) => {
     playlists,
     favoritesBySpace,
     dislikesBySpace,
-    coverBlobs,
     trackCoverRefs,
     trackBindings,
     libraryTracks,
@@ -2624,15 +2874,16 @@ app.post('/api/cluster/push-state', express.json({ limit: '25mb' }), (req, res) 
   if (remote.coverBlobs && typeof remote.coverBlobs === 'object') {
     let dirty = false;
     for (const [cHash, dataUrl] of Object.entries(remote.coverBlobs)) {
-      if (!coverBlobs[cHash] && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
-        coverBlobs[cHash] = dataUrl;
-        dirty = true;
-        changed = true;
+      if (!hasCoverHash(cHash) && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+        if (persistDataUrlToMedia(dataUrl, cHash)) {
+          dirty = true;
+          changed = true;
+        }
       }
     }
     if (remote.trackCoverRefs && typeof remote.trackCoverRefs === 'object') {
       for (const [tHash, cHash] of Object.entries(remote.trackCoverRefs)) {
-        if (!trackCoverRefs[tHash] && cHash && coverBlobs[cHash]) {
+        if (!trackCoverRefs[tHash] && cHash && hasCoverHash(cHash)) {
           trackCoverRefs[tHash] = cHash;
           dirty = true;
           changed = true;
@@ -2688,9 +2939,39 @@ app.post('/api/cluster/sync', async (_req, res) => {
 
 clusterManager.start();
 
-// Content-addressed Covers API (deduplicated by coverHash — downloaded ONCE for all tracks sharing the same cover!)
+// Direct binary media endpoint (immutable browser/WebView disk cache, zero base64 JSON overhead!)
+app.get('/api/media/:filename', (req, res) => {
+  const filename = safeMediaFilename(req.params.filename);
+  if (!filename) return res.status(400).end();
+  const fullPath = path.join(MEDIA_DIR, filename);
+  if (!fs.existsSync(fullPath)) return res.status(404).end();
+  const ext = path.extname(filename).slice(1).toLowerCase();
+  res.setHeader('Content-Type', EXT_TO_MIME[ext] || 'image/jpeg');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Direct binary cover image by coverHash or trackHash
+app.get('/api/covers/img/:hash', (req, res) => {
+  const param = safeTrackHash(req.params.hash);
+  let filename = coverFiles[param];
+  let isImmutable = Boolean(filename);
+  if (!filename) {
+    const ref = trackCoverRefs[param];
+    if (ref) filename = coverFiles[ref];
+  }
+  if (!filename) return res.status(404).end();
+  const fullPath = path.join(MEDIA_DIR, filename);
+  if (!fs.existsSync(fullPath)) return res.status(404).end();
+  const ext = path.extname(filename).slice(1).toLowerCase();
+  res.setHeader('Content-Type', EXT_TO_MIME[ext] || 'image/jpeg');
+  res.setHeader('Cache-Control', isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Legacy JSON Covers API (reads binary file on demand — keeps older clients 100% compatible without holding base64 in RAM!)
 app.get('/api/covers/blob/:coverHash', (req, res) => {
-  const dataUrl = coverBlobs[req.params.coverHash];
+  const dataUrl = readCoverDataUrl(req.params.coverHash);
   if (!dataUrl) return res.status(404).json({ error: 'Обложка не найдена' });
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   res.json({ coverHash: req.params.coverHash, dataUrl });
@@ -2698,13 +2979,13 @@ app.get('/api/covers/blob/:coverHash', (req, res) => {
 
 app.get('/api/covers/:hash', (req, res) => {
   const param = req.params.hash;
-  const direct = coverBlobs[param];
+  const direct = readCoverDataUrl(param);
   if (direct) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     return res.json({ coverHash: param, dataUrl: direct });
   }
   const ref = trackCoverRefs[param];
-  const dataUrl = ref ? coverBlobs[ref] : null;
+  const dataUrl = ref ? readCoverDataUrl(ref) : null;
   if (!dataUrl) return res.status(404).json({ error: 'Обложка не найдена' });
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.json({ hash: param, coverHash: ref, dataUrl });
@@ -2716,7 +2997,7 @@ app.post('/api/covers/:hash', (req, res) => {
   if (!trackHash) return res.status(400).json({ error: 'Некорректный hash' });
 
   // Fast path: bind track to an already-uploaded coverHash without re-uploading image bytes
-  if (clientCoverHash && coverBlobs[clientCoverHash]) {
+  if (clientCoverHash && hasCoverHash(clientCoverHash)) {
     trackCoverRefs[trackHash] = clientCoverHash;
     saveCoversStore();
     const entry = swarmTracks.get(trackHash);
@@ -2733,9 +3014,9 @@ app.post('/api/covers/:hash', (req, res) => {
   }
 
   const cHash = hashCoverStr(dataUrl);
-  const alreadyExisted = Boolean(coverBlobs[cHash]);
+  const alreadyExisted = hasCoverHash(cHash);
   if (!alreadyExisted) {
-    coverBlobs[cHash] = dataUrl;
+    persistDataUrlToMedia(dataUrl, cHash);
   }
   trackCoverRefs[trackHash] = cHash;
   saveCoversStore();
@@ -2787,7 +3068,12 @@ app.post('/api/artists', (req, res) => {
     id: `art-${Math.random().toString(36).slice(2, 10)}`,
     name: String(name).trim().slice(0, 80),
     bio: String(bio || '').trim().slice(0, 400),
-    avatarDataUrl: typeof avatarDataUrl === 'string' && avatarDataUrl.startsWith('data:image/') ? avatarDataUrl : undefined,
+    avatarDataUrl:
+      typeof avatarDataUrl === 'string' && avatarDataUrl.startsWith('data:image/')
+        ? persistDataUrlToMedia(avatarDataUrl)?.mediaUrl
+        : typeof avatarDataUrl === 'string' && avatarDataUrl.startsWith('/api/media/')
+          ? avatarDataUrl
+          : undefined,
     vibe: String(vibe || 'chill'),
     createdAt: Date.now(),
     createdBy: auth.user.displayName,
@@ -2808,7 +3094,13 @@ app.patch('/api/artists/:id', (req, res) => {
     ...artists[idx],
     ...(name ? { name: String(name).trim().slice(0, 80) } : {}),
     ...(typeof bio === 'string' ? { bio: bio.trim().slice(0, 400) } : {}),
-    ...(typeof avatarDataUrl === 'string' ? { avatarDataUrl: avatarDataUrl || undefined } : {}),
+    ...(typeof avatarDataUrl === 'string'
+      ? {
+          avatarDataUrl: avatarDataUrl.startsWith('data:image/')
+            ? persistDataUrlToMedia(avatarDataUrl)?.mediaUrl
+            : avatarDataUrl || undefined,
+        }
+      : {}),
     ...(vibe ? { vibe: String(vibe) } : {}),
   };
   artists[idx] = updated;
@@ -2849,7 +3141,12 @@ app.post('/api/playlists', (req, res) => {
     space: userSpace,
     name: String(name).trim().slice(0, 90),
     description: String(description || '').trim().slice(0, 300),
-    coverDataUrl: typeof coverDataUrl === 'string' && coverDataUrl.startsWith('data:image/') ? coverDataUrl : undefined,
+    coverDataUrl:
+      typeof coverDataUrl === 'string' && coverDataUrl.startsWith('data:image/')
+        ? persistDataUrlToMedia(coverDataUrl)?.mediaUrl
+        : typeof coverDataUrl === 'string' && coverDataUrl.startsWith('/api/media/')
+          ? coverDataUrl
+          : undefined,
     coverGradient: String(coverGradient || 'linear-gradient(145deg, #ff4d1a 0%, #991b1b 55%, #12090b 100%)'),
     trackHashes: Array.isArray(trackHashes) ? trackHashes.filter(Boolean) : [],
     createdAt: Date.now(),
@@ -2873,7 +3170,13 @@ app.patch('/api/playlists/:id', (req, res) => {
     ...cur,
     ...(name ? { name: String(name).trim().slice(0, 90) } : {}),
     ...(typeof description === 'string' ? { description: description.trim().slice(0, 300) } : {}),
-    ...(typeof coverDataUrl === 'string' ? { coverDataUrl: coverDataUrl || undefined } : {}),
+    ...(typeof coverDataUrl === 'string'
+      ? {
+          coverDataUrl: coverDataUrl.startsWith('data:image/')
+            ? persistDataUrlToMedia(coverDataUrl)?.mediaUrl
+            : coverDataUrl || undefined,
+        }
+      : {}),
     ...(coverGradient ? { coverGradient: String(coverGradient) } : {}),
     ...(Array.isArray(trackHashes) ? { trackHashes: trackHashes.filter(Boolean) } : {}),
     updatedAt: Date.now(),
