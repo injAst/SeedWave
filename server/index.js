@@ -557,6 +557,7 @@ function serializeRoom(room) {
     updatedAt: room.updatedAt,
     syncNonce: room.syncNonce || 0,
     queue: room.queue,
+    queueVotes: room.queueVotes || {},
     messages: room.messages.slice(-40),
   };
 }
@@ -587,6 +588,7 @@ function serializeRoomForCluster(room) {
     revision: Number(room.revision) || 1,
     syncNonce: room.syncNonce || 0,
     queue: room.queue,
+    queueVotes: room.queueVotes || {},
     messages: room.messages.slice(-40),
   };
 }
@@ -3487,7 +3489,30 @@ wss.on('connection', (ws) => {
         if (!currentPeer.roomCode) break;
         const room = rooms.get(currentPeer.roomCode);
         if (!room || !msg.hash) break;
+        if (!room.queueVotes) room.queueVotes = {};
         if (!room.queue.includes(msg.hash)) room.queue.push(msg.hash);
+        // Auto-vote for the track you just added
+        const voters = new Set(room.queueVotes[msg.hash] || []);
+        voters.add(currentPeer.peerId);
+        room.queueVotes[msg.hash] = Array.from(voters);
+        room.queue.sort((a, b) => (room.queueVotes[b]?.length || 0) - (room.queueVotes[a]?.length || 0));
+        room.revision = (Number(room.revision) || 1) + 1;
+        broadcastRoom(room);
+        publishRoomToCluster(room);
+        break;
+      }
+
+      case 'room_vote_track': {
+        if (!currentPeer.roomCode) break;
+        const room = rooms.get(currentPeer.roomCode);
+        if (!room || !msg.hash) break;
+        if (!room.queueVotes) room.queueVotes = {};
+        if (!room.queue.includes(msg.hash)) room.queue.push(msg.hash);
+        const voters = new Set(room.queueVotes[msg.hash] || []);
+        if (voters.has(currentPeer.peerId)) voters.delete(currentPeer.peerId);
+        else voters.add(currentPeer.peerId);
+        room.queueVotes[msg.hash] = Array.from(voters);
+        room.queue.sort((a, b) => (room.queueVotes[b]?.length || 0) - (room.queueVotes[a]?.length || 0));
         room.revision = (Number(room.revision) || 1) + 1;
         broadcastRoom(room);
         publishRoomToCluster(room);

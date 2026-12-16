@@ -2,6 +2,7 @@ export interface ListeningStats {
   totalSeconds: number;
   trackSeconds: Record<string, number>;
   artistSeconds: Record<string, number>;
+  lastPlayedAt: Record<string, number>;
 }
 
 const STATS_KEY = 'seedwave_listening_stats_v1';
@@ -10,20 +11,22 @@ export const EMPTY_STATS: ListeningStats = {
   totalSeconds: 0,
   trackSeconds: {},
   artistSeconds: {},
+  lastPlayedAt: {},
 };
 
 export function loadListeningStats(): ListeningStats {
   try {
     const raw = localStorage.getItem(STATS_KEY);
-    if (!raw) return { ...EMPTY_STATS, trackSeconds: {}, artistSeconds: {} };
+    if (!raw) return { ...EMPTY_STATS, trackSeconds: {}, artistSeconds: {}, lastPlayedAt: {} };
     const parsed = JSON.parse(raw);
     return {
       totalSeconds: Number(parsed?.totalSeconds) || 0,
       trackSeconds: parsed?.trackSeconds && typeof parsed.trackSeconds === 'object' ? parsed.trackSeconds : {},
       artistSeconds: parsed?.artistSeconds && typeof parsed.artistSeconds === 'object' ? parsed.artistSeconds : {},
+      lastPlayedAt: parsed?.lastPlayedAt && typeof parsed.lastPlayedAt === 'object' ? parsed.lastPlayedAt : {},
     };
   } catch {
-    return { ...EMPTY_STATS, trackSeconds: {}, artistSeconds: {} };
+    return { ...EMPTY_STATS, trackSeconds: {}, artistSeconds: {}, lastPlayedAt: {} };
   }
 }
 

@@ -21,6 +21,7 @@ export interface AppSettings {
   autoSeedDownloaded: boolean;
   ephemeralCache: boolean;
   crossfadeSec?: number;
+  normalizeVolume?: boolean;
   eqPreset?: 'flat' | 'bass' | 'vocal' | 'electronic' | 'night' | 'custom';
   eqGains?: number[];
 }
@@ -43,6 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSeedDownloaded: true,
   ephemeralCache: false,
   crossfadeSec: 0,
+  normalizeVolume: true,
   eqPreset: 'flat',
   eqGains: [0, 0, 0, 0, 0],
 };
@@ -166,6 +168,7 @@ export interface RoomState {
   updatedAt: number;
   syncNonce?: number;
   queue: string[];
+  queueVotes?: Record<string, string[]>;
   messages: RoomMessage[];
 }
 

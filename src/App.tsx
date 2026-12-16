@@ -48,6 +48,12 @@ import {
   Mic2,
   Sliders,
   Timer,
+  ListPlus,
+  ThumbsUp,
+  Zap,
+  Clock,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -199,7 +205,20 @@ export default function App() {
   const [sleepRemainingMin, setSleepRemainingMin] = useState<number | null>(null);
   const [offlineProgress, setOfflineProgress] = useState<{ done: number; total: number } | null>(null);
   const [listeningStats, setListeningStats] = useState<ListeningStats>(() => loadListeningStats());
+  const [playNextQueue, setPlayNextQueue] = useState<SwarmTrack[]>([]);
+  const playNextQueueRef = useRef<SwarmTrack[]>([]);
+  playNextQueueRef.current = playNextQueue;
+  const [previewMode, setPreviewMode] = useState(false);
+  const previewModeRef = useRef(false);
+  previewModeRef.current = previewMode;
+  const [multiArtistModalOpen, setMultiArtistModalOpen] = useState(false);
+  const [multiArtistSelectedIds, setMultiArtistSelectedIds] = useState<string[]>([]);
+  const [multiArtistSearch, setMultiArtistSearch] = useState('');
+  const [activeMultiArtistNames, setActiveMultiArtistNames] = useState<string[]>([]);
+  const [roomQueueSearch, setRoomQueueSearch] = useState('');
   const eqFiltersRef = useRef<BiquadFilterNode[]>([]);
+  const compressorRef = useRef<DynamicsCompressorNode | null>(null);
+  const normGainRef = useRef<GainNode | null>(null);
   const deckARef = useRef<HTMLAudioElement | null>(null);
   const deckBRef = useRef<HTMLAudioElement | null>(null);
   const xfadeRafRef = useRef<number>(0);
@@ -1449,7 +1468,23 @@ export default function App() {
         node.connect(filters[i]);
         node = filters[i];
       }
-      node.connect(analyser);
+
+      // Loudness Normalization Mastering Compressor + Makeup Gain (evens out quiet vs loud tracks in real time!)
+      const comp = ctx.createDynamicsCompressor();
+      const normGain = ctx.createGain();
+      const normOn = settingsRef.current.normalizeVolume !== false;
+      comp.threshold.value = normOn ? -18 : 0;
+      comp.knee.value = normOn ? 18 : 0;
+      comp.ratio.value = normOn ? 4 : 1;
+      comp.attack.value = 0.006;
+      comp.release.value = 0.22;
+      normGain.gain.value = normOn ? 1.18 : 1.0;
+      compressorRef.current = comp;
+      normGainRef.current = normGain;
+
+      node.connect(comp);
+      comp.connect(normGain);
+      normGain.connect(analyser);
       analyser.connect(ctx.destination);
       audioCtxRef.current = ctx;
       setAnalyserState(analyser);
@@ -1488,10 +1523,25 @@ export default function App() {
         standby.removeAttribute('src');
         standby.volume = volume;
       }
-      audio.volume = volume;
+      // Mobile/TV gentle ReplayGain peak normalization (when WebAudio compressor is bypassed)
+      const normScale =
+        isConsumerDevice && settingsRef.current.normalizeVolume !== false && track.waveformPeaks?.length
+          ? (() => {
+              const avg = track.waveformPeaks.reduce((s, v) => s + v, 0) / track.waveformPeaks.length;
+              return avg > 0.62 ? Math.max(0.74, 0.58 / avg) : 1;
+            })()
+          : 1;
+      audio.volume = Math.max(0, Math.min(1, volume * normScale));
 
       ensureAudioGraph();
       const autoPlay = opts?.autoPlay ?? true;
+      // Preview Mode: start directly at 35% (chorus/drop) for fast library exploration!
+      const effectiveStartAt =
+        typeof opts?.startAt === 'number'
+          ? opts.startAt
+          : previewModeRef.current && !roomRef.current && track.duration > 35
+          ? Math.floor(track.duration * 0.35)
+          : undefined;
       if (!opts?.keepWave) {
         setIsWaveActive(false);
       }
@@ -1553,8 +1603,8 @@ export default function App() {
             const roomPos = computeRoomTargetPos();
             if (roomPos !== null) {
               audio.currentTime = roomPos;
-            } else if (typeof opts?.startAt === 'number') {
-              audio.currentTime = Math.max(0, Math.min(opts.startAt, track.duration || 9999));
+            } else if (typeof effectiveStartAt === 'number') {
+              audio.currentTime = Math.max(0, Math.min(effectiveStartAt, track.duration || 9999));
             } else if (currentTrackRef.current?.hash !== track.hash) {
               audio.currentTime = 0;
             }
@@ -1700,7 +1750,39 @@ export default function App() {
     }
   }, [ensureAudioGraph, playTrack, showToast]);
 
+  const queuePlayNext = useCallback(
+    (track: SwarmTrack) => {
+      setPlayNextQueue((prev) => [track, ...prev.filter((t) => t.hash !== track.hash)]);
+      showToast(`⏭ Следующим: ${track.artist} — ${track.title}`);
+    },
+    [showToast]
+  );
+
+  const movePlayNextItem = useCallback((idx: number, dir: -1 | 1) => {
+    setPlayNextQueue((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  }, []);
+
+  const removePlayNextItem = useCallback((idx: number) => {
+    setPlayNextQueue((prev) => prev.filter((_, i) => i !== idx));
+  }, []);
+
   const playNextWaveTrack = useCallback(() => {
+    // Check user's "Play Next" queue first without breaking My Wave!
+    if (playNextQueueRef.current.length > 0) {
+      const [nextQueued, ...rest] = playNextQueueRef.current;
+      playNextQueueRef.current = rest;
+      setPlayNextQueue(rest);
+      playTrack(nextQueued, { keepWave: true });
+      return;
+    }
+
     // Learn from listening behavior: early skip (<25% or <22s) cools down track & artist; >=75% rewards artist & BPM!
     const cur = currentTrackRef.current;
     const audio = audioRef.current;
@@ -1798,6 +1880,13 @@ export default function App() {
 
   const playAdjacent = useCallback(
     (dir: 1 | -1) => {
+      if (dir === 1 && playNextQueueRef.current.length > 0) {
+        const [nextQueued, ...rest] = playNextQueueRef.current;
+        playNextQueueRef.current = rest;
+        setPlayNextQueue(rest);
+        playTrack(nextQueued, { keepWave: isWaveActiveRef.current });
+        return;
+      }
       if (isWaveActiveRef.current && dir === 1) {
         playNextWaveTrack();
         return;
@@ -2350,6 +2439,9 @@ export default function App() {
     }
 
     const getNextCrossfadeCandidate = (): SwarmTrack | null => {
+      if (playNextQueueRef.current.length > 0) {
+        return playNextQueueRef.current[0];
+      }
       if (isWaveActiveRef.current) {
         return waveQueueRef.current[0] || null;
       }
@@ -2464,6 +2556,13 @@ export default function App() {
               setDuration(inDeck.duration || nextTr.duration || 0);
               setCurrentTime(0);
 
+              // If this track came from user's Play Next queue, pop it so it doesn't play twice
+              if (playNextQueueRef.current[0]?.hash === nextTr.hash) {
+                const rest = playNextQueueRef.current.slice(1);
+                playNextQueueRef.current = rest;
+                setPlayNextQueue(rest);
+              }
+
               setRecentHashes((prev) => {
                 const next = [nextTr.hash, ...prev.filter((h) => h !== nextTr.hash)].slice(0, 40);
                 try {
@@ -2508,6 +2607,19 @@ export default function App() {
               xfadePreparedRef.current = null;
             });
         }
+      }
+
+      // Preview Mode: auto-advance after 25s chorus preview!
+      if (
+        previewModeRef.current &&
+        !roomRef.current &&
+        !audio.paused &&
+        dur > 40 &&
+        audio.currentTime >= Math.floor(dur * 0.35) + 25
+      ) {
+        if (isWaveActiveRef.current) playNextWaveTrack();
+        else playAdjacent(1);
+        return;
       }
 
       const card = activePostcardRef.current;
@@ -2608,6 +2720,18 @@ export default function App() {
     };
   }, [playAdjacent, playNextWaveTrack, playTrack, volume]);
 
+  // Sync Loudness Normalization Compressor live
+  useEffect(() => {
+    const comp = compressorRef.current;
+    const gain = normGainRef.current;
+    if (!comp || !gain) return;
+    const on = settings.normalizeVolume !== false;
+    comp.threshold.value = on ? -18 : 0;
+    comp.knee.value = on ? 18 : 0;
+    comp.ratio.value = on ? 4 : 1;
+    gain.gain.value = on ? 1.18 : 1.0;
+  }, [settings.normalizeVolume]);
+
   // Sync 5-band Equalizer gains live into WebAudio filters
   useEffect(() => {
     const gains = settings.eqGains || [0, 0, 0, 0, 0];
@@ -2678,6 +2802,7 @@ export default function App() {
           totalSeconds: prev.totalSeconds + 5,
           trackSeconds: { ...prev.trackSeconds, [tr.hash]: (prev.trackSeconds[tr.hash] || 0) + 5 },
           artistSeconds: { ...prev.artistSeconds, [artistKey]: (prev.artistSeconds[artistKey] || 0) + 5 },
+          lastPlayedAt: { ...(prev.lastPlayedAt || {}), [tr.hash]: Date.now() },
         };
         saveListeningStats(next);
         return next;
@@ -3393,6 +3518,13 @@ export default function App() {
           </span>
         </div>
         <div className="track-actions" onClick={(e) => e.stopPropagation()}>
+          <button
+            className="icon-btn"
+            title="Играть следующим"
+            onClick={() => queuePlayNext(t)}
+          >
+            <ListPlus size={14} />
+          </button>
           <button
             className={`icon-btn ${liked ? 'btn-liked-icon' : ''}`}
             title={liked ? 'Убрать из любимого' : 'В любимое'}
@@ -5231,6 +5363,72 @@ export default function App() {
                   </section>
                 )}
 
+                {/* 1.25 Умные подборки: Забытые хиты + Новые в библиотеке + Быстрое превью 25с */}
+                <section className="collection-section">
+                  <div className="collection-sec-head">
+                    <span className="collection-sec-title">Умные подборки</span>
+                  </div>
+                  <div className="smart-picks-grid">
+                    <button
+                      className="smart-pick-card smart-pick-forgotten"
+                      onClick={() => {
+                        const pool = favoriteTracks.length > 0 ? favoriteTracks : tracks;
+                        const lastMap = listeningStats.lastPlayedAt || {};
+                        const forgotten = [...pool]
+                          .sort((a, b) => (lastMap[a.hash] || 0) - (lastMap[b.hash] || 0))
+                          .slice(0, 40);
+                        if (forgotten.length === 0) {
+                          showToast('Добавь треки в «Любимое», чтобы собрать Забытые хиты');
+                          return;
+                        }
+                        setActiveQueue(forgotten);
+                        setShuffle(false);
+                        playTrack(forgotten[0]);
+                        showToast(`🕰️ Забытые хиты (${forgotten.length} трек.)`);
+                      }}
+                    >
+                      <Clock size={22} color="#fbbf24" />
+                      <div className="smart-pick-title">Забытые хиты</div>
+                      <div className="smart-pick-sub">Любимое, что давно не играло</div>
+                    </button>
+
+                    <button
+                      className="smart-pick-card smart-pick-fresh"
+                      onClick={() => {
+                        const fresh = [...tracks].reverse().slice(0, 50);
+                        if (fresh.length === 0) return;
+                        setActiveQueue(fresh);
+                        setShuffle(false);
+                        playTrack(fresh[0]);
+                        showToast(`✨ Свежие в библиотеке (${fresh.length} трек.)`);
+                      }}
+                    >
+                      <Sparkles size={22} color="#38bdf8" />
+                      <div className="smart-pick-title">Новые в библиотеке</div>
+                      <div className="smart-pick-sub">Последние загруженные треки</div>
+                    </button>
+
+                    <button
+                      className={`smart-pick-card smart-pick-preview ${previewMode ? 'active' : ''}`}
+                      onClick={() => {
+                        const next = !previewMode;
+                        setPreviewMode(next);
+                        showToast(
+                          next
+                            ? '⚡ Режим превью включён: по 25с с припева каждого трека'
+                            : '⚡ Режим превью выключен'
+                        );
+                      }}
+                    >
+                      <Zap size={22} color={previewMode ? '#ff6b2b' : '#c084fc'} />
+                      <div className="smart-pick-title">
+                        {previewMode ? 'Превью: ВКЛ (25с)' : 'Быстрое превью'}
+                      </div>
+                      <div className="smart-pick-sub">Слушать по 25с с припева</div>
+                    </button>
+                  </div>
+                </section>
+
                 {/* 1.5 Мои итоги 2026 (Always visible inside Collection -> Overview!) */}
                 {(() => {
                   const topTracks = Object.entries(listeningStats.trackSeconds)
@@ -5304,13 +5502,23 @@ export default function App() {
                   );
                 })()}
 
-                {/* 2. Исполнители (circular avatars strip like Yandex Music) */}
+                {/* 2. Исполнители (circular avatars strip like Yandex Music + Multi-Artist Wave Mixer!) */}
                 {artists.length > 0 && (
                   <section className="collection-section">
                     <div className="collection-sec-head">
                       <button className="collection-sec-link" onClick={() => setCollectionView('artists')}>
                         <span className="collection-sec-title">Исполнители</span>
                         <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        style={{ padding: '6px 12px', fontSize: 12 }}
+                        onClick={() => {
+                          setMultiArtistSearch('');
+                          setMultiArtistModalOpen(true);
+                        }}
+                      >
+                        <Shuffle size={13} /> Собрать волну из артистов
                       </button>
                     </div>
                     <div className="collection-artists-strip">
@@ -5887,7 +6095,85 @@ export default function App() {
                 </div>
 
                 <div className="panel-card">
-                  <h3>Чат комнаты</h3>
+                {/* Room Track Queue & Live Voting */}
+                <div className="panel-card" style={{ marginBottom: 14 }}>
+                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                    <h3 style={{ margin: 0 }}>
+                      <ThumbsUp size={15} color="#ff6b2b" style={{ verticalAlign: -2, marginRight: 6 }} />
+                      Очередь и голосование ({room.queue.length})
+                    </h3>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      Больше голосов → играет следующим
+                    </span>
+                  </div>
+
+                  {room.queue.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+                      Очередь пока пуста — добавь трек ниже или из «Роя», чтобы голосовать вместе с друзьями.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                      {room.queue.map((hash, idx) => {
+                        const qt = tracks.find((tr) => tr.hash === hash);
+                        if (!qt) return null;
+                        const voters = room.queueVotes?.[hash] || [];
+                        const iVoted = Boolean(engineRef.current?.peerId && voters.includes(engineRef.current.peerId));
+                        return (
+                          <div key={hash} className="room-vote-row">
+                            <span className="room-vote-rank">#{idx + 1}</span>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div className="collection-mini-title">{qt.title}</div>
+                              <div className="collection-mini-artist">{qt.artist}</div>
+                            </div>
+                            <button
+                              className={`room-vote-btn ${iVoted ? 'voted' : ''}`}
+                              onClick={() => engineRef.current?.voteRoomTrack(hash)}
+                              title={iVoted ? 'Убрать голос' : 'Проголосовать за трек'}
+                            >
+                              <ThumbsUp size={13} fill={iVoted ? 'currentColor' : 'none'} />
+                              <span>{voters.length}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <input
+                    className="input"
+                    placeholder="Найти и добавить трек в голосование комнаты..."
+                    value={roomQueueSearch}
+                    onChange={(e) => setRoomQueueSearch(e.target.value)}
+                    style={{ marginBottom: roomQueueSearch.trim() ? 8 : 0 }}
+                  />
+                  {roomQueueSearch.trim() && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 190, overflowY: 'auto' }}>
+                      {tracks
+                        .filter((tr) =>
+                          `${tr.artist} ${tr.title}`.toLowerCase().includes(roomQueueSearch.trim().toLowerCase())
+                        )
+                        .slice(0, 8)
+                        .map((tr) => (
+                          <button
+                            key={tr.hash}
+                            className="quick-item"
+                            onClick={() => {
+                              engineRef.current?.addRoomQueue(tr.hash);
+                              setRoomQueueSearch('');
+                              showToast(`👍 Добавлено в голосование: ${tr.title}`);
+                            }}
+                          >
+                            <Plus size={14} color="#ff6b2b" />
+                            <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <strong>{tr.artist}</strong> — {tr.title}
+                            </span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                <h3>Чат комнаты</h3>
                   <div className="chat-box">
                     {room.messages.map((m) => (
                       <div key={m.id} className={`chat-msg ${m.system ? 'system' : ''}`}>
@@ -6234,6 +6520,22 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Auto Loudness Normalization */}
+                <div className="setting-row" style={{ marginBottom: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>Авто-выравнивание громкости</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      Сглаживает перепады между тихими и громкими треками в потоке
+                    </div>
+                  </div>
+                  <button
+                    className={`switch-btn ${settings.normalizeVolume !== false ? 'on' : ''}`}
+                    onClick={() => updateSetting('normalizeVolume', settings.normalizeVolume === false)}
+                  >
+                    <span className="switch-knob" />
+                  </button>
+                </div>
+
                 {/* Crossfade */}
                 <div className="setting-row" style={{ marginBottom: 10 }}>
                   <div>
@@ -6307,6 +6609,9 @@ export default function App() {
                 )}
 
                 <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+                  <button className="btn-secondary" onClick={() => setMultiArtistModalOpen(true)}>
+                    <Shuffle size={15} /> Волна из артистов
+                  </button>
                   <button className="btn-secondary" onClick={() => setCarModeOpen(true)}>
                     <Car size={15} /> Режим «В машине»
                   </button>
@@ -8763,8 +9068,54 @@ export default function App() {
           {upNextSidebarTracks.length > 0 && (
             <div>
               <div className="nav-section-label" style={{ paddingLeft: 4 }}>
-                Далее в очереди
+                Далее в очереди {playNextQueue.length > 0 ? `(${playNextQueue.length} добавл.)` : ''}
               </div>
+              {playNextQueue.length > 0 && (
+                <div className="quick-list" style={{ marginTop: 6, marginBottom: 8 }}>
+                  {playNextQueue.map((t, idx) => (
+                    <div key={`pn-${t.hash}-${idx}`} className="play-next-row">
+                      <button
+                        className="play-next-main"
+                        onClick={() => {
+                          removePlayNextItem(idx);
+                          playTrack(t, { keepWave: isWaveActive });
+                        }}
+                      >
+                        <div className="track-title" style={{ fontSize: 12.5 }}>{t.title}</div>
+                        <div className="track-meta" style={{ fontSize: 10.5 }}>{t.artist}</div>
+                      </button>
+                      <div className="play-next-ctrls">
+                        <button
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={() => movePlayNextItem(idx, -1)}
+                          disabled={idx === 0}
+                          title="Выше"
+                        >
+                          <ArrowUp size={11} />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={() => movePlayNextItem(idx, 1)}
+                          disabled={idx === playNextQueue.length - 1}
+                          title="Ниже"
+                        >
+                          <ArrowDown size={11} />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={() => removePlayNextItem(idx)}
+                          title="Убрать"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="quick-list" style={{ marginTop: 6 }}>
                 {upNextSidebarTracks.map((t) => {
                   const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
@@ -9070,6 +9421,96 @@ export default function App() {
           <span>Настройки</span>
         </button>
       </nav>
+
+      {/* MULTI-ARTIST WAVE MIXER MODAL */}
+      {multiArtistModalOpen && (
+        <div className="modal-backdrop" onClick={() => setMultiArtistModalOpen(false)}>
+          <div className="modal-card" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <div>
+                <h3 style={{ margin: 0 }}>Собрать волну из артистов</h3>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Выбери 2 или больше исполнителей для общего микса
+                </div>
+              </div>
+              <button className="icon-btn" onClick={() => setMultiArtistModalOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <input
+              className="input"
+              placeholder="Поиск исполнителя..."
+              value={multiArtistSearch}
+              onChange={(e) => setMultiArtistSearch(e.target.value)}
+              style={{ marginBottom: 10 }}
+            />
+
+            <div className="multi-artist-list">
+              {artists
+                .filter((a) => !multiArtistSearch.trim() || a.name.toLowerCase().includes(multiArtistSearch.trim().toLowerCase()))
+                .map((a) => {
+                  const selected = multiArtistSelectedIds.includes(a.id);
+                  return (
+                    <button
+                      key={a.id}
+                      className={`multi-artist-pill ${selected ? 'selected' : ''}`}
+                      onClick={() =>
+                        setMultiArtistSelectedIds((prev) =>
+                          prev.includes(a.id) ? prev.filter((id) => id !== a.id) : [...prev, a.id]
+                        )
+                      }
+                    >
+                      {selected ? <Check size={14} /> : <Plus size={14} />}
+                      <span>{a.name}</span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="row" style={{ justifyContent: 'space-between', marginTop: 14 }}>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  setMultiArtistSelectedIds([]);
+                  setActiveMultiArtistNames([]);
+                }}
+              >
+                Сбросить ({multiArtistSelectedIds.length})
+              </button>
+              <button
+                className="btn-primary"
+                disabled={multiArtistSelectedIds.length === 0}
+                onClick={() => {
+                  const chosen = artists.filter((a) => multiArtistSelectedIds.includes(a.id));
+                  const nameSet = new Set(chosen.map((a) => a.name.trim().toLowerCase()));
+                  const idSet = new Set(chosen.map((a) => a.id));
+                  const pool = tracks
+                    .filter(
+                      (tr) =>
+                        !dislikedSet.has(tr.hash) &&
+                        ((tr.artistId && idSet.has(tr.artistId)) || nameSet.has(tr.artist.trim().toLowerCase()))
+                    )
+                    .sort(() => Math.random() - 0.5);
+                  if (pool.length === 0) {
+                    showToast('У выбранных артистов нет доступных треков');
+                    return;
+                  }
+                  setActiveMultiArtistNames(chosen.map((a) => a.name));
+                  setActiveQueue(pool);
+                  setShuffle(true);
+                  setMultiArtistModalOpen(false);
+                  setTab('wave');
+                  playTrack(pool[0], { keepWave: false });
+                  showToast(`🔥 Волна: ${chosen.map((a) => a.name).join(' + ')} (${pool.length} трек.)`);
+                }}
+              >
+                <Play size={15} /> Запустить волну
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* SYNCED LYRICS OVERLAY (PC & Phone) */}
       {lyricsOpen && (

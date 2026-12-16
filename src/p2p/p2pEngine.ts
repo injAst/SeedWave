@@ -1607,6 +1607,10 @@ export class P2PEngine {
     this.sendWS({ type: 'room_queue_add', hash }, true);
   }
 
+  public voteRoomTrack(hash: string): void {
+    this.sendWS({ type: 'room_vote_track', hash }, true);
+  }
+
   public sendRoomReaction(emoji: string): void {
     this.sendWS({ type: 'room_react', emoji }, true);
   }
