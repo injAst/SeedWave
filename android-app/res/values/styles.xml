@@ -5,6 +5,10 @@
         <item name="android:colorPrimary">@color/accent_fire</item>
         <item name="android:colorPrimaryDark">@color/bg_dark</item>
         <item name="android:colorAccent">@color/accent_fire</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
