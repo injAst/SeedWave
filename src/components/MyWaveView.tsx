@@ -4,7 +4,9 @@ import {
   Car,
   Compass,
   Flame,
+  Globe,
   Heart,
+  Languages,
   Mic2,
   Moon,
   MoreHorizontal,
@@ -14,7 +16,6 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   Sparkles,
   HeartOff,
   Timer,
@@ -93,15 +94,16 @@ function fmtSec(sec: number): string {
 
 interface PresetWheelItem {
   key: string;
-  kind: 'char' | 'shake' | 'tune' | 'artist';
+  kind: 'char' | 'shake' | 'lang' | 'unheard' | 'mixer' | 'artist';
   charId?: WaveCharacter;
+  langId?: WaveLanguage;
   artistId?: string;
   label: string;
   sub?: string;
   accent: string;
   domeBg: string;
   avatarUrl?: string;
-  icon?: 'mix' | 'shake' | 'tune' | 'discovery' | 'chill' | 'energetic' | 'artist';
+  icon?: 'mix' | 'shake' | 'lang-ru' | 'lang-foreign' | 'unheard' | 'mixer' | 'discovery' | 'chill' | 'energetic' | 'artist';
 }
 
 export const MyWaveView: React.FC<MyWaveViewProps> = ({
@@ -170,7 +172,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     startTime: 0,
     active: false,
   });
-  const [tuneOpen, setTuneOpen] = useState(false);
   const [scrubSec, setScrubSec] = useState<number | null>(null);
   const [inlineLyrics, setInlineLyrics] = useState<{
     loading: boolean;
@@ -386,13 +387,42 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         icon: 'shake',
       },
       {
-        key: 'action-tune',
-        kind: 'tune',
-        label: 'Настроить волну',
-        sub: 'Язык и фильтры',
+        key: 'lang-ru',
+        kind: 'lang',
+        langId: 'ru',
+        label: 'Русское',
+        sub: 'Только на русском',
         accent: '#10b981',
         domeBg: 'radial-gradient(circle at 50% 18%, rgba(16, 185, 129, 0.66), rgba(6, 78, 59, 0.25) 75%)',
-        icon: 'tune',
+        icon: 'lang-ru',
+      },
+      {
+        key: 'lang-foreign',
+        kind: 'lang',
+        langId: 'foreign',
+        label: 'Иностранное',
+        sub: 'Зарубежный поток',
+        accent: '#6366f1',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(99, 102, 241, 0.68), rgba(30, 27, 75, 0.25) 75%)',
+        icon: 'lang-foreign',
+      },
+      {
+        key: 'filter-unheard',
+        kind: 'unheard',
+        label: 'Ещё не слышал',
+        sub: 'Новые из библиотеки',
+        accent: '#ec4899',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(236, 72, 153, 0.66), rgba(80, 7, 36, 0.25) 75%)',
+        icon: 'unheard',
+      },
+      {
+        key: 'action-mixer',
+        kind: 'mixer',
+        label: 'Из артистов',
+        sub: 'Собрать свой микс',
+        accent: '#f97316',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(249, 115, 22, 0.68), rgba(92, 32, 8, 0.25) 75%)',
+        icon: 'mixer',
       },
       {
         key: 'char-discovery',
@@ -610,8 +640,14 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
       setSlideDir('next');
       onShakeWave();
       window.setTimeout(() => setShaking(false), 520);
-    } else if (item.kind === 'tune') {
-      setTuneOpen((v) => !v);
+    } else if (item.kind === 'lang' && item.langId) {
+      setSlideDir('next');
+      onChangeLanguage?.(waveLanguage === item.langId ? 'all' : item.langId);
+    } else if (item.kind === 'unheard') {
+      setSlideDir('next');
+      onToggleUnheardOnly?.();
+    } else if (item.kind === 'mixer') {
+      onOpenArtistMixer?.();
     } else if (item.kind === 'char' && item.charId) {
       setSlideDir('next');
       onChangeCharacter(item.charId);
@@ -634,8 +670,14 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
         return <Sparkles size={size} color="#fff" />;
       case 'shake':
         return <Shuffle size={size} color="#181204" />;
-      case 'tune':
-        return <SlidersHorizontal size={size} color="#fff" />;
+      case 'lang-ru':
+        return <Languages size={size} color="#fff" />;
+      case 'lang-foreign':
+        return <Globe size={size} color="#fff" />;
+      case 'unheard':
+        return <Sparkles size={size} color="#fff" />;
+      case 'mixer':
+        return <Users size={size} color="#fff" />;
       case 'discovery':
         return <Compass size={size} color="#fff" />;
       case 'chill':
@@ -648,7 +690,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   };
 
   const isItemActive = (item: PresetWheelItem) => {
-    if (item.kind === 'tune') return tuneOpen || waveLanguage !== 'all' || waveUnheardOnly;
+    if (item.kind === 'lang') return waveLanguage === item.langId;
+    if (item.kind === 'unheard') return waveUnheardOnly;
     if (item.kind === 'artist') return activeArtistWaveId === item.artistId;
     if (item.kind === 'char') return !activeArtistWaveId && waveCharacter === item.charId;
     return false;
@@ -778,50 +821,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
           ) : (
             <div className="wave-hero-heading">
               Моя <span className="serif-italic">волна</span>
-            </div>
-          )}
-
-          {!isTVMode && tuneOpen && (
-            <div className="wave-tune-bar" onClick={(e) => e.stopPropagation()}>
-              <div className="wave-tune-group">
-                {(
-                  [
-                    { id: 'all', label: 'Все' },
-                    { id: 'ru', label: 'Русское' },
-                    { id: 'foreign', label: 'Иностранное' },
-                  ] as Array<{ id: WaveLanguage; label: string }>
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`wave-tune-pill ${waveLanguage === item.id ? 'active' : ''}`}
-                    onClick={() => onChangeLanguage?.(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <div className="wave-tune-group">
-                <button
-                  type="button"
-                  className={`wave-tune-pill ${waveUnheardOnly ? 'active' : ''}`}
-                  onClick={() => onToggleUnheardOnly?.()}
-                >
-                  <Sparkles size={12} /> Ещё не слышал
-                </button>
-                {onOpenArtistMixer && (
-                  <button
-                    type="button"
-                    className="wave-tune-pill"
-                    onClick={() => {
-                      setTuneOpen(false);
-                      onOpenArtistMixer();
-                    }}
-                  >
-                    <Users size={12} /> Из артистов
-                  </button>
-                )}
-              </div>
             </div>
           )}
 
@@ -1085,16 +1084,30 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
                   <div
                     ref={capsuleRef}
-                    className="wave-track-capsule"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (currentTrack && onOpenPlayer) onOpenPlayer();
-                      else onStartOrToggleWave();
-                    }}
+                    className={`wave-track-capsule ${scrubSec !== null ? 'scrubbing' : ''}`}
+                    onPointerDown={!isMobileViewport ? handleCapsulePointerDown : undefined}
+                    onPointerMove={!isMobileViewport ? handleCapsulePointerMove : undefined}
+                    onPointerUp={!isMobileViewport ? handleCapsulePointerUp : undefined}
+                    onPointerCancel={!isMobileViewport ? handleCapsulePointerUp : undefined}
+                    onClick={
+                      isMobileViewport
+                        ? (e) => {
+                            e.stopPropagation();
+                            if (currentTrack && onOpenPlayer) onOpenPlayer();
+                            else onStartOrToggleWave();
+                          }
+                        : (e) => e.stopPropagation()
+                    }
                     onTouchStart={(e) => e.stopPropagation()}
                     onTouchMove={(e) => e.stopPropagation()}
                     onTouchEnd={(e) => e.stopPropagation()}
-                    title={currentTrack ? 'Открыть плеер' : undefined}
+                    title={
+                      currentTrack
+                        ? isMobileViewport
+                          ? 'Открыть плеер'
+                          : 'Нажми или потяни влево/вправо, чтобы перемотать'
+                        : undefined
+                    }
                   >
                     <div className="wave-capsule-fill" style={{ width: `${pct}%` }} />
                     <div className="wave-capsule-content">
