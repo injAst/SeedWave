@@ -44,7 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   prefetchNextTrack: true,
   autoSeedDownloaded: true,
   ephemeralCache: false,
-  crossfadeSec: 0,
+  crossfadeSec: 4,
   normalizeVolume: true,
   eqPreset: 'flat',
   eqGains: [0, 0, 0, 0, 0],

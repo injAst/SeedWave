@@ -182,23 +182,35 @@ function loadSettings(): AppSettings {
     const raw = localStorage.getItem('seedwave_settings');
     if (raw) {
       const parsed = JSON.parse(raw);
+      let next: AppSettings = { ...baseDefaults, ...parsed };
+      let changed = false;
       if (isConsumer && !localStorage.getItem('seedwave_ephemeral_default_v1')) {
         localStorage.setItem('seedwave_ephemeral_default_v1', '1');
-        const next = { ...baseDefaults, ...parsed, ephemeralCache: true };
-        localStorage.setItem('seedwave_settings', JSON.stringify(next));
-        return next;
+        next = { ...next, ephemeralCache: true };
+        changed = true;
       }
-      return { ...baseDefaults, ...parsed };
+      if (!localStorage.getItem('seedwave_audio_defaults_v2')) {
+        localStorage.setItem('seedwave_audio_defaults_v2', '1');
+        next = {
+          ...next,
+          normalizeVolume: true,
+          crossfadeSec: (next.crossfadeSec ?? 0) > 0 ? next.crossfadeSec : 4,
+        };
+        changed = true;
+      }
+      if (changed) {
+        localStorage.setItem('seedwave_settings', JSON.stringify(next));
+      }
+      return next;
     }
   } catch {
     // ignore
   }
-  if (isConsumer) {
-    try {
-      localStorage.setItem('seedwave_ephemeral_default_v1', '1');
-    } catch {
-      // ignore
-    }
+  try {
+    if (isConsumer) localStorage.setItem('seedwave_ephemeral_default_v1', '1');
+    localStorage.setItem('seedwave_audio_defaults_v2', '1');
+  } catch {
+    // ignore
   }
   return baseDefaults;
 }
@@ -6848,159 +6860,6 @@ export default function App() {
               </div>
             </div>
 
-            {!isTVDevice && (
-              <div className="panel-card" style={{ marginBottom: 14 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Звук, таймер и инструменты
-                </div>
-
-                {/* Sleep Timer */}
-                <div className="setting-row" style={{ marginBottom: 10 }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                      <Timer size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
-                      Таймер сна
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      {sleepRemainingMin
-                        ? `Музыка плавно выключится через ${sleepRemainingMin} мин`
-                        : 'Автоматически выключить музыку с плавным затуханием'}
-                    </div>
-                  </div>
-                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    {[0, 15, 30, 60].map((m) => (
-                      <button
-                        key={m}
-                        className={`chip ${(m === 0 && !sleepEndAt) || (m > 0 && sleepRemainingMin && Math.abs(sleepRemainingMin - m) <= 2) ? 'active' : ''}`}
-                        onClick={() => {
-                          if (m === 0) {
-                            setSleepEndAt(null);
-                            if (audioRef.current) audioRef.current.volume = volume;
-                            showToast('🌙 Таймер сна выключен');
-                          } else {
-                            setSleepEndAt(Date.now() + m * 60000);
-                            showToast(`🌙 Таймер сна: ${m} мин`);
-                          }
-                        }}
-                      >
-                        {m === 0 ? 'Выкл' : `${m}м`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Auto Loudness Normalization */}
-                <div className="setting-row" style={{ marginBottom: 10 }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>Авто-выравнивание громкости</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Сглаживает перепады между тихими и громкими треками в потоке
-                    </div>
-                  </div>
-                  <button
-                    className={`switch-btn ${settings.normalizeVolume !== false ? 'on' : ''}`}
-                    onClick={() => updateSetting('normalizeVolume', settings.normalizeVolume === false)}
-                  >
-                    <span className="switch-knob" />
-                  </button>
-                </div>
-
-                {/* Crossfade */}
-                <div className="setting-row" style={{ marginBottom: 10 }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>Плавные переходы (Crossfade)</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Мягкое затухание в конце и плавный вход следующего трека
-                    </div>
-                  </div>
-                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    {[0, 2, 4, 6].map((sec) => (
-                      <button
-                        key={sec}
-                        className={`chip ${(settings.crossfadeSec || 0) === sec ? 'active' : ''}`}
-                        onClick={() => updateSetting('crossfadeSec', sec)}
-                      >
-                        {sec === 0 ? 'Выкл' : `${sec}с`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 5-Band WebAudio Equalizer (PC) */}
-                {!isConsumerDevice && (
-                  <div className="eq-settings-box">
-                    <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                        <Sliders size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
-                        Эквалайзер (5 полос)
-                      </div>
-                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                        {(Object.keys(EQ_PRESETS) as Array<keyof typeof EQ_PRESETS>).map((key) => (
-                          <button
-                            key={key}
-                            className={`chip ${(settings.eqPreset || 'flat') === key ? 'active' : ''}`}
-                            onClick={() => {
-                              updateSetting('eqPreset', key);
-                              updateSetting('eqGains', [...EQ_PRESETS[key].gains]);
-                            }}
-                          >
-                            {EQ_PRESETS[key].label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="eq-bands-grid">
-                      {['60 Гц', '230 Гц', '910 Гц', '3.6 кГц', '14 кГц'].map((label, idx) => {
-                        const val = (settings.eqGains || [0, 0, 0, 0, 0])[idx] || 0;
-                        return (
-                          <div key={label} className="eq-band-col">
-                            <span className="eq-band-val">{val > 0 ? `+${val}` : val} дБ</span>
-                            <input
-                              type="range"
-                              min={-8}
-                              max={8}
-                              step={0.5}
-                              value={val}
-                              className="range-slider"
-                              onChange={(e) => {
-                                const next = [...(settings.eqGains || [0, 0, 0, 0, 0])];
-                                next[idx] = parseFloat(e.target.value);
-                                updateSetting('eqPreset', 'custom');
-                                updateSetting('eqGains', next);
-                              }}
-                            />
-                            <span className="eq-band-label">{label}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-                  <button className="btn-secondary" onClick={() => setMultiArtistModalOpen(true)}>
-                    <Shuffle size={15} /> Волна из артистов
-                  </button>
-                  <button className="btn-secondary" onClick={() => setCarModeOpen(true)}>
-                    <Car size={15} /> Режим «В машине»
-                  </button>
-                  <button className="btn-secondary" onClick={() => setLyricsOpen(true)}>
-                    <Mic2 size={15} /> Текст текущего трека
-                  </button>
-                  {authUser && (
-                    <>
-                      <button className="btn-secondary" onClick={() => setTab('handoff')}>
-                        <ArrowRightLeft size={15} /> Handoff
-                      </button>
-                      <button className="btn-secondary" onClick={() => setTab('postcards')}>
-                        <Sparkles size={15} /> Открытки
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-
             <div className="panel-card">
               <div className="setting-row">
                 <div>
@@ -10403,7 +10262,7 @@ export default function App() {
             <div className="pc-sound-block">
               <div className="pc-sound-label">Плавный переход (Crossfade)</div>
               <div className="pc-sound-pills">
-                {[0, 3, 6, 10].map((sec) => (
+                {[0, 2, 4, 6].map((sec) => (
                   <button
                     key={sec}
                     type="button"
