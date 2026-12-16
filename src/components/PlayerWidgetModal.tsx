@@ -175,8 +175,16 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   }>({ loading: false, synced: [], plain: null });
   const [lyricClock, setLyricClock] = useState(currentTime);
   const [lyricOffset, setLyricOffset] = useState(0);
+  const [lyricScrollY, setLyricScrollY] = useState(0);
+  const lyricViewportRef = useRef<HTMLDivElement | null>(null);
+  const lyricRowRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const touchRef = useRef<{ x: number; y: number; mode: 'none' | 'h' | 'v' }>({ x: 0, y: 0, mode: 'none' });
+  const touchRef = useRef<{ x: number; y: number; mode: 'none' | 'h' | 'v'; active: boolean }>({
+    x: 0,
+    y: 0,
+    mode: 'none',
+    active: false,
+  });
   const seekBarRef = useRef<HTMLDivElement | null>(null);
 
   // Load saved per-track lyric sync offset
@@ -293,6 +301,17 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
     return idx;
   }, [inlineLyrics.synced, lyricClock, lyricOffset]);
 
+  // Smoothly center the active lyric row inside the viewport (identical to MyWaveView!)
+  useEffect(() => {
+    if (!showLyrics || inlineLyrics.synced.length === 0) return;
+    const vp = lyricViewportRef.current;
+    const focusIdx = activeLyricIdx >= 0 ? activeLyricIdx : 0;
+    const row = lyricRowRefs.current[focusIdx];
+    if (!vp || !row) return;
+    const targetY = vp.clientHeight * 0.44 - (row.offsetTop + row.offsetHeight / 2);
+    setLyricScrollY(targetY);
+  }, [showLyrics, activeLyricIdx, inlineLyrics.synced.length]);
+
   const toggleMute = () => {
     if (volume > 0) {
       setPrevVol(volume);
@@ -345,10 +364,14 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
         }}
         onTouchStart={(e) => {
           if (showQueue || menuOpen || deviceSheetOpen) return;
-          touchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, mode: 'none' };
+          if ((e.target as HTMLElement | null)?.closest('.fs-progress-block, .fs-seek-track, input, button')) {
+            touchRef.current.active = false;
+            return;
+          }
+          touchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, mode: 'none', active: true };
         }}
         onTouchMove={(e) => {
-          if (showQueue || menuOpen || deviceSheetOpen) return;
+          if (!touchRef.current.active || showQueue || menuOpen || deviceSheetOpen) return;
           const dx = e.touches[0].clientX - touchRef.current.x;
           const dy = e.touches[0].clientY - touchRef.current.y;
           if (touchRef.current.mode === 'none' && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
@@ -359,11 +382,12 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
           }
         }}
         onTouchEnd={(e) => {
-          if (showQueue || menuOpen || deviceSheetOpen) return;
+          if (!touchRef.current.active || showQueue || menuOpen || deviceSheetOpen) return;
           const dx = e.changedTouches[0].clientX - touchRef.current.x;
           const dy = e.changedTouches[0].clientY - touchRef.current.y;
           const mode = touchRef.current.mode;
           touchRef.current.mode = 'none';
+          touchRef.current.active = false;
           setCoverSwipeDx(0);
           if (mode === 'h' && Math.abs(dx) > 44) {
             if (dx < 0) onNext();
@@ -528,54 +552,47 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
           </div>
         ) : (
           <>
-            {/* Center Stage: EITHER Inline Synced Lyrics (identical to My Wave!) OR Hero Cover */}
+            {/* Center Stage: EITHER Inline Synced Lyrics (100% identical to MyWaveView!) OR Hero Cover */}
             {showLyrics ? (
               <div className="fs-lyrics-stage">
-                <div className="wave-inline-lyrics" style={{ width: '100%', height: '100%' }}>
+                <div className="wave-inline-lyrics" onClick={(e) => e.stopPropagation()}>
                   {inlineLyrics.loading ? (
-                    <div className="wave-lyric-empty">Ищу текст песни...</div>
+                    <div className="wave-lyric-status">Ищем текст песни…</div>
                   ) : inlineLyrics.synced.length > 0 ? (
-                    <>
-                      <div className="wave-lyric-stage">
-                        {inlineLyrics.synced.map((line, i) => {
-                          const dist = i - activeLyricIdx;
-                          if (dist < -3 || dist > 5) return null;
-                          const cls =
-                            dist === 0
-                              ? 'active'
-                              : dist === 1
-                                ? 'next'
-                                : dist === 2
-                                  ? 'near'
-                                  : dist === -1
-                                    ? 'past-1'
-                                    : dist <= -2
-                                      ? 'past-far'
-                                      : 'far';
-                          const yPx =
-                            dist === 0
-                              ? 0
-                              : dist === 1
-                                ? 56
-                                : dist === 2
-                                  ? 106
-                                  : dist > 2
-                                    ? 106 + (dist - 2) * 44
-                                    : dist === -1
-                                      ? -54
-                                      : -54 + (dist + 1) * 40;
-                          return (
-                            <button
-                              key={`${line.time}-${i}`}
-                              type="button"
-                              className={`wave-lyric-line ${cls}`}
-                              style={{ transform: `translate3d(0, ${yPx}px, 0)` }}
-                              onClick={() => onSeek(Math.max(0, line.time - lyricOffset))}
-                            >
-                              {line.text}
-                            </button>
-                          );
-                        })}
+                    <div className="wave-lyric-wrap">
+                      <div ref={lyricViewportRef} className="wave-lyric-viewport">
+                        <div
+                          className="wave-lyric-track"
+                          style={{ transform: `translate3d(0, ${lyricScrollY}px, 0)` }}
+                        >
+                          {inlineLyrics.synced.map((line, realIdx) => {
+                            const focus = activeLyricIdx >= 0 ? activeLyricIdx : 0;
+                            const delta = realIdx - focus;
+                            const cls =
+                              delta === 0
+                                ? 'active'
+                                : delta === 1
+                                  ? 'next-1'
+                                  : delta >= 2
+                                    ? 'next-2'
+                                    : delta === -1
+                                      ? 'past-1'
+                                      : 'past-2';
+                            return (
+                              <button
+                                key={`${realIdx}-${line.time}`}
+                                type="button"
+                                ref={(el) => {
+                                  lyricRowRefs.current[realIdx] = el;
+                                }}
+                                className={`wave-lyric-row ${cls}`}
+                                onClick={() => onSeek(Math.max(0, line.time - lyricOffset))}
+                              >
+                                {line.text}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                       <div className="wave-lyric-sync-bar">
                         <button
@@ -602,11 +619,11 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                           +0.5с
                         </button>
                       </div>
-                    </>
+                    </div>
                   ) : inlineLyrics.plain ? (
                     <div className="wave-lyric-plain">{inlineLyrics.plain}</div>
                   ) : (
-                    <div className="wave-lyric-empty">Текст для этого трека пока не найден</div>
+                    <div className="wave-lyric-status">Текст для этого трека пока не найден</div>
                   )}
                 </div>
               </div>
@@ -736,8 +753,13 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               </div>
             </div>
 
-            {/* Clean Thin White Progress Bar */}
-            <div className="fs-progress-block">
+            {/* Clean Thin White Progress Bar (isolated from swipe gestures so seeking NEVER skips tracks!) */}
+            <div
+              className="fs-progress-block"
+              onTouchStart={(e) => e.stopPropagation()}
+              onTouchMove={(e) => e.stopPropagation()}
+              onTouchEnd={(e) => e.stopPropagation()}
+            >
               <div
                 ref={seekBarRef}
                 className={`fs-seek-track ${scrubPct !== null ? 'scrubbing' : ''}`}

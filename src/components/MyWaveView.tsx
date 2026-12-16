@@ -62,6 +62,7 @@ interface MyWaveViewProps {
   onOpenRooms?: () => void;
   onCreateRoom?: () => void;
   onOpenHandoff?: () => void;
+  onOpenPlayer?: () => void;
   lyricsMode?: boolean;
   getAudioTime?: () => number;
   onOpenLyrics?: () => void;
@@ -121,6 +122,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   onOpenRooms,
   onCreateRoom,
   onOpenHandoff,
+  onOpenPlayer,
   lyricsMode = false,
   getAudioTime,
   onOpenLyrics,
@@ -920,15 +922,16 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
 
                   <div
                     ref={capsuleRef}
-                    className={`wave-track-capsule ${scrubSec !== null ? 'scrubbing' : ''}`}
-                    onPointerDown={handleCapsulePointerDown}
-                    onPointerMove={handleCapsulePointerMove}
-                    onPointerUp={handleCapsulePointerUp}
-                    onPointerCancel={handleCapsulePointerUp}
+                    className="wave-track-capsule"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (currentTrack && onOpenPlayer) onOpenPlayer();
+                      else onStartOrToggleWave();
+                    }}
                     onTouchStart={(e) => e.stopPropagation()}
                     onTouchMove={(e) => e.stopPropagation()}
                     onTouchEnd={(e) => e.stopPropagation()}
-                    title={currentTrack ? 'Потяни влево или вправо, чтобы перемотать' : undefined}
+                    title={currentTrack ? 'Открыть плеер' : undefined}
                   >
                     <div className="wave-capsule-fill" style={{ width: `${pct}%` }} />
                     <div className="wave-capsule-content">

@@ -5048,6 +5048,7 @@ export default function App() {
               setTab('rooms');
             }}
             onOpenHandoff={() => setTab('handoff')}
+            onOpenPlayer={() => currentTrack && setPlayerOpen(true)}
             lyricsMode={waveLyricsInline}
             getAudioTime={() => audioRef.current?.currentTime ?? currentTime}
             onOpenLyrics={() => setWaveLyricsInline((v) => !v)}
