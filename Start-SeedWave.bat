@@ -14,12 +14,20 @@ if %errorlevel%==0 (
   "C:\Program Files\Tailscale\tailscale.exe" up >nul 2>&1
 )
 
-rem 2. Check if SeedWave server is already listening on port 3001
-powershell -NoProfile -Command "try { $r = Invoke-WebRequest -Uri 'http://localhost:3001/api/cluster/ping' -UseBasicParsing -TimeoutSec 1; exit 0 } catch { exit 1 }" >nul 2>&1
+rem 2. Check if SeedWave server is already listening on port 3001 (IPv4 loopback, no proxy)
+call :ping_server
 if not %errorlevel%==0 (
-  start "SeedWave Server" /min cmd /c "cd /d "%~dp0" && node server/index.js"
-  timeout /t 2 /nobreak >nul
+  where node >nul 2>&1
+  if errorlevel 1 if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+  start "SeedWave Server" /min cmd /k "cd /d "%~dp0" && node server/index.js"
+  rem Wait up to ~30s until the server actually answers (big libraries take a few seconds to load)
+  for /l %%i in (1,1,60) do (
+    call :ping_server
+    if not errorlevel 1 goto server_ready
+    timeout /t 1 /nobreak >nul
+  )
 )
+:server_ready
 
 rem 3. Compute centered window coordinates for a sleek 1120x700 desktop window on any monitor
 for /f "tokens=1,2" %%a in ('powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $b = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $w = [Math]::Min(1120, [int]($b.Width * 0.72)); $h = [Math]::Min(700, [int]($b.Height * 0.76)); $x = [int]($b.Left + ($b.Width - $w) / 2); $y = [int]($b.Top + ($b.Height - $h) / 2); Write-Output ($w.ToString() + ',' + $h.ToString() + ' ' + $x.ToString() + ',' + $y.ToString())"') do (
@@ -53,3 +61,7 @@ if exist "%LocalAppData%\Yandex\YandexBrowser\Application\browser.exe" (
 
 start "" %URL%
 exit /b 0
+
+:ping_server
+curl.exe -s -m 2 --noproxy "*" -o nul http://127.0.0.1:3001/api/cluster/ping >nul 2>&1
+exit /b %errorlevel%

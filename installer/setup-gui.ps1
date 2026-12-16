@@ -279,6 +279,47 @@ function Run-InstallOrUpdate([bool]$isUpdateMode) {
     $TsExe = Join-Path $env:ProgramFiles "Tailscale\tailscale.exe"
     $TsIpn = Join-Path $env:ProgramFiles "Tailscale\tailscale-ipn.exe"
 
+    # HOST GUARD: if this PC IS the SeedWave server (installer opened on the host), never kill the running server
+    # and never replace shortcuts with a thin client — point them to the host project's Start-SeedWave.bat instead.
+    $hostRoot = $null
+    try {
+        $hi = Invoke-RestMethod -Uri "http://127.0.0.1:3001/api/host-info" -TimeoutSec 2
+        if ($hi -and $hi.rootDir -and (Test-Path (Join-Path $hi.rootDir "Start-SeedWave.bat"))) { $hostRoot = [string]$hi.rootDir }
+    } catch {}
+    if (-not $hostRoot) {
+        try {
+            $srvHost = ([Uri]$ServerUrl).Host
+            $localIps = @(Get-NetIPAddress -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress }) + @("localhost", "127.0.0.1")
+            if ($localIps -contains $srvHost) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    "Этот ПК и есть сервер SeedWave ($srvHost).`n`nУстановщик нужен только для других компьютеров. Здесь запускай SeedWave через Start-SeedWave.bat в папке проекта — он сам поднимет сервер и откроет приложение.",
+                    "SeedWave", "OK", "Information") | Out-Null
+                return
+            }
+        } catch {}
+    }
+    if ($hostRoot) {
+        $hostBat = Join-Path $hostRoot "Start-SeedWave.bat"
+        New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+        $hostLauncher = Join-Path $InstallDir "Launch-SeedWave.cmd"
+        [System.IO.File]::WriteAllText($hostLauncher, "@echo off`r`ncall `"$hostBat`"`r`n", [System.Text.Encoding]::ASCII)
+        try {
+            $wsh = New-Object -ComObject WScript.Shell
+            $desk = [Environment]::GetFolderPath("Desktop")
+            $lnk = $wsh.CreateShortcut((Join-Path $desk "SeedWave.lnk"))
+            $lnk.TargetPath = $hostBat
+            $lnk.WorkingDirectory = $hostRoot
+            $lnk.WindowStyle = 7
+            $ico = Join-Path $hostRoot "installer\seedwave.ico"
+            if (Test-Path $ico) { $lnk.IconLocation = $ico }
+            $lnk.Save()
+        } catch {}
+        [System.Windows.Forms.MessageBox]::Show(
+            "Этот ПК — сервер SeedWave (папка: $hostRoot).`n`nСервер НЕ останавливался. Ярлык SeedWave на рабочем столе теперь запускает сервер и приложение напрямую.",
+            "SeedWave", "OK", "Information") | Out-Null
+        return
+    }
+
     Set-UiBusy $true
     $txtLog.Clear()
     Log-Line ("=== " + ($(if ($isUpdateMode) { "ОБНОВЛЕНИЕ SEEDWAVE" } else { "УСТАНОВКА SEEDWAVE" })) + " ===")
@@ -431,11 +472,15 @@ function Run-InstallOrUpdate([bool]$isUpdateMode) {
 @echo off
 set "PATH=%ProgramFiles%\nodejs;%PATH%"
 set "NODE_DIR=$NodeDir"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { `$r = Invoke-WebRequest -Uri 'http://localhost:3001/api/network' -UseBasicParsing -TimeoutSec 1; if (`$r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
+curl.exe -s -m 2 --noproxy "*" -o nul http://127.0.0.1:3001/api/network >nul 2>&1
 if errorlevel 1 (
-  start "SeedWave Node" /min cmd /c "cd /d `"%NODE_DIR%`" && node server\index.js"
-  timeout /t 2 /nobreak >nul
+  start "SeedWave Node" /min cmd /k "cd /d `"%NODE_DIR%`" && node server\index.js"
+  for /l %%i in (1,1,45) do (
+    curl.exe -s -m 2 --noproxy "*" -o nul http://127.0.0.1:3001/api/network >nul 2>&1 && goto sw_ready
+    timeout /t 1 /nobreak >nul
+  )
 )
+:sw_ready
 set "URL=http://localhost:3001"
 set "CHROME=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"

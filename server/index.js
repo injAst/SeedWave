@@ -1166,6 +1166,13 @@ app.get('/api/network', (_req, res) => {
   });
 });
 
+// Loopback-only: lets the Windows installer detect that it runs ON the host PC and point shortcuts to this project folder
+app.get('/api/host-info', (req, res) => {
+  const ra = String(req.socket.remoteAddress || '');
+  if (!/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(ra)) return res.status(403).json({ error: 'forbidden' });
+  res.json({ rootDir: ROOT_DIR, ips: getLocalIPs(), tracksCount: swarmTracks.size });
+});
+
 app.get('/api/cluster/authkey', (req, res) => {
   if (!requireAdmin(req, res)) return;
   const saved = loadJson(FILES.tailscaleKey, { authKey: '' });
@@ -1962,9 +1969,9 @@ app.get('/api/download/windows-installer', (_req, res) => {
   const staticBatPath = path.join(ROOT_DIR, 'installer', 'SeedWave-Setup.bat');
   const savedKey = String(loadJson(FILES.tailscaleKey, { authKey: '' })?.authKey || '').trim();
 
-  // If owner saved a private Tailscale Reusable Auth Key locally, bake it into the downloaded installer on-the-fly
+  // Always build the installer on-the-fly from the latest setup-gui.ps1 (and bake the owner's private Tailscale key if saved)
   // (keeps public GitHub 100% clean and secret-free!)
-  if (savedKey && fs.existsSync(guiSrcPath)) {
+  if (fs.existsSync(guiSrcPath)) {
     try {
       const safeKey = savedKey.replace(/"/g, '');
       const ps1 = fs
