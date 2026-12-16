@@ -6415,6 +6415,8 @@ body.tv-mode .swarm-grid {
   padding: 0 14px 0 10px;
   gap: 12px;
   overflow: visible;
+  cursor: ew-resize;
+  user-select: none;
 }
 
 .pc-ym-progress-bg {

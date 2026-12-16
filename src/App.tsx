@@ -333,6 +333,8 @@ export default function App() {
   const [pcVolOpen, setPcVolOpen] = useState(false);
   const [pcQueueOpen, setPcQueueOpen] = useState(false);
   const [pcSoundOpen, setPcSoundOpen] = useState(false);
+  const [pcHandoffOpen, setPcHandoffOpen] = useState(false);
+  const pcBarScrubRef = useRef(false);
   const pcVolTimerRef = useRef<number | null>(null);
   const [prevVol, setPrevVol] = useState(0.85);
   const volumeRef = useRef(volume);
@@ -9056,7 +9058,43 @@ export default function App() {
         className="player-dock-outer"
         style={tab === 'wave' || isTVDevice ? { display: 'none' } : undefined}
       >
-        <footer className="player-bar pc-ym-bar">
+        <footer
+          className="player-bar pc-ym-bar"
+          onPointerDown={(e) => {
+            if (!currentTrack || duration <= 0) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('button, input, a, .pc-ym-more-popover, .pc-ym-vol-popover')) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            pcBarScrubRef.current = true;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            handleSeek(pct * duration);
+          }}
+          onPointerMove={(e) => {
+            if (!pcBarScrubRef.current || !currentTrack || duration <= 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            handleSeek(pct * duration);
+          }}
+          onPointerUp={(e) => {
+            if (!pcBarScrubRef.current) return;
+            pcBarScrubRef.current = false;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+          }}
+          onPointerCancel={() => {
+            pcBarScrubRef.current = false;
+          }}
+        >
           {/* Interactive Progress Background Fill + Top Scrub Line */}
           <div
             className="pc-ym-progress-bg"
@@ -9115,6 +9153,19 @@ export default function App() {
                         >
                           <Users size={15} />
                           <span>Слушать в комнате</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fs-more-item"
+                          onClick={() => {
+                            setPcMoreOpen(false);
+                            setPcSoundOpen(false);
+                            setPcQueueOpen(false);
+                            setPcHandoffOpen(true);
+                          }}
+                        >
+                          <ArrowRightLeft size={15} />
+                          <span>Handoff (устройства)</span>
                         </button>
                         <button
                           type="button"
@@ -9931,6 +9982,102 @@ export default function App() {
                     );
                   })}
                 </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* PC FLOATING HANDOFF / DEVICES POPOVER CARD («Выберите устройство») */}
+      {pcHandoffOpen && !isMobileDevice && !isTVDevice && (
+        <div className="pc-sound-backdrop" onClick={() => setPcHandoffOpen(false)}>
+          <div className="pc-sound-card" style={{ width: 'min(420px, 92vw)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="pc-sound-head">
+              <h3>Выберите устройство</h3>
+              <button
+                type="button"
+                className="pc-sound-close"
+                onClick={() => setPcHandoffOpen(false)}
+                aria-label="Закрыть"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            {devices.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '12px 0' }}>
+                Нет других устройств онлайн. Открой SeedWave на телефоне или ТВ под своим аккаунтом.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {devices.map((d) => {
+                  const isMe = d.peerId === engineRef.current?.peerId;
+                  return (
+                    <div
+                      key={d.peerId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 12,
+                        background: isMe ? 'rgba(255, 77, 26, 0.12)' : 'rgba(255, 255, 255, 0.05)',
+                        border: isMe ? '1px solid rgba(255, 77, 26, 0.35)' : '1px solid rgba(255, 255, 255, 0.07)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        {d.deviceType === 'tv' ? (
+                          <Tv size={19} color="#38bdf8" />
+                        ) : d.deviceType === 'mobile' ? (
+                          <Smartphone size={19} color="#ff4d1a" />
+                        ) : (
+                          <Monitor size={19} color="#f59e0b" />
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {d.deviceName} {isMe && <span style={{ color: 'var(--accent)', fontWeight: 600 }}>• это устройство</span>}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {d.playbackState?.trackTitle
+                              ? `${d.playbackState.isPlaying ? '▶' : '⏸'} ${d.playbackState.trackTitle} (${formatTime(d.playbackState.position)})`
+                              : d.deviceType === 'tv'
+                              ? 'Телевизор • в ожидании'
+                              : d.deviceType === 'mobile'
+                              ? 'Телефон • в ожидании'
+                              : 'ПК • в ожидании'}
+                          </div>
+                        </div>
+                      </div>
+                      {!isMe && (
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ padding: '6px 10px', fontSize: 12 }}
+                            onClick={() => {
+                              handleTransferToDevice(d.peerId, d.deviceName);
+                              setPcHandoffOpen(false);
+                            }}
+                          >
+                            Передать
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '6px 10px', fontSize: 12 }}
+                            onClick={() => {
+                              engineRef.current?.pullFromDevice(d.peerId);
+                              setPcHandoffOpen(false);
+                            }}
+                          >
+                            Забрать
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
