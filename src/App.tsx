@@ -4145,6 +4145,22 @@ export default function App() {
             )}
           </nav>
 
+          {!navCollapsed && !isTVDevice && !isMobileDevice && !isAndroidApk && !isStandaloneApp && !isLocalPcServer && (
+            <div className="host-promo-card">
+              <div className="host-promo-title">
+                Музыка на <strong>Windows</strong>
+              </div>
+              <div className="host-promo-sub">Стань хостом — держи сервер вместе с нами</div>
+              <a
+                className="host-promo-btn"
+                href="/api/download/windows-installer"
+                download="SeedWave-Setup.bat"
+              >
+                Скачать
+              </a>
+            </div>
+          )}
+
           {/* Bottom Minimal Account + Luminous Status Ring around Avatar (green=online/playing, amber=idle, gray=offline) */}
           <button
             className="ym-account-row"
@@ -4185,22 +4201,6 @@ export default function App() {
               </div>
             )}
           </button>
-
-          {!navCollapsed && !isTVDevice && !isMobileDevice && !isAndroidApk && !isStandaloneApp && !isLocalPcServer && (
-            <div className="host-promo-card">
-              <div className="host-promo-title">
-                Музыка на <strong>Windows</strong>
-              </div>
-              <div className="host-promo-sub">Стань хостом — держи сервер вместе с нами</div>
-              <a
-                className="host-promo-btn"
-                href="/api/download/windows-installer"
-                download="SeedWave-Setup.bat"
-              >
-                Скачать
-              </a>
-            </div>
-          )}
         </aside>
       )}
 
