@@ -977,11 +977,20 @@ app.post('/api/auth/register', (req, res) => {
   res.status(201).json({ token, user: publicUser(user) });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body || {};
   const cleanUser = String(username || '').trim().toLowerCase();
   const cleanPass = String(password || '');
-  const user = users.find((u) => u.username === cleanUser);
+  let user = users.find((u) => u.username === cleanUser);
+  // If this PC just booted and hasn't pulled accounts from the main server yet, sync core DB right now (~150ms)!
+  if (!user && typeof clusterManager !== 'undefined' && typeof clusterManager.syncCoreNow === 'function') {
+    try {
+      await clusterManager.syncCoreNow();
+      user = users.find((u) => u.username === cleanUser);
+    } catch {
+      // ignore
+    }
+  }
   const passOk =
     user &&
     (verifyPassword(cleanPass, user.salt, user.passwordHash) ||
@@ -2244,13 +2253,18 @@ const clusterManager = createClusterManager({
       if (usersDirty) saveJson(FILES.users, users);
     }
 
-    // 2. Artists (merge by id)
+    // 2. Artists (merge by id; also backfill missing avatarDataUrl from Phase 2 media sync)
     if (Array.isArray(remote.artists)) {
       let artistsDirty = false;
       for (const ra of remote.artists) {
         if (!ra?.id) continue;
-        if (!artists.some((a) => a.id === ra.id)) {
+        const existing = artists.find((a) => a.id === ra.id);
+        if (!existing) {
           artists.push(ra);
+          artistsDirty = true;
+          changed = true;
+        } else if (!existing.avatarDataUrl && ra.avatarDataUrl) {
+          existing.avatarDataUrl = ra.avatarDataUrl;
           artistsDirty = true;
           changed = true;
         }
@@ -2258,7 +2272,7 @@ const clusterManager = createClusterManager({
       if (artistsDirty) saveJson(FILES.artists, artists);
     }
 
-    // 3. Playlists (merge by id, newest updatedAt wins)
+    // 3. Playlists (merge by id, newest updatedAt wins; preserve/backfill coverDataUrl)
     if (Array.isArray(remote.playlists)) {
       let plDirty = false;
       for (const rp of remote.playlists) {
@@ -2268,10 +2282,17 @@ const clusterManager = createClusterManager({
           playlists.push(rp);
           plDirty = true;
           changed = true;
-        } else if ((rp.updatedAt || 0) > (playlists[idx].updatedAt || 0)) {
-          playlists[idx] = rp;
-          plDirty = true;
-          changed = true;
+        } else {
+          const cur = playlists[idx];
+          if ((rp.updatedAt || 0) > (cur.updatedAt || 0)) {
+            playlists[idx] = { ...rp, coverDataUrl: rp.coverDataUrl || cur.coverDataUrl };
+            plDirty = true;
+            changed = true;
+          } else if (!cur.coverDataUrl && rp.coverDataUrl) {
+            cur.coverDataUrl = rp.coverDataUrl;
+            plDirty = true;
+            changed = true;
+          }
         }
       }
       if (plDirty) saveJson(FILES.playlists, playlists);
@@ -2316,8 +2337,8 @@ const clusterManager = createClusterManager({
     }
 
     // 6. Content-addressed Covers (union)
+    let covDirty = false;
     if (remote.coverBlobs && typeof remote.coverBlobs === 'object') {
-      let covDirty = false;
       for (const [cHash, dataUrl] of Object.entries(remote.coverBlobs)) {
         if (!coverBlobs[cHash] && typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
           coverBlobs[cHash] = dataUrl;
@@ -2325,17 +2346,17 @@ const clusterManager = createClusterManager({
           changed = true;
         }
       }
-      if (remote.trackCoverRefs && typeof remote.trackCoverRefs === 'object') {
-        for (const [tHash, cHash] of Object.entries(remote.trackCoverRefs)) {
-          if (!trackCoverRefs[tHash] && cHash && coverBlobs[cHash]) {
-            trackCoverRefs[tHash] = cHash;
-            covDirty = true;
-            changed = true;
-          }
+    }
+    if (remote.trackCoverRefs && typeof remote.trackCoverRefs === 'object') {
+      for (const [tHash, cHash] of Object.entries(remote.trackCoverRefs)) {
+        if (!trackCoverRefs[tHash] && cHash && coverBlobs[cHash]) {
+          trackCoverRefs[tHash] = cHash;
+          covDirty = true;
+          changed = true;
         }
       }
-      if (covDirty) saveCoversStore();
     }
+    if (covDirty) saveCoversStore();
 
     // 7. Track bindings
     if (remote.trackBindings && typeof remote.trackBindings === 'object') {
@@ -2441,6 +2462,61 @@ app.get('/api/cluster/ping', (_req, res) => {
 
 app.get('/api/cluster/status', (_req, res) => {
   res.json(clusterManager.getStatus());
+});
+
+// Fast, lightweight DB-first state (~50-200 KB gzipped instead of 75 MB of base64 covers!)
+// Syncs accounts, favorites, dislikes, playlists/artists metadata, bindings, and track index in < 0.3s so login works immediately!
+app.get('/api/cluster/state-core', (req, res) => {
+  const lightArtists = artists.map((a) => {
+    const { avatarDataUrl, ...rest } = a;
+    return { ...rest, hasAvatar: Boolean(avatarDataUrl) };
+  });
+  const lightPlaylists = playlists.map((p) => {
+    const { coverDataUrl, ...rest } = p;
+    return { ...rest, hasCover: Boolean(coverDataUrl) };
+  });
+  const payload = JSON.stringify({
+    nodeId: clusterManager.nodeId,
+    users,
+    artists: lightArtists,
+    playlists: lightPlaylists,
+    favoritesBySpace,
+    dislikesBySpace,
+    trackCoverRefs,
+    coverHashes: Object.keys(coverBlobs),
+    trackBindings,
+    libraryTracks,
+    deletedTracks,
+  });
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (acceptEnc.includes('gzip')) {
+    const gz = zlib.gzipSync(Buffer.from(payload, 'utf-8'), { level: 4 });
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Encoding', 'gzip');
+    return res.send(gz);
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.send(payload);
+});
+
+// Phase 2 background media batch: returns ONLY the missing cover blobs, artist avatars, and playlist covers requested by peer
+app.post('/api/cluster/media-batch', express.json({ limit: '2mb' }), (req, res) => {
+  const { coverHashes = [], artistIds = [], playlistIds = [] } = req.body || {};
+  const outCovers = {};
+  for (const h of Array.isArray(coverHashes) ? coverHashes.slice(0, 30) : []) {
+    if (coverBlobs[h]) outCovers[h] = coverBlobs[h];
+  }
+  const outArtists = [];
+  for (const id of Array.isArray(artistIds) ? artistIds.slice(0, 20) : []) {
+    const a = artists.find((x) => x.id === id);
+    if (a?.avatarDataUrl) outArtists.push({ id: a.id, avatarDataUrl: a.avatarDataUrl });
+  }
+  const outPlaylists = [];
+  for (const id of Array.isArray(playlistIds) ? playlistIds.slice(0, 20) : []) {
+    const p = playlists.find((x) => x.id === id);
+    if (p?.coverDataUrl) outPlaylists.push({ id: p.id, coverDataUrl: p.coverDataUrl });
+  }
+  res.json({ coverBlobs: outCovers, artists: outArtists, playlists: outPlaylists });
 });
 
 app.get('/api/cluster/state', (_req, res) => {

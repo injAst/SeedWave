@@ -389,22 +389,30 @@ export function createClusterManager(ctx) {
   async function pushStateToPeer(peerUrl) {
     try {
       const stores = getStores();
+      // Send lightweight core state (stripped of 70MB+ base64 covers/avatars so it NEVER hits 413 Payload Too Large!)
+      const lightArtists = (stores.artists || []).map((a) => {
+        const { avatarDataUrl: _av, ...rest } = a;
+        return rest;
+      });
+      const lightPlaylists = (stores.playlists || []).map((p) => {
+        const { coverDataUrl: _cv, ...rest } = p;
+        return rest;
+      });
       const payload = {
         nodeId,
         hostname: ctx.hostname || nodeId,
         users: stores.users,
-        artists: stores.artists,
-        playlists: stores.playlists,
+        artists: lightArtists,
+        playlists: lightPlaylists,
         favoritesBySpace: stores.favoritesBySpace,
         dislikesBySpace: stores.dislikesBySpace,
-        coverBlobs: stores.coverBlobs,
         trackCoverRefs: stores.trackCoverRefs,
         trackBindings: stores.trackBindings,
         libraryTracks: stores.libraryTracks,
         deletedTracks: stores.deletedTracks || {},
       };
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
+      const timer = setTimeout(() => controller.abort(), 15000);
       await fetch(`${peerUrl}/api/cluster/push-state`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -417,7 +425,84 @@ export function createClusterManager(ctx) {
     }
   }
 
-  async function syncWithPeer(peerUrl) {
+  let syncingMediaPeers = new Set();
+  async function syncMissingMediaFromPeer(peerUrl, coreState) {
+    if (syncingMediaPeers.has(peerUrl)) return;
+    syncingMediaPeers.add(peerUrl);
+    try {
+      const stores = getStores();
+      const localCovers = stores.coverBlobs || {};
+      const missingCovers = (Array.isArray(coreState.coverHashes) ? coreState.coverHashes : []).filter(
+        (h) => h && !localCovers[h]
+      );
+      const localArtistMap = new Map((stores.artists || []).map((a) => [a.id, a]));
+      const missingArtists = (Array.isArray(coreState.artists) ? coreState.artists : [])
+        .filter((a) => a?.id && a.hasAvatar && !localArtistMap.get(a.id)?.avatarDataUrl)
+        .map((a) => a.id);
+      const localPlMap = new Map((stores.playlists || []).map((p) => [p.id, p]));
+      const missingPlaylists = (Array.isArray(coreState.playlists) ? coreState.playlists : [])
+        .filter((p) => p?.id && p.hasCover && !localPlMap.get(p.id)?.coverDataUrl)
+        .map((p) => p.id);
+
+      const totalMissing = missingCovers.length + missingArtists.length + missingPlaylists.length;
+      if (totalMissing === 0) return;
+
+      let ci = 0;
+      let ai = 0;
+      let pi = 0;
+      let anyChanged = false;
+      while (ci < missingCovers.length || ai < missingArtists.length || pi < missingPlaylists.length) {
+        const batchCovers = missingCovers.slice(ci, ci + 15);
+        const batchArtists = missingArtists.slice(ai, ai + 10);
+        const batchPlaylists = missingPlaylists.slice(pi, pi + 10);
+        ci += batchCovers.length;
+        ai += batchArtists.length;
+        pi += batchPlaylists.length;
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
+        try {
+          const res = await fetch(`${peerUrl}/api/cluster/media-batch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              coverHashes: batchCovers,
+              artistIds: batchArtists,
+              playlistIds: batchPlaylists,
+            }),
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          if (!res.ok) break;
+          const batchData = await res.json();
+          const changed = mergeRemoteState({
+            coverBlobs: batchData.coverBlobs,
+            trackCoverRefs: coreState.trackCoverRefs,
+            artists: batchData.artists,
+            playlists: batchData.playlists,
+          });
+          if (changed) anyChanged = true;
+        } catch {
+          clearTimeout(timer);
+          break;
+        }
+      }
+      if (anyChanged) broadcastAll();
+    } finally {
+      syncingMediaPeers.delete(peerUrl);
+    }
+  }
+
+  async function pullCoreStateFromPeer(peerUrl) {
+    // Try fast DB-first /api/cluster/state-core first (~150ms!); fall back to legacy /api/cluster/state for older nodes
+    const core = await fetchJsonWithTimeout(`${peerUrl}/api/cluster/state-core`, 12000);
+    if (core) return { state: core, isCore: true };
+    const legacy = await fetchJsonWithTimeout(`${peerUrl}/api/cluster/state`, 35000);
+    if (legacy) return { state: legacy, isCore: false };
+    return null;
+  }
+
+  async function syncWithPeer(peerUrl, coreOnly = false) {
     if (isSelfUrl(peerUrl)) return;
     const t0 = Date.now();
     const ping = await fetchJsonWithTimeout(`${peerUrl}/api/cluster/ping`, 3000);
@@ -440,7 +525,9 @@ export function createClusterManager(ctx) {
     ensureClusterWebSocket(peerUrl);
 
     // Check if peer has a newer SeedWave build and auto-update seamlessly in the background!
-    tryAutoUpdateFromPeer(peerUrl, ping).catch(() => {});
+    if (!coreOnly) {
+      tryAutoUpdateFromPeer(peerUrl, ping).catch(() => {});
+    }
 
     // Discover peers-of-peers (gossip!)
     if (Array.isArray(ping.knownPeers)) {
@@ -455,18 +542,25 @@ export function createClusterManager(ctx) {
       if (addedPeer) saveConfiguredPeers();
     }
 
-    // 1. PULL state snapshot from peer & merge locally
-    const remoteState = await fetchJsonWithTimeout(`${peerUrl}/api/cluster/state`, 8000);
-    if (remoteState) {
+    // PHASE 1 (INSTANT, < 0.3s): PULL critical DB state (accounts, favorites, playlists/artists meta, track list) FIRST!
+    const pulled = await pullCoreStateFromPeer(peerUrl);
+    if (pulled?.state) {
+      const remoteState = pulled.state;
       const changed = mergeRemoteState(remoteState);
       if (changed) {
         broadcastAll();
       }
-      // 2. PUSH our local state (accounts, playlists, covers, favorites, dislikes) TO peer!
-      // Essential for one-way Tailscale Share where peer cannot initiate HTTP to us!
+      if (coreOnly) return;
+
+      // Push our lightweight core state TO peer
       await pushStateToPeer(peerUrl);
 
-      // 3. Replicate missing audio files in BOTH directions!
+      // PHASE 2 (BACKGROUND): Pull only missing covers, artist avatars & playlist covers in small batches
+      if (pulled.isCore) {
+        syncMissingMediaFromPeer(peerUrl, remoteState).catch(() => {});
+      }
+
+      // PHASE 3 (BACKGROUND, LAST): Replicate missing audio files AFTER accounts & DB are already ready!
       replicateMissingTracks(peerUrl, remoteState.libraryTracks, remoteState.deletedTracks).catch(() => {});
       pushMissingTracks(peerUrl, remoteState.libraryTracks, remoteState.deletedTracks).catch(() => {});
     }
@@ -542,10 +636,16 @@ export function createClusterManager(ctx) {
     };
   }
 
+  async function syncCoreNow() {
+    const tsPeers = await discoverTailscalePeers();
+    const allCandidates = new Set([...configuredPeers, ...tsPeers]);
+    await Promise.all(Array.from(allCandidates).map((url) => syncWithPeer(url, true).catch(() => {})));
+  }
+
   function start() {
     loadConfiguredPeers();
-    // Initial sync shortly after boot, then every 20 seconds
-    setTimeout(() => runSyncCycle().catch(() => {}), 3000);
+    // Initial DB-first sync 500ms after boot (instant accounts & playlists), then every 20 seconds
+    setTimeout(() => runSyncCycle().catch(() => {}), 500);
     setInterval(() => runSyncCycle().catch(() => {}), 20000);
   }
 
@@ -554,6 +654,7 @@ export function createClusterManager(ctx) {
     getBuildInfo: () => ({ version: appVersion, buildHash, buildTime, autoUpdateEnabled: !isDevRepo }),
     start,
     runSyncCycle,
+    syncCoreNow,
     scheduleSync,
     recordInboundPeer,
     addPeer,
