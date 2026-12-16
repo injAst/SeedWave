@@ -6729,10 +6729,14 @@ body.tv-mode .swarm-grid {
   z-index: 2;
 }
 
+.wave-hero-cluster.has-spotlight .wave-sonar-ring {
+  display: none !important;
+}
+
 .wave-artist-spotlight-stage {
   position: relative;
-  width: min(440px, 90vw);
-  height: min(370px, 48vh);
+  width: clamp(360px, 34vw, 560px);
+  height: clamp(340px, 50vh, 520px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -6917,6 +6921,33 @@ body.tv-mode .swarm-grid {
 
   .swarm-tile-title {
     font-size: clamp(13px, 0.95vw, 16.5px);
+  }
+}
+
+/* Whole-UI proportional scaling for large desktop monitors (FullHD / 1440p / Ultrawide / 4K) */
+@media (min-width: 1520px) and (min-height: 820px) {
+  body:not(.tv-mode) {
+    zoom: 1.08;
+  }
+}
+@media (min-width: 1760px) and (min-height: 940px) {
+  body:not(.tv-mode) {
+    zoom: 1.2;
+  }
+}
+@media (min-width: 2150px) and (min-height: 1120px) {
+  body:not(.tv-mode) {
+    zoom: 1.36;
+  }
+}
+@media (min-width: 2500px) and (min-height: 1300px) {
+  body:not(.tv-mode) {
+    zoom: 1.5;
+  }
+}
+@media (min-width: 3200px) and (min-height: 1650px) {
+  body:not(.tv-mode) {
+    zoom: 1.85;
   }
 }
 
