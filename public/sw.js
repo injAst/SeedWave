@@ -1,4 +1,4 @@
-const CACHE_NAME = 'seedwave-shell-v2';
+const CACHE_NAME = 'seedwave-shell-v3';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
