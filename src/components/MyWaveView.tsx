@@ -146,6 +146,9 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
   }>({ loading: false, synced: [], plain: null });
   const [lyricClock, setLyricClock] = useState(currentTime);
   const [lyricOffset, setLyricOffset] = useState(0);
+  const [lyricScrollY, setLyricScrollY] = useState(0);
+  const lyricViewportRef = useRef<HTMLDivElement | null>(null);
+  const lyricRowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const capsuleRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef(false);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
@@ -241,6 +244,17 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
     }
     return idx;
   }, [inlineLyrics.synced, lyricClock, lyricOffset]);
+
+  // Smoothly glide the entire lyric track so the active line centers like Apple Music (zero DOM snapping!)
+  useEffect(() => {
+    if (!lyricsMode || inlineLyrics.synced.length === 0) return;
+    const focusIdx = activeLyricIdx >= 0 ? activeLyricIdx : 0;
+    const vp = lyricViewportRef.current;
+    const row = lyricRowRefs.current[focusIdx];
+    if (!vp || !row) return;
+    const targetY = vp.clientHeight * 0.44 - (row.offsetTop + row.offsetHeight / 2);
+    setLyricScrollY(targetY);
+  }, [lyricsMode, activeLyricIdx, inlineLyrics.synced.length]);
 
   const nudgeInlineOffset = (delta: number) => {
     if (!currentTrack?.hash) return;
@@ -709,35 +723,40 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                 {inlineLyrics.loading ? (
                   <div className="wave-lyric-status">Ищем текст песни…</div>
                 ) : inlineLyrics.synced.length > 0 ? (
-                  <div className="wave-lyric-window">
-                    {(() => {
-                      const focus = activeLyricIdx >= 0 ? activeLyricIdx : 0;
-                      const start = Math.max(0, focus - 2);
-                      const end = Math.min(inlineLyrics.synced.length, start + 5);
-                      return inlineLyrics.synced.slice(start, end).map((line, offset) => {
-                        const realIdx = start + offset;
-                        const delta = realIdx - focus;
-                        const cls =
-                          delta === 0
-                            ? 'active'
-                            : delta === 1
-                            ? 'next-1'
-                            : delta >= 2
-                            ? 'next-2'
-                            : delta === -1
-                            ? 'past-1'
-                            : 'past-2';
-                        return (
-                          <button
-                            key={`${realIdx}-${line.time}`}
-                            className={`wave-lyric-row ${cls}`}
-                            onClick={() => onSeek?.(Math.max(0, line.time - lyricOffset))}
-                          >
-                            {line.text}
-                          </button>
-                        );
-                      });
-                    })()}
+                  <div className="wave-lyric-wrap">
+                    <div ref={lyricViewportRef} className="wave-lyric-viewport">
+                      <div
+                        className="wave-lyric-track"
+                        style={{ transform: `translate3d(0, ${lyricScrollY}px, 0)` }}
+                      >
+                        {inlineLyrics.synced.map((line, realIdx) => {
+                          const focus = activeLyricIdx >= 0 ? activeLyricIdx : 0;
+                          const delta = realIdx - focus;
+                          const cls =
+                            delta === 0
+                              ? 'active'
+                              : delta === 1
+                              ? 'next-1'
+                              : delta >= 2
+                              ? 'next-2'
+                              : delta === -1
+                              ? 'past-1'
+                              : 'past-2';
+                          return (
+                            <button
+                              key={`${realIdx}-${line.time}`}
+                              ref={(el) => {
+                                lyricRowRefs.current[realIdx] = el;
+                              }}
+                              className={`wave-lyric-row ${cls}`}
+                              onClick={() => onSeek?.(Math.max(0, line.time - lyricOffset))}
+                            >
+                              {line.text}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <div className="wave-lyric-sync-bar">
                       <button className="wave-sync-pill" onClick={() => nudgeInlineOffset(-0.5)} title="Сдвинуть текст раньше">
                         −0.5с

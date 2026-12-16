@@ -754,12 +754,30 @@ export default function App() {
         actionsRef.current?.togglePlay();
         return;
       }
-      if (e.key === 'MediaTrackNext' || e.key === 'ChannelUp' || e.key === 'PageDown') {
+      if (
+        e.key === 'MediaTrackNext' ||
+        e.key === 'MediaFastForward' ||
+        e.key === 'FastForward' ||
+        e.key === 'ChannelUp' ||
+        e.key === 'PageDown' ||
+        e.keyCode === 228 ||
+        e.keyCode === 90 ||
+        e.keyCode === 87
+      ) {
         e.preventDefault();
         actionsRef.current?.playAdjacent(1);
         return;
       }
-      if (e.key === 'MediaTrackPrevious' || e.key === 'ChannelDown' || e.key === 'PageUp') {
+      if (
+        e.key === 'MediaTrackPrevious' ||
+        e.key === 'MediaRewind' ||
+        e.key === 'Rewind' ||
+        e.key === 'ChannelDown' ||
+        e.key === 'PageUp' ||
+        e.keyCode === 227 ||
+        e.keyCode === 89 ||
+        e.keyCode === 88
+      ) {
         e.preventDefault();
         actionsRef.current?.playAdjacent(-1);
         return;
