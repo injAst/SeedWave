@@ -68,7 +68,7 @@ interface PlayerWidgetModalProps {
   onOpenHandoff?: () => void;
   onTransferToDevice?: (peerId: string, deviceName: string) => void;
   onPullFromDevice?: (peerId: string) => void;
-  onOpenPostcard?: (track: SwarmTrack) => void;
+  onShareTrack?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   onStartTrackWave?: (track: SwarmTrack) => void;
   onClose: () => void;
@@ -155,7 +155,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   onOpenHandoff,
   onTransferToDevice,
   onPullFromDevice,
-  onOpenPostcard,
+  onShareTrack,
   onCycleSleepTimer,
   onStartTrackWave,
   onClose,
@@ -727,16 +727,15 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                 <div className="fs-track-artist">{currentTrack.artist}</div>
               </div>
               <div className="fs-meta-actions" style={{ position: 'relative' }}>
-                {onOpenPostcard && (
+                {onShareTrack && (
                   <button
                     type="button"
                     className="fs-icon-bare"
                     onClick={() => {
-                      onClose();
-                      onOpenPostcard(currentTrack);
+                      onShareTrack(currentTrack);
                     }}
-                    title="Поделиться открыткой"
-                    aria-label="Поделиться"
+                    title="Поделиться треком"
+                    aria-label="Поделиться треком"
                   >
                     <Share size={20} />
                   </button>
@@ -995,18 +994,17 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
 
               {/* Action rows */}
               <div className="fs-sheet-rows">
-                {onOpenPostcard && (
+                {onShareTrack && (
                   <button
                     type="button"
                     className="fs-sheet-row"
                     onClick={() => {
                       setMenuOpen(false);
-                      onClose();
-                      onOpenPostcard(currentTrack);
+                      onShareTrack(currentTrack);
                     }}
                   >
                     <Share size={19} />
-                    <span>Поделиться открыткой</span>
+                    <span>Поделиться треком</span>
                   </button>
                 )}
                 {onOpenRooms && (

@@ -13,6 +13,7 @@ import {
   Pause,
   Play,
   Radio,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -81,6 +82,7 @@ interface MyWaveViewProps {
   getAudioTime?: () => number;
   onOpenLyrics?: () => void;
   onOpenCarMode?: () => void;
+  onShareTrack?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   sleepRemainingMin?: number | null;
   onStartVoice?: () => void;
@@ -153,6 +155,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
   getAudioTime,
   onOpenLyrics,
   onOpenCarMode,
+  onShareTrack,
   onCycleSleepTimer,
   sleepRemainingMin = null,
 }) => {
@@ -1363,6 +1366,19 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
             </div>
 
             <div className="fs-sheet-rows">
+              {canRate && onShareTrack && currentTrack && (
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onShareTrack(currentTrack);
+                  }}
+                >
+                  <Share2 size={19} />
+                  <span>Поделиться треком</span>
+                </button>
+              )}
               {canRate && onOpenRooms && (
                 <button
                   type="button"
@@ -1387,19 +1403,6 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                 >
                   <Radio size={19} />
                   <span>Создать эфир с друзьями</span>
-                </button>
-              )}
-              {canRate && onOpenHandoff && (
-                <button
-                  type="button"
-                  className="fs-sheet-row"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    onOpenHandoff();
-                  }}
-                >
-                  <ArrowRightLeft size={19} />
-                  <span>Handoff (передача на устройства)</span>
                 </button>
               )}
               {onCycleSleepTimer && (

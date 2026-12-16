@@ -3680,6 +3680,49 @@ export default function App() {
     return found?.wavePhotoUrl || null;
   }, [currentTrack, artistLookup]);
 
+  const pendingSharedTrackRef = useRef<string | null>(
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('track') : null
+  );
+
+  const handleShareTrack = useCallback(
+    async (tr: SwarmTrack) => {
+      const url = `${window.location.origin}/?track=${encodeURIComponent(tr.hash)}`;
+      const label = `${tr.artist} — ${tr.title}`;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && isMobileDevice) {
+          await navigator.share({ title: label, text: `Послушай в SeedWave: ${label}`, url });
+          return;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast(`🔗 Ссылка на «${label}» скопирована`);
+      } catch {
+        window.prompt('Ссылка на трек:', url);
+      }
+    },
+    [isMobileDevice, showToast]
+  );
+
+  useEffect(() => {
+    const targetHash = pendingSharedTrackRef.current;
+    if (!targetHash || tracks.length === 0) return;
+    const found = tracks.find((t) => t.hash === targetHash);
+    if (!found) return;
+    pendingSharedTrackRef.current = null;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('track');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch {
+      // ignore
+    }
+    playTrack(found);
+    showToast(`🎵 Трек по ссылке: ${found.artist} — ${found.title}`);
+  }, [tracks, playTrack, showToast]);
+
   const likedArtists = useMemo(() => {
     if (favoriteTracks.length === 0) return [];
     const likedIds = new Set<string>();
@@ -5187,6 +5230,7 @@ export default function App() {
             getAudioTime={() => audioRef.current?.currentTime ?? currentTime}
             onOpenLyrics={() => setWaveLyricsInline((v) => !v)}
             onOpenCarMode={() => setCarModeOpen(true)}
+            onShareTrack={handleShareTrack}
             onCycleSleepTimer={cycleSleepTimer}
             sleepRemainingMin={sleepRemainingMin}
             onDislike={() => {
@@ -9076,6 +9120,17 @@ export default function App() {
                           type="button"
                           className="fs-more-item"
                           onClick={() => {
+                            setPcMoreOpen(false);
+                            handleShareTrack(currentTrack);
+                          }}
+                        >
+                          <Share2 size={15} />
+                          <span>Поделиться треком</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fs-more-item"
+                          onClick={() => {
                             cycleSleepTimer();
                           }}
                         >
@@ -9920,11 +9975,7 @@ export default function App() {
           onOpenHandoff={() => setTab('handoff')}
           onTransferToDevice={handleTransferToDevice}
           onPullFromDevice={(peerId) => engineRef.current?.pullFromDevice(peerId)}
-          onOpenPostcard={(tr) => {
-            setPcTrackHash(tr.hash);
-            setPcStart(0);
-            setTab('postcards');
-          }}
+          onShareTrack={handleShareTrack}
           onCycleSleepTimer={cycleSleepTimer}
           onStartTrackWave={(tr) => {
             setActiveArtistWaveId(null);
