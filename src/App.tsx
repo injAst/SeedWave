@@ -25,6 +25,7 @@ import {
   ArrowRightLeft,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Copy,
   Check,
   Music2,
@@ -317,6 +318,8 @@ export default function App() {
   });
   const [pcMoreOpen, setPcMoreOpen] = useState(false);
   const [pcVolOpen, setPcVolOpen] = useState(false);
+  const [pcQueueOpen, setPcQueueOpen] = useState(false);
+  const [pcSoundOpen, setPcSoundOpen] = useState(false);
   const pcVolTimerRef = useRef<number | null>(null);
   const [prevVol, setPrevVol] = useState(0.85);
   const volumeRef = useRef(volume);
@@ -9763,9 +9766,12 @@ export default function App() {
             </button>
             <button
               type="button"
-              className="pc-ym-ctrl"
-              onClick={() => setTab('discover')}
-              title="Очередь и треки"
+              className={`pc-ym-ctrl ${pcQueueOpen ? 'active' : ''}`}
+              onClick={() => {
+                setPcSoundOpen(false);
+                setPcQueueOpen((v) => !v);
+              }}
+              title="Очередь воспроизведения"
               aria-label="Очередь"
             >
               <ListMusic size={18} />
@@ -9773,10 +9779,13 @@ export default function App() {
             <span className="pc-ym-divider" aria-hidden="true" />
             <button
               type="button"
-              className="pc-ym-ctrl"
-              onClick={() => setTab('settings')}
-              title="Эквалайзер и настройки"
-              aria-label="Эквалайзер"
+              className={`pc-ym-ctrl ${pcSoundOpen ? 'active' : ''}`}
+              onClick={() => {
+                setPcQueueOpen(false);
+                setPcSoundOpen((v) => !v);
+              }}
+              title="Настройки звука и эквалайзер"
+              aria-label="Настройки звука"
             >
               <SlidersHorizontal size={17} />
             </button>
@@ -10124,6 +10133,343 @@ export default function App() {
           }}
           onClose={() => setCarModeOpen(false)}
         />
+      )}
+
+      {/* PC FULL-SCREEN SPLIT-VIEW QUEUE OVERLAY (Yandex Music Desktop style!) */}
+      {pcQueueOpen && !isMobileDevice && !isTVDevice && currentTrack && (
+        <div className="pc-queue-overlay" onClick={() => setPcQueueOpen(false)}>
+          <button
+            type="button"
+            className="pc-queue-close"
+            onClick={() => setPcQueueOpen(false)}
+            aria-label="Закрыть очередь"
+          >
+            <ChevronDown size={22} />
+          </button>
+
+          <div className="pc-queue-layout" onClick={(e) => e.stopPropagation()}>
+            {/* Left: Large Track Cover + Title/Artist + Subtle Progress */}
+            <div className="pc-queue-left">
+              <div
+                className="pc-queue-big-cover"
+                style={{
+                  background: currentCoverUrl
+                    ? `url(${currentCoverUrl}) center/cover`
+                    : currentTrack.coverGradient,
+                }}
+              >
+                {!currentCoverUrl && <Music2 size={64} color="rgba(255,255,255,0.8)" />}
+              </div>
+              <div className="pc-queue-big-title">{currentTrack.title}</div>
+              <div className="pc-queue-big-artist">{currentTrack.artist}</div>
+              <div className="pc-queue-mini-bar">
+                <div className="pc-queue-mini-fill" style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+
+            {/* Right: Recently Played + Now Playing + Play Next + Up Next */}
+            <div className="pc-queue-right">
+              {recentHashes.slice(0, 2).map((h) => {
+                if (h === currentTrack.hash) return null;
+                const rt = trackByHash.get(h);
+                if (!rt) return null;
+                const rc = settings.loadCovers ? trackCovers[rt.hash] : undefined;
+                return (
+                  <div
+                    key={`rec-${rt.hash}`}
+                    className="pc-q-row dimmed"
+                    onClick={() => playTrack(rt)}
+                  >
+                    <div
+                      className="pc-q-thumb"
+                      style={{ background: rc ? `url(${rc}) center/cover` : rt.coverGradient }}
+                    >
+                      {!rc && <Music2 size={15} color="#fff" />}
+                    </div>
+                    <div className="pc-q-info">
+                      <div className="pc-q-title">{rt.title}</div>
+                      <div className="pc-q-artist">{rt.artist}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`pc-ym-ctrl ${favoriteHashes.has(rt.hash) ? 'liked' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(rt.hash);
+                      }}
+                    >
+                      <Heart size={15} fill={favoriteHashes.has(rt.hash) ? 'currentColor' : 'none'} />
+                    </button>
+                    <span className="pc-q-dur">{formatTime(rt.duration)}</span>
+                  </div>
+                );
+              })}
+
+              <div className="pc-q-now-head">
+                <span className="pc-q-now-kicker">
+                  {isWaveActive ? 'Сейчас играет Моя волна' : 'Сейчас играет'}
+                </span>
+                <h3 className="pc-q-now-heading">
+                  {waveSeedTrack
+                    ? `По треку: ${waveSeedTrack.title}`
+                    : activeArtistWaveId
+                      ? `В стиле: ${artists.find((a) => a.id === activeArtistWaveId)?.name || currentTrack.artist}`
+                      : isWaveActive
+                        ? 'Умный поток SeedWave'
+                        : currentTrack.artist}
+                </h3>
+              </div>
+
+              <div className="pc-q-row active" onClick={togglePlay}>
+                <div
+                  className="pc-q-thumb"
+                  style={{
+                    background: currentCoverUrl
+                      ? `url(${currentCoverUrl}) center/cover`
+                      : currentTrack.coverGradient,
+                  }}
+                >
+                  <span className="pc-q-thumb-play">
+                    {isPlaying ? <Pause size={15} fill="#09090b" color="#09090b" /> : <Play size={15} fill="#09090b" color="#09090b" />}
+                  </span>
+                </div>
+                <div className="pc-q-info">
+                  <div className="pc-q-title">{currentTrack.title}</div>
+                  <div className="pc-q-artist">{currentTrack.artist}</div>
+                </div>
+                <button
+                  type="button"
+                  className={`pc-ym-ctrl ${favoriteHashes.has(currentTrack.hash) ? 'liked' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleFavorite(currentTrack.hash);
+                  }}
+                >
+                  <Heart size={15} fill={favoriteHashes.has(currentTrack.hash) ? 'currentColor' : 'none'} />
+                </button>
+                <span className="pc-q-dur">{formatTime(currentTrack.duration)}</span>
+              </div>
+
+              {playNextQueue.length > 0 && (
+                <>
+                  <div className="pc-q-sec-label">Играть следующим ({playNextQueue.length})</div>
+                  {playNextQueue.map((t, idx) => {
+                    const tc = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                    return (
+                      <div
+                        key={`pq-${t.hash}-${idx}`}
+                        className="pc-q-row priority"
+                        onClick={() => {
+                          removePlayNextItem(idx);
+                          playTrack(t, { keepWave: isWaveActive });
+                        }}
+                      >
+                        <div
+                          className="pc-q-thumb"
+                          style={{ background: tc ? `url(${tc}) center/cover` : t.coverGradient }}
+                        >
+                          {!tc && <Music2 size={15} color="#fff" />}
+                        </div>
+                        <div className="pc-q-info">
+                          <div className="pc-q-title">{t.title}</div>
+                          <div className="pc-q-artist">{t.artist}</div>
+                        </div>
+                        <div className="fs-queue-ctrls" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="fs-q-btn"
+                            disabled={idx === 0}
+                            onClick={() => movePlayNextItem(idx, -1)}
+                          >
+                            <ArrowUp size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="fs-q-btn"
+                            disabled={idx === playNextQueue.length - 1}
+                            onClick={() => movePlayNextItem(idx, 1)}
+                          >
+                            <ArrowDown size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="fs-q-btn danger"
+                            onClick={() => removePlayNextItem(idx)}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
+              <div className="pc-q-sec-label">Далее в очереди</div>
+              {(isWaveActive ? waveQueue : upNextSidebarTracks).slice(0, 18).map((t) => {
+                if (t.hash === currentTrack.hash) return null;
+                const tc = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                return (
+                  <div
+                    key={`up-${t.hash}`}
+                    className="pc-q-row"
+                    onClick={() => playTrack(t, { keepWave: isWaveActive })}
+                  >
+                    <div
+                      className="pc-q-thumb"
+                      style={{ background: tc ? `url(${tc}) center/cover` : t.coverGradient }}
+                    >
+                      {!tc && <Music2 size={15} color="#fff" />}
+                    </div>
+                    <div className="pc-q-info">
+                      <div className="pc-q-title">{t.title}</div>
+                      <div className="pc-q-artist">{t.artist}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="pc-ym-ctrl"
+                      title="Играть следующим"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        queuePlayNext(t);
+                      }}
+                    >
+                      <ListPlus size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`pc-ym-ctrl ${favoriteHashes.has(t.hash) ? 'liked' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(t.hash);
+                      }}
+                    >
+                      <Heart size={15} fill={favoriteHashes.has(t.hash) ? 'currentColor' : 'none'} />
+                    </button>
+                    <span className="pc-q-dur">{formatTime(t.duration)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PC FLOATING SOUND & EQUALIZER POPOVER CARD («Настройки звука») */}
+      {pcSoundOpen && !isMobileDevice && !isTVDevice && (
+        <div className="pc-sound-backdrop" onClick={() => setPcSoundOpen(false)}>
+          <div className="pc-sound-card" onClick={(e) => e.stopPropagation()}>
+            <div className="pc-sound-head">
+              <h3>Настройки звука</h3>
+              <button
+                type="button"
+                className="pc-sound-close"
+                onClick={() => setPcSoundOpen(false)}
+                aria-label="Закрыть"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="pc-sound-row">
+              <div>
+                <div className="pc-sound-label">Авто-выравнивание громкости</div>
+                <div className="pc-sound-sub">Одинаковый уровень звука на всех треках</div>
+              </div>
+              <button
+                type="button"
+                className={`switch-btn ${settings.normalizeVolume !== false ? 'on' : ''}`}
+                onClick={() => updateSetting('normalizeVolume', settings.normalizeVolume === false)}
+                aria-label="Авто-выравнивание громкости"
+              />
+            </div>
+
+            <div className="pc-sound-block">
+              <div className="pc-sound-label">Плавный переход (Crossfade)</div>
+              <div className="pc-sound-pills">
+                {[0, 3, 6, 10].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    className={`pc-sound-pill ${(settings.crossfadeSec || 0) === sec ? 'active' : ''}`}
+                    onClick={() => updateSetting('crossfadeSec', sec)}
+                  >
+                    {sec === 0 ? 'Выкл' : `${sec}с`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pc-sound-row" style={{ marginTop: 4 }}>
+              <div>
+                <div className="pc-sound-label">Эквалайзер</div>
+                <div className="pc-sound-sub">5-полосный мастеринг в реальном времени</div>
+              </div>
+              <button
+                type="button"
+                className={`switch-btn ${settings.eqPreset && settings.eqPreset !== 'flat' ? 'on' : ''}`}
+                onClick={() => {
+                  if (settings.eqPreset && settings.eqPreset !== 'flat') {
+                    updateSetting('eqPreset', 'flat');
+                    updateSetting('eqGains', [0, 0, 0, 0, 0]);
+                  } else {
+                    updateSetting('eqPreset', 'bass');
+                    updateSetting('eqGains', [...EQ_PRESETS.bass.gains]);
+                  }
+                }}
+                aria-label="Эквалайзер"
+              />
+            </div>
+
+            {settings.eqPreset && settings.eqPreset !== 'flat' && (
+              <div className="pc-sound-eq-body">
+                <div className="pc-sound-pills">
+                  {(Object.keys(EQ_PRESETS) as Array<keyof typeof EQ_PRESETS>).map((id) => {
+                    const preset = EQ_PRESETS[id];
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`pc-sound-pill ${settings.eqPreset === id ? 'active' : ''}`}
+                        onClick={() => {
+                          updateSetting('eqPreset', id);
+                          updateSetting('eqGains', [...preset.gains]);
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="pc-sound-bands">
+                  {(['60Hz', '230Hz', '910Hz', '3.6k', '14k'] as const).map((lbl, idx) => {
+                    const val = settings.eqGains?.[idx] ?? 0;
+                    return (
+                      <div key={lbl} className="pc-sound-band">
+                        <span className="pc-sound-band-val">{val > 0 ? `+${val}` : val}</span>
+                        <input
+                          type="range"
+                          className="pc-sound-band-slider"
+                          min={-12}
+                          max={12}
+                          step={1}
+                          value={val}
+                          onChange={(e) => {
+                            const next = [...(settings.eqGains || [0, 0, 0, 0, 0])];
+                            next[idx] = Number(e.target.value);
+                            updateSetting('eqPreset', 'custom');
+                            updateSetting('eqGains', next);
+                          }}
+                        />
+                        <span className="pc-sound-band-lbl">{lbl}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* FULL-SCREEN PLAYER (Mobile only — PC uses the sleek Yandex-style mini-player dock!) */}
