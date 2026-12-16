@@ -3978,30 +3978,16 @@ html, body, #root {
   .player-dock-outer {
     left: 0;
     right: 0;
-    bottom: calc(var(--mobile-nav-h) + 6px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-nav-h) + 8px + env(safe-area-inset-bottom, 0px));
     padding: 0 10px;
   }
 
   .player-bar {
-    height: 58px;
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: 0 9px;
-    gap: 8px;
+    display: none !important;
   }
 
-  .player-buttons,
-  .player-right {
-    display: none;
-  }
-
-  .player-inner-pill {
-    height: 42px;
-  }
-
-  .mobile-player-actions {
+  .mobile-mini-player {
     display: flex !important;
-    align-items: center;
-    gap: 3px;
   }
 
   .mobile-nav {
@@ -5117,4 +5103,119 @@ body.tv-mode .swarm-grid {
 .tv-mode .wave-ambient-bg,
 .tv-mode .tv-bg-blur {
   filter: none !important;
+}
+
+/* Sleek Yandex-Music-Style Mobile Mini-Player (hidden on desktop, shown on <= 768px) */
+.mobile-mini-player {
+  display: none;
+  pointer-events: auto;
+  position: relative;
+  width: 100%;
+  height: 58px;
+  border-radius: 14px;
+  background: rgba(32, 32, 35, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  align-items: center;
+  padding: 0 8px 0 8px;
+  gap: 11px;
+  overflow: hidden;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-mini-player:active {
+  background: rgba(40, 40, 44, 0.98);
+}
+
+.mobile-mini-cover {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+}
+
+.mobile-mini-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+.mobile-mini-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+.mobile-mini-artist {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.58);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.mobile-mini-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mobile-mini-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, color 0.15s ease;
+}
+
+.mobile-mini-btn:active {
+  transform: scale(0.88);
+}
+
+.mobile-mini-btn.liked {
+  color: #ff4d6d;
+}
+
+.mobile-mini-btn.play-btn {
+  color: #ffffff;
+}
+
+.mobile-mini-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  pointer-events: none;
+}
+
+.mobile-mini-progress-fill {
+  height: 100%;
+  background: rgba(255, 255, 255, 0.72);
+  transition: width 0.35s linear;
 }

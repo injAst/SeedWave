@@ -9503,6 +9503,75 @@ export default function App() {
             </button>
           </div>
         </footer>
+
+        {/* SLEEK YANDEX-STYLE MOBILE MINI-PLAYER (shown on mobile on all tabs except My Wave) */}
+        <div
+          className="mobile-mini-player"
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (currentTrack) setPlayerOpen(true);
+            else setTab('wave');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              if (currentTrack) setPlayerOpen(true);
+              else setTab('wave');
+            }
+          }}
+        >
+          <div
+            className="mobile-mini-cover"
+            style={{
+              background: currentCoverUrl
+                ? `url(${currentCoverUrl}) center/cover`
+                : currentTrack?.coverGradient || 'var(--gradient)',
+            }}
+          >
+            {!currentCoverUrl && <Music2 size={18} color="rgba(255,255,255,0.85)" />}
+          </div>
+          <div className="mobile-mini-meta">
+            <div className="mobile-mini-title">{currentTrack?.title || 'Моя волна'}</div>
+            <div className="mobile-mini-artist">{currentTrack?.artist || 'Нажми, чтобы включить'}</div>
+          </div>
+          <div className="mobile-mini-btns" onClick={(e) => e.stopPropagation()}>
+            {currentTrack && (
+              <>
+                <button
+                  type="button"
+                  className="mobile-mini-btn"
+                  onClick={() => handleDislikeTrack(currentTrack.hash)}
+                  aria-label="Не нравится"
+                  title="Не нравится"
+                >
+                  <ThumbsDown size={18} />
+                </button>
+                <button
+                  type="button"
+                  className={`mobile-mini-btn ${favoriteHashes.has(currentTrack.hash) ? 'liked' : ''}`}
+                  onClick={() => handleToggleFavorite(currentTrack.hash)}
+                  aria-label="Нравится"
+                  title="Нравится"
+                >
+                  <Heart size={19} fill={favoriteHashes.has(currentTrack.hash) ? 'currentColor' : 'none'} />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="mobile-mini-btn play-btn"
+              onClick={togglePlay}
+              aria-label={isPlaying ? 'Пауза' : 'Продолжить'}
+              title={isPlaying ? 'Пауза' : 'Продолжить'}
+            >
+              {isPlaying ? <Pause size={21} fill="currentColor" /> : <Play size={21} fill="currentColor" />}
+            </button>
+          </div>
+          <div className="mobile-mini-progress" aria-hidden="true">
+            <div className="mobile-mini-progress-fill" style={{ width: `${progressPct}%` }} />
+          </div>
+        </div>
       </div>
 
       {/* MOBILE BOTTOM NAVIGATION (5 clean balanced tabs; Playlists & Artists live inside Collection!) */}
