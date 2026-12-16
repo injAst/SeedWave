@@ -200,9 +200,12 @@ export default function App() {
   const [offlineProgress, setOfflineProgress] = useState<{ done: number; total: number } | null>(null);
   const [listeningStats, setListeningStats] = useState<ListeningStats>(() => loadListeningStats());
   const eqFiltersRef = useRef<BiquadFilterNode[]>([]);
-  const fadeOutAudioRef = useRef<HTMLAudioElement | null>(null);
+  const deckARef = useRef<HTMLAudioElement | null>(null);
+  const deckBRef = useRef<HTMLAudioElement | null>(null);
   const xfadeRafRef = useRef<number>(0);
+  const xfadeActiveRef = useRef<boolean>(false);
   const xfadeStartedHashRef = useRef<string | null>(null);
+  const xfadePreparedRef = useRef<{ forHash: string; nextTrack: SwarmTrack; deck: HTMLAudioElement; ready: boolean } | null>(null);
   const lastTvTimeUpdateRef = useRef(0);
   const tabRef = useRef<TabId>(tab);
   tabRef.current = tab;
@@ -1309,7 +1312,8 @@ export default function App() {
     if (!audioCtxRef.current) {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       const ctx = new AudioCtx({ latencyHint: 'playback' });
-      const source = ctx.createMediaElementSource(audio);
+      const deckA = deckARef.current || audio;
+      const deckB = deckBRef.current;
       // 5-Band WebAudio Equalizer (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
       const freqs = [60, 230, 910, 3600, 14000];
       const savedGains = settingsRef.current.eqGains || [0, 0, 0, 0, 0];
@@ -1327,10 +1331,18 @@ export default function App() {
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.82;
 
-      let node: AudioNode = source;
-      for (const f of filters) {
-        node.connect(f);
-        node = f;
+      // Connect BOTH Deck A and Deck B into the same EQ + Analyser chain for zero-cut crossfade!
+      const sourceA = ctx.createMediaElementSource(deckA);
+      sourceA.connect(filters[0]);
+      if (deckB && deckB !== deckA) {
+        const sourceB = ctx.createMediaElementSource(deckB);
+        sourceB.connect(filters[0]);
+      }
+
+      let node: AudioNode = filters[0];
+      for (let i = 1; i < filters.length; i++) {
+        node.connect(filters[i]);
+        node = filters[i];
       }
       node.connect(analyser);
       analyser.connect(ctx.destination);
@@ -1357,6 +1369,21 @@ export default function App() {
       const engine = engineRef.current;
       const audio = audioRef.current;
       if (!engine || !audio) return;
+
+      // Cancel any in-progress crossfade immediately when the user manually plays a new track
+      if (xfadeRafRef.current) {
+        cancelAnimationFrame(xfadeRafRef.current);
+        xfadeRafRef.current = 0;
+      }
+      xfadeActiveRef.current = false;
+      xfadePreparedRef.current = null;
+      const standby = audio === deckARef.current ? deckBRef.current : deckARef.current;
+      if (standby) {
+        standby.pause();
+        standby.removeAttribute('src');
+        standby.volume = volume;
+      }
+      audio.volume = volume;
 
       ensureAudioGraph();
       const autoPlay = opts?.autoPlay ?? true;
@@ -2207,16 +2234,37 @@ export default function App() {
     if (!pcTrackHash && tracks.length > 0) setPcTrackHash(tracks[0].hash);
   }, [tracks, pcTrackHash]);
 
-  // Audio events + My Wave prefetch + Repeat
+  // Audio events + True Zero-Cut Dual-Deck Crossfade + My Wave prefetch + Repeat
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.volume = volume;
+    const deckA = deckARef.current;
+    const deckB = deckBRef.current;
+    const decks = [deckA, deckB].filter((d): d is HTMLAudioElement => Boolean(d));
+    if (decks.length === 0) return;
+    if (audioRef.current && !xfadeActiveRef.current) {
+      audioRef.current.volume = volume;
+    }
 
-    const onTimeUpdate = () => {
+    const getNextCrossfadeCandidate = (): SwarmTrack | null => {
+      if (isWaveActiveRef.current) {
+        return waveQueueRef.current[0] || null;
+      }
+      const list = activeQueueRef.current && activeQueueRef.current.length > 0 ? activeQueueRef.current : tracksRef.current;
+      if (!list || list.length <= 1) return null;
+      const curIdx = currentTrackRef.current ? list.findIndex((t) => t.hash === currentTrackRef.current?.hash) : -1;
+      if (shuffleRef.current) {
+        const others = list.filter((t) => t.hash !== currentTrackRef.current?.hash);
+        return others[Math.floor(Math.random() * others.length)] || null;
+      }
+      const nextIdx = curIdx >= 0 ? (curIdx + 1) % list.length : 0;
+      return list[nextIdx] || null;
+    };
+
+    const onTimeUpdate = (ev: Event) => {
+      const audio = ev.currentTarget as HTMLAudioElement;
+      if (audio !== audioRef.current) return;
+
       const dur = audio.duration || currentTrackRef.current?.duration || 0;
       if (isTVDevice) {
-        // On Yandex TV, skip UI timer re-renders when not on the Wave screen, and throttle to 1Hz on Wave!
         if (tabRef.current === 'wave') {
           const now = Date.now();
           if (now - lastTvTimeUpdateRef.current >= 950) {
@@ -2230,64 +2278,131 @@ export default function App() {
         setDuration(dur);
       }
 
-      // True Dual-Deck Equal-Power Overlapping Crossfade (next track actually starts playing early & overlaps!)
+      // TRUE ZERO-CUT DUAL-DECK CROSSFADE:
+      // Stage 1: Pre-buffer incoming track onto standby deck 3.5s before crossfade begins (outgoing track NEVER interrupted!)
+      // Stage 2: Start incoming deck at 0.001 volume & ramp equal-power cos/sin while outgoing keeps playing cleanly!
+      // Stage 3: Flip audioRef.current pointer to incoming deck with ZERO reload, ZERO seek, ZERO audio gap!
       const cfSec = Number(settingsRef.current.crossfadeSec || 0);
       const curTr = currentTrackRef.current;
-      if (
+      const canXfade =
         cfSec > 0 &&
-        curTr &&
+        Boolean(curTr) &&
         !roomRef.current &&
         !activePostcardRef.current &&
         repeatRef.current !== 'one' &&
         !audio.paused &&
         dur > cfSec * 2 + 4 &&
-        dur - audio.currentTime <= cfSec &&
-        xfadeStartedHashRef.current !== curTr.hash
-      ) {
-        xfadeStartedHashRef.current = curTr.hash;
-        recordWaveBehavior(curTr, 'complete');
+        decks.length >= 2;
 
-        // 1. Hand off outgoing track's tail to secondary fadeOutAudio deck at exact current millisecond
-        try {
-          if (xfadeRafRef.current) cancelAnimationFrame(xfadeRafRef.current);
-          if (!fadeOutAudioRef.current) {
-            fadeOutAudioRef.current = new Audio();
-            fadeOutAudioRef.current.crossOrigin = 'anonymous';
+      if (canXfade && curTr) {
+        const timeLeft = dur - audio.currentTime;
+        const standbyDeck = audio === deckARef.current ? deckBRef.current : deckARef.current;
+
+        // Stage 1: Preload & decode incoming track onto standbyDeck 3.5 seconds before overlap starts
+        if (
+          standbyDeck &&
+          timeLeft <= cfSec + 3.5 &&
+          timeLeft > cfSec &&
+          !xfadeActiveRef.current &&
+          xfadePreparedRef.current?.forHash !== curTr.hash
+        ) {
+          const nextTr = getNextCrossfadeCandidate();
+          if (nextTr && nextTr.hash !== curTr.hash && engineRef.current) {
+            const prep = { forHash: curTr.hash, nextTrack: nextTr, deck: standbyDeck, ready: false };
+            xfadePreparedRef.current = prep;
+            engineRef.current
+              .ensureTrackPlayable(nextTr, true)
+              .then((url) => {
+                if (xfadePreparedRef.current !== prep) return;
+                standbyDeck.pause();
+                standbyDeck.src = url;
+                standbyDeck.currentTime = 0;
+                standbyDeck.volume = 0.001;
+                standbyDeck.preload = 'auto';
+                standbyDeck.load();
+                prep.ready = true;
+              })
+              .catch(() => {
+                if (xfadePreparedRef.current === prep) xfadePreparedRef.current = null;
+              });
           }
-          const outDeck = fadeOutAudioRef.current;
-          outDeck.pause();
-          outDeck.src = audio.currentSrc || audio.src;
-          outDeck.currentTime = audio.currentTime;
+        }
+
+        // Stage 2: Trigger seamless overlapping crossfade (outgoing Deck keeps playing untouched!)
+        if (
+          standbyDeck &&
+          timeLeft <= cfSec &&
+          !xfadeActiveRef.current &&
+          xfadeStartedHashRef.current !== curTr.hash &&
+          xfadePreparedRef.current?.forHash === curTr.hash &&
+          xfadePreparedRef.current.ready
+        ) {
+          const nextTr = xfadePreparedRef.current.nextTrack;
+          const outDeck = audio;
+          const inDeck = standbyDeck;
+          xfadeStartedHashRef.current = curTr.hash;
+          xfadeActiveRef.current = true;
+          recordWaveBehavior(curTr, 'complete');
+
           const baseVol = Math.max(0.05, volume);
-          outDeck.volume = baseVol;
-          outDeck.play().catch(() => {});
+          inDeck.currentTime = 0;
+          inDeck.volume = 0.001;
 
-          // 2. Immediately start the NEXT track on primary deck at near-zero volume so both overlap!
-          audio.volume = 0.02;
-          if (isWaveActiveRef.current) playNextWaveTrack();
-          else playAdjacent(1);
+          inDeck
+            .play()
+            .then(() => {
+              // Promote incoming deck to primary UI & audioRef IMMEDIATELY — zero reload, zero gap!
+              audioRef.current = inDeck;
+              currentTrackRef.current = nextTr;
+              setCurrentTrack(nextTr);
+              setIsPlaying(true);
+              setDuration(inDeck.duration || nextTr.duration || 0);
+              setCurrentTime(0);
 
-          // 3. Equal-power cos/sin crossfade curve (constant perceived loudness, uninterrupted wave!)
-          const startTs = performance.now();
-          const durationMs = cfSec * 1000;
-          const stepFade = (now: number) => {
-            const p = Math.min(1, (now - startTs) / durationMs);
-            const angle = p * Math.PI * 0.5;
-            outDeck.volume = Math.max(0, Math.min(1, baseVol * Math.cos(angle)));
-            if (audioRef.current) {
-              audioRef.current.volume = Math.max(0.02, Math.min(1, baseVol * Math.sin(angle)));
-            }
-            if (p < 1) {
+              setRecentHashes((prev) => {
+                const next = [nextTr.hash, ...prev.filter((h) => h !== nextTr.hash)].slice(0, 40);
+                try {
+                  localStorage.setItem('seedwave_listening_history', JSON.stringify(next));
+                } catch {}
+                return next;
+              });
+              if (isWaveActiveRef.current) {
+                const hist = waveHistoryRef.current;
+                if (hist.stack[hist.index] !== nextTr.hash) {
+                  hist.stack = hist.stack.slice(0, hist.index + 1);
+                  hist.stack.push(nextTr.hash);
+                  if (hist.stack.length > 60) hist.stack.shift();
+                  hist.index = hist.stack.length - 1;
+                }
+              }
+
+              const startTs = performance.now();
+              const durationMs = Math.max(1200, Math.min(cfSec, timeLeft) * 1000);
+              const stepFade = (now: number) => {
+                if (!xfadeActiveRef.current) return;
+                const p = Math.min(1, (now - startTs) / durationMs);
+                const angle = p * Math.PI * 0.5;
+                outDeck.volume = Math.max(0, Math.min(1, baseVol * Math.cos(angle)));
+                inDeck.volume = Math.max(0.001, Math.min(1, baseVol * Math.sin(angle)));
+                if (p < 1) {
+                  xfadeRafRef.current = requestAnimationFrame(stepFade);
+                } else {
+                  outDeck.pause();
+                  outDeck.removeAttribute('src');
+                  outDeck.volume = baseVol;
+                  inDeck.volume = baseVol;
+                  xfadeActiveRef.current = false;
+                  xfadePreparedRef.current = null;
+                  xfadeRafRef.current = 0;
+                }
+              };
               xfadeRafRef.current = requestAnimationFrame(stepFade);
-            } else {
-              outDeck.pause();
-              outDeck.removeAttribute('src');
-              if (audioRef.current) audioRef.current.volume = baseVol;
-              xfadeRafRef.current = 0;
-            }
-          };
-          xfadeRafRef.current = requestAnimationFrame(stepFade);
-        } catch {}
+            })
+            .catch(() => {
+              xfadeActiveRef.current = false;
+              xfadePreparedRef.current = null;
+            });
+        }
       }
 
       const card = activePostcardRef.current;
@@ -2310,7 +2425,9 @@ export default function App() {
       }
     };
 
-    const onEnded = () => {
+    const onEnded = (ev: Event) => {
+      const audio = ev.currentTarget as HTMLAudioElement;
+      if (audio !== audioRef.current) return;
       setIsPlaying(false);
       if (currentTrackRef.current) {
         recordWaveBehavior(currentTrackRef.current, 'complete');
@@ -2329,10 +2446,7 @@ export default function App() {
       if (activeRoom) {
         const myPeerId = engineRef.current?.peerId;
         const isHost = !activeRoom.hostPeerId || activeRoom.hostPeerId === myPeerId;
-        if (!isHost) {
-          // Non-host members wait for the host to start & sync the next track cleanly (zero race condition!)
-          return;
-        }
+        if (!isHost) return;
         if (activeRoom.queue.length > 0) {
           const nextTrack = tracksRef.current.find((t) => t.hash === activeRoom.queue[0]);
           if (nextTrack) {
@@ -2354,7 +2468,9 @@ export default function App() {
       playAdjacent(1);
     };
 
-    const onVolumeChange = () => {
+    const onVolumeChange = (ev: Event) => {
+      const audio = ev.currentTarget as HTMLAudioElement;
+      if (audio !== audioRef.current || xfadeActiveRef.current) return;
       if (Number.isFinite(audio.volume)) {
         const nextVol = audio.muted ? 0 : Number(audio.volume.toFixed(2));
         setVolume((prev) => (Math.abs(prev - nextVol) >= 0.01 ? nextVol : prev));
@@ -2371,14 +2487,18 @@ export default function App() {
       }
     };
 
-    audio.addEventListener('timeupdate', onTimeUpdate);
-    audio.addEventListener('ended', onEnded);
-    audio.addEventListener('volumechange', onVolumeChange);
+    for (const d of decks) {
+      d.addEventListener('timeupdate', onTimeUpdate);
+      d.addEventListener('ended', onEnded);
+      d.addEventListener('volumechange', onVolumeChange);
+    }
     window.addEventListener('keydown', onKeyVolume);
     return () => {
-      audio.removeEventListener('timeupdate', onTimeUpdate);
-      audio.removeEventListener('ended', onEnded);
-      audio.removeEventListener('volumechange', onVolumeChange);
+      for (const d of decks) {
+        d.removeEventListener('timeupdate', onTimeUpdate);
+        d.removeEventListener('ended', onEnded);
+        d.removeEventListener('volumechange', onVolumeChange);
+      }
       window.removeEventListener('keydown', onKeyVolume);
     };
   }, [playAdjacent, playNextWaveTrack, playTrack, volume]);
@@ -3232,7 +3352,16 @@ export default function App() {
       {settings.enable3DAnimations && <div className="film-grain" aria-hidden="true" />}
       {settings.enable3DAnimations && <div ref={glowRef} className="cursor-glow" aria-hidden="true" />}
 
-      <audio ref={audioRef} crossOrigin="anonymous" playsInline />
+      {/* Permanent Dual Audio Decks (Deck A + Deck B) for true zero-cut overlapping Crossfade */}
+      <audio
+        ref={(el) => {
+          deckARef.current = el;
+          if (!audioRef.current && el) audioRef.current = el;
+        }}
+        crossOrigin="anonymous"
+        playsInline
+      />
+      <audio ref={deckBRef} crossOrigin="anonymous" playsInline />
       <input
         ref={fileInputRef}
         type="file"
