@@ -5102,7 +5102,7 @@ export default function App() {
                     (a) =>
                       (currentTrack.artistId && a.id === currentTrack.artistId) ||
                       a.name.trim().toLowerCase() === (currentTrack.artist || '').trim().toLowerCase()
-                  )?.avatarDataUrl || null
+                  )?.wavePhotoUrl || null
                 : null
             }
             activeArtistWaveName={

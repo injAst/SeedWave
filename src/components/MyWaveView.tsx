@@ -813,7 +813,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
             </div>
           ) : null}
 
-          {!isTVMode && currentTrack && !lyricsMode ? (
+          {!isTVMode && currentTrack && !lyricsMode && currentArtistAvatar ? (
             <div className="wave-artist-spotlight-name">{currentTrack.artist}</div>
           ) : (
             <div className="wave-hero-heading">

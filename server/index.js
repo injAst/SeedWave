@@ -1986,6 +1986,9 @@ app.post('/api/admin/cleanup', (req, res) => {
     if (typeof a?.avatarDataUrl === 'string' && a.avatarDataUrl.startsWith('/api/media/')) {
       activeCoverHashes.add(a.avatarDataUrl.slice('/api/media/'.length).replace(/\.[^.]+$/, ''));
     }
+    if (typeof a?.wavePhotoUrl === 'string' && a.wavePhotoUrl.startsWith('/api/media/')) {
+      activeCoverHashes.add(a.wavePhotoUrl.slice('/api/media/'.length).replace(/\.[^.]+$/, ''));
+    }
   }
   for (const p of playlists) {
     if (typeof p?.coverDataUrl === 'string' && p.coverDataUrl.startsWith('/api/media/')) {
@@ -2494,15 +2497,27 @@ const clusterManager = createClusterManager({
           const saved = persistDataUrlToMedia(normAv);
           if (saved) normAv = saved.mediaUrl;
         }
+        let normWave = ra.wavePhotoUrl;
+        if (typeof normWave === 'string' && normWave.startsWith('data:image/')) {
+          const saved = persistDataUrlToMedia(normWave);
+          if (saved) normWave = saved.mediaUrl;
+        }
         const existing = artists.find((a) => a.id === ra.id);
         if (!existing) {
-          artists.push({ ...ra, avatarDataUrl: normAv });
+          artists.push({ ...ra, avatarDataUrl: normAv, wavePhotoUrl: normWave });
           artistsDirty = true;
           changed = true;
-        } else if (!existing.avatarDataUrl && normAv) {
-          existing.avatarDataUrl = normAv;
-          artistsDirty = true;
-          changed = true;
+        } else {
+          if (!existing.avatarDataUrl && normAv) {
+            existing.avatarDataUrl = normAv;
+            artistsDirty = true;
+            changed = true;
+          }
+          if (!existing.wavePhotoUrl && normWave) {
+            existing.wavePhotoUrl = normWave;
+            artistsDirty = true;
+            changed = true;
+          }
         }
       }
       if (artistsDirty) {

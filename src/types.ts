@@ -55,6 +55,7 @@ export interface Artist {
   name: string;
   bio: string;
   avatarDataUrl?: string;
+  wavePhotoUrl?: string;
   vibe: Exclude<VibeId, 'all'>;
   createdAt: number;
   createdBy: string;
