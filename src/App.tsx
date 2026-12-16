@@ -54,6 +54,10 @@ import {
   Clock,
   ArrowUp,
   ArrowDown,
+  MoreHorizontal,
+  FileText,
+  SlidersHorizontal,
+  Moon,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -301,10 +305,27 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(() =>
-    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? 1 : 0.85
-  );
+  const [volume, setVolume] = useState(() => {
+    try {
+      const saved = localStorage.getItem('seedwave_volume');
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) return parsed;
+      }
+    } catch {}
+    return typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? 1 : 0.85;
+  });
+  const [pcMoreOpen, setPcMoreOpen] = useState(false);
+  const [pcVolOpen, setPcVolOpen] = useState(false);
+  const pcVolTimerRef = useRef<number | null>(null);
   const [prevVol, setPrevVol] = useState(0.85);
+
+  // Persist volume across restarts
+  useEffect(() => {
+    try {
+      localStorage.setItem('seedwave_volume', String(volume));
+    } catch {}
+  }, [volume]);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [activeQueue, setActiveQueue] = useState<SwarmTrack[] | null>(null);
@@ -2135,7 +2156,7 @@ export default function App() {
       onHandoffReceive: (fromDevice, state) => {
         actionsRef.current?.showToast(`📲 Handoff от «${fromDevice}» — продолжаем с ${formatTime(state.position)}`);
         const target = tracksRef.current.find((t) => t.hash === state.trackHash);
-        if (target) actionsRef.current?.playTrack(target, { startAt: state.position, autoPlay: state.isPlaying });
+        if (target) actionsRef.current?.playTrack(target, { startAt: state.position, autoPlay: true });
       },
       onHandoffRequested: (toPeerId, toDeviceName) => {
         const cur = currentTrackRef.current;
@@ -2147,7 +2168,7 @@ export default function App() {
           trackArtist: cur.artist,
           position: audio.currentTime,
           duration: audio.duration || cur.duration,
-          isPlaying: !audio.paused,
+          isPlaying: true,
           updatedAt: Date.now(),
         };
         audio.pause();
@@ -5121,7 +5142,9 @@ export default function App() {
               setTab('rooms');
             }}
             onOpenHandoff={() => setTab('handoff')}
-            onOpenPlayer={() => currentTrack && setPlayerOpen(true)}
+            onOpenPlayer={() => {
+              if (currentTrack && isMobileDevice) setPlayerOpen(true);
+            }}
             waveLanguage={waveLanguage}
             waveUnheardOnly={waveUnheardOnly}
             waveSeedTrack={waveSeedTrack}
@@ -9512,151 +9535,267 @@ export default function App() {
         </aside>
       )}
 
-      {/* FLOATING GLASS PILL MINI-PLAYER DOCK (hidden on My Wave tab and ALL TV tabs for clean unobstructed remote navigation) */}
+      {/* FLOATING MINI-PLAYER DOCK (PC: sleek Yandex-style horizontal bar; Mobile: compact card; hidden on My Wave & TV) */}
       <div
         className="player-dock-outer"
         style={tab === 'wave' || isTVDevice ? { display: 'none' } : undefined}
       >
-        <footer className="player-bar">
-          <div className="player-buttons">
-            <button
-              className={`pill-ctrl-btn ${shuffle ? 'ctrl-active' : ''}`}
-              onClick={() => setShuffle(!shuffle)}
-              title="Перемешать"
-            >
-              <Shuffle size={15} />
-            </button>
-            <button className="pill-ctrl-btn" onClick={() => playAdjacent(-1)} title="Предыдущий">
-              <SkipBack size={17} />
-            </button>
-            <button className="pill-ctrl-btn play" onClick={togglePlay} title="Play / Pause">
-              {isPlaying ? <Pause size={18} /> : <Play size={18} />}
-            </button>
-            <button className="pill-ctrl-btn" onClick={() => playAdjacent(1)} title="Следующий">
-              <SkipForward size={17} />
-            </button>
-            <button
-              className={`pill-ctrl-btn ${repeat !== 'off' ? 'ctrl-active' : ''}`}
-              onClick={() => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))}
-              title={`Повтор: ${repeat}`}
-            >
-              {repeat === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
-            </button>
-          </div>
-
+        <footer className="player-bar pc-ym-bar">
+          {/* Interactive Progress Background Fill + Top Scrub Line */}
           <div
-            className="player-inner-pill"
-            onClick={() => currentTrack && setPlayerOpen(true)}
-            title="Открыть 3D-плеер"
-          >
+            className="pc-ym-progress-bg"
+            style={{ width: `${progressPct}%` }}
+            aria-hidden="true"
+          />
+          <input
+            type="range"
+            className="pc-ym-seek-top"
+            min={0}
+            max={Math.max(1, duration)}
+            step={0.2}
+            value={Math.min(currentTime, duration || 1)}
+            onChange={(e) => handleSeek(Number(e.target.value))}
+            aria-label="Перемотка трека"
+          />
+
+          {/* LEFT: Cover + Title/Artist + 3-dots */}
+          <div className="pc-ym-left">
             <div
-              className="player-cover"
+              className="pc-ym-cover"
               style={{
-                background: currentCoverUrl ? `url(${currentCoverUrl}) center/cover` : currentTrack?.coverGradient || 'var(--gradient)',
+                background: currentCoverUrl
+                  ? `url(${currentCoverUrl}) center/cover`
+                  : currentTrack?.coverGradient || 'var(--gradient)',
               }}
             >
-              {!currentCoverUrl && <Music2 size={16} color="#fff" />}
+              {!currentCoverUrl && <Music2 size={18} color="#fff" />}
             </div>
-            <div className="player-inner-meta">
-              <div className="player-inner-title">{currentTrack?.title || 'SeedWave готов'}</div>
-              <div className="player-inner-sub">
-                {currentTrack
-                  ? `${currentTrack.artist} • ${formatTime(currentTime)} / ${formatTime(duration)}`
-                  : 'Запусти «Мою волну»'}
+            <div className="pc-ym-meta">
+              <div className="pc-ym-title-row">
+                <span className="pc-ym-title">{currentTrack?.title || 'SeedWave готов'}</span>
+                {currentTrack && (
+                  <div className="pc-ym-more-wrap">
+                    <button
+                      type="button"
+                      className={`pc-ym-icon-sm ${pcMoreOpen ? 'active' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPcMoreOpen((v) => !v);
+                      }}
+                      title="Ещё"
+                      aria-label="Ещё"
+                    >
+                      <MoreHorizontal size={16} />
+                    </button>
+                    {pcMoreOpen && (
+                      <div className="pc-ym-more-popover" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="fs-more-item"
+                          onClick={() => {
+                            setPcMoreOpen(false);
+                            setTab('rooms');
+                          }}
+                        >
+                          <Users size={15} />
+                          <span>Слушать в комнате</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fs-more-item"
+                          onClick={() => {
+                            setPcMoreOpen(false);
+                            setTab('handoff');
+                          }}
+                        >
+                          <ArrowRightLeft size={15} />
+                          <span>Handoff (устройства)</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fs-more-item"
+                          onClick={() => {
+                            cycleSleepTimer();
+                          }}
+                        >
+                          <Moon size={15} />
+                          <span>{sleepRemainingMin ? `Таймер сна: ${sleepRemainingMin} мин` : 'Таймер сна'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fs-more-item"
+                          onClick={() => {
+                            setPcMoreOpen(false);
+                            setPcTrackHash(currentTrack.hash);
+                            setPcStart(0);
+                            setTab('postcards');
+                          }}
+                        >
+                          <Sparkles size={15} />
+                          <span>Открытка</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="pc-ym-artist">
+                {currentTrack ? currentTrack.artist : 'Запусти «Мою волну»'}
               </div>
             </div>
-            {currentTrack && (
-              <>
-                <button
-                  className={`pill-ctrl-btn ${favoriteHashes.has(currentTrack.hash) ? 'btn-liked-icon' : ''}`}
-                  style={{ width: 28, height: 28 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleFavorite(currentTrack.hash);
-                  }}
-                  title="В любимое"
-                >
-                  <Heart size={14} fill={favoriteHashes.has(currentTrack.hash) ? 'currentColor' : 'none'} />
-                </button>
-                {isWaveActive && (
-                  <button
-                    className="pill-ctrl-btn"
-                    style={{ width: 28, height: 28 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDislikeTrack(currentTrack.hash);
-                    }}
-                    title="Не моё (скрыть из волны)"
-                  >
-                    <HeartOff size={13.5} />
-                  </button>
-                )}
-              </>
-            )}
-            <div className={`mini-eq ${isPlaying ? 'playing' : ''}`} aria-hidden="true">
-              <span /><span /><span /><span />
-            </div>
-            <div className="inner-seek-wrap" onClick={(e) => e.stopPropagation()}>
-              <div className="inner-seek-fill" style={{ width: `${progressPct}%` }} />
-              <input
-                type="range"
-                className="inner-seek-input"
-                min={0}
-                max={Math.max(1, duration)}
-                step={0.2}
-                value={Math.min(currentTime, duration || 1)}
-                onChange={(e) => handleSeek(Number(e.target.value))}
-              />
-            </div>
           </div>
 
-          <div className="player-right">
+          {/* CENTER: Dislike · Shuffle · Prev · Orange Play/Pause · Next · Repeat · Like */}
+          <div className="pc-ym-center">
             <button
-              className="pill-ctrl-btn"
-              title="Открыть 3D-плеер"
-              onClick={() => currentTrack && setPlayerOpen(true)}
+              type="button"
+              className="pc-ym-ctrl"
+              disabled={!currentTrack}
+              onClick={() => currentTrack && handleDislikeTrack(currentTrack.hash)}
+              title="Не нравится (пропустить)"
+              aria-label="Не нравится"
             >
-              <Maximize2 size={15} />
+              <HeartOff size={18} />
             </button>
-            {authUser && (
-              <button className="pill-ctrl-btn" title="Handoff" onClick={() => setTab('handoff')}>
-                <ArrowRightLeft size={16} />
-              </button>
-            )}
             <button
-              className="pill-ctrl-btn"
-              style={{ width: 28, height: 28 }}
-              onClick={() => {
-                if (volume > 0) {
-                  setPrevVol(volume);
-                  setVolume(0);
-                } else {
-                  setVolume(prevVol || 0.8);
-                }
+              type="button"
+              className={`pc-ym-ctrl ${shuffle ? 'active' : ''}`}
+              onClick={() => setShuffle(!shuffle)}
+              title="Перемешать"
+              aria-label="Перемешать"
+            >
+              <Shuffle size={17} />
+            </button>
+            <button
+              type="button"
+              className="pc-ym-ctrl main"
+              onClick={() => playAdjacent(-1)}
+              title="Предыдущий"
+              aria-label="Предыдущий"
+            >
+              <SkipBack size={19} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className="pc-ym-play"
+              onClick={togglePlay}
+              title={isPlaying ? 'Пауза' : 'Воспроизвести'}
+              aria-label={isPlaying ? 'Пауза' : 'Воспроизвести'}
+            >
+              {isPlaying ? (
+                <Pause size={20} fill="currentColor" />
+              ) : (
+                <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
+              )}
+            </button>
+            <button
+              type="button"
+              className="pc-ym-ctrl main"
+              onClick={() => playAdjacent(1)}
+              title="Следующий"
+              aria-label="Следующий"
+            >
+              <SkipForward size={19} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className={`pc-ym-ctrl ${repeat !== 'off' ? 'active' : ''}`}
+              onClick={() => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))}
+              title={`Повтор: ${repeat}`}
+              aria-label="Повтор"
+            >
+              {repeat === 'one' ? <Repeat1 size={17} /> : <Repeat size={17} />}
+            </button>
+            <button
+              type="button"
+              className={`pc-ym-ctrl ${currentTrack && favoriteHashes.has(currentTrack.hash) ? 'liked' : ''}`}
+              disabled={!currentTrack}
+              onClick={() => currentTrack && handleToggleFavorite(currentTrack.hash)}
+              title="Нравится"
+              aria-label="Нравится"
+            >
+              <Heart
+                size={18}
+                fill={currentTrack && favoriteHashes.has(currentTrack.hash) ? 'currentColor' : 'none'}
+              />
+            </button>
+          </div>
+
+          {/* RIGHT: Lyrics · Queue · Divider · Equalizer · Vertical Volume */}
+          <div className="pc-ym-right">
+            <button
+              type="button"
+              className={`pc-ym-ctrl ${lyricsOpen ? 'active' : ''}`}
+              disabled={!currentTrack}
+              onClick={() => setLyricsOpen((v) => !v)}
+              title="Текст песни"
+              aria-label="Текст песни"
+            >
+              <FileText size={18} />
+            </button>
+            <button
+              type="button"
+              className="pc-ym-ctrl"
+              onClick={() => setTab('discover')}
+              title="Очередь и треки"
+              aria-label="Очередь"
+            >
+              <ListMusic size={18} />
+            </button>
+            <span className="pc-ym-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="pc-ym-ctrl"
+              onClick={() => setTab('settings')}
+              title="Эквалайзер и настройки"
+              aria-label="Эквалайзер"
+            >
+              <SlidersHorizontal size={17} />
+            </button>
+            <div
+              className="pc-ym-vol-wrap"
+              onMouseEnter={() => {
+                if (pcVolTimerRef.current) window.clearTimeout(pcVolTimerRef.current);
+                setPcVolOpen(true);
+              }}
+              onMouseLeave={() => {
+                pcVolTimerRef.current = window.setTimeout(() => setPcVolOpen(false), 260);
               }}
             >
-              {volume === 0 ? <VolumeX size={15} color="#ff4d1a" /> : <Volume2 size={15} color="#fbbf24" />}
-            </button>
-            <input
-              type="range"
-              className="vivid-volume-slider"
-              style={{ width: 74, ['--vol' as any]: `${volPct}%` }}
-              min={0}
-              max={1}
-              step={0.01}
-              value={volume}
-              onChange={(e) => setVolume(Number(e.target.value))}
-              aria-label="Громкость"
-            />
-          </div>
-
-          <div className="mobile-player-actions">
-            <button className="pill-ctrl-btn play" onClick={togglePlay}>
-              {isPlaying ? <Pause size={17} /> : <Play size={17} />}
-            </button>
-            <button className="pill-ctrl-btn" onClick={() => currentTrack && setPlayerOpen(true)}>
-              <Maximize2 size={16} />
-            </button>
+              <button
+                type="button"
+                className="pc-ym-ctrl"
+                onClick={() => {
+                  if (volume > 0) {
+                    setPrevVol(volume);
+                    setVolume(0);
+                  } else {
+                    setVolume(prevVol || 0.8);
+                  }
+                }}
+                title="Громкость"
+                aria-label="Громкость"
+              >
+                {volume === 0 ? <VolumeX size={18} color="#ff5c1a" /> : <Volume2 size={18} />}
+              </button>
+              {pcVolOpen && (
+                <div className="pc-ym-vol-popover">
+                  <div className="pc-ym-vol-track">
+                    <div className="pc-ym-vol-fill" style={{ height: `${volPct}%` }} />
+                    <input
+                      type="range"
+                      className="pc-ym-vol-input"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={volume}
+                      onChange={(e) => setVolume(Number(e.target.value))}
+                      aria-label="Громкость"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </footer>
 
@@ -9959,8 +10098,8 @@ export default function App() {
         />
       )}
 
-      {/* UNIFIED 3D COVER-FLOW + WIDGET PLAYER */}
-      {playerOpen && (
+      {/* FULL-SCREEN PLAYER (Mobile only — PC uses the sleek Yandex-style mini-player dock!) */}
+      {playerOpen && isMobileDevice && (
         <PlayerWidgetModal
           tracks={activeQueue || tracks}
           currentTrack={currentTrack}
@@ -9996,6 +10135,7 @@ export default function App() {
           onOpenRooms={() => setTab('rooms')}
           onOpenHandoff={() => setTab('handoff')}
           onTransferToDevice={handleTransferToDevice}
+          onPullFromDevice={(peerId) => engineRef.current?.pullFromDevice(peerId)}
           onOpenPostcard={(tr) => {
             setPcTrackHash(tr.hash);
             setPcStart(0);

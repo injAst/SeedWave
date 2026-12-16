@@ -67,6 +67,7 @@ interface PlayerWidgetModalProps {
   onOpenRooms?: () => void;
   onOpenHandoff?: () => void;
   onTransferToDevice?: (peerId: string, deviceName: string) => void;
+  onPullFromDevice?: (peerId: string) => void;
   onOpenPostcard?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   onStartTrackWave?: (track: SwarmTrack) => void;
@@ -153,6 +154,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   onOpenRooms,
   onOpenHandoff,
   onTransferToDevice,
+  onPullFromDevice,
   onOpenPostcard,
   onCycleSleepTimer,
   onStartTrackWave,
@@ -1084,6 +1086,13 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                   type="button"
                   className={`fs-device-row ${!selectedDeviceId ? 'active' : ''}`}
                   onClick={() => {
+                    const sourceId =
+                      selectedDeviceId ||
+                      otherDevices.find((d) => d.playbackState?.isPlaying)?.peerId ||
+                      null;
+                    if (sourceId && onPullFromDevice) {
+                      onPullFromDevice(sourceId);
+                    }
                     setSelectedDeviceId(null);
                     setDeviceSheetOpen(false);
                   }}
