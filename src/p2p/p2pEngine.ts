@@ -411,7 +411,9 @@ export class P2PEngine {
   }
 
   private get hotLimit(): number {
-    return this.deviceType === 'desktop' ? 8 : 6;
+    if (this.deviceType === 'tv') return 3;
+    if (this.deviceType === 'mobile') return 6;
+    return 8;
   }
 
   // Marks a track as recently used and frees audio bytes + blob URLs of the least recently used ones

@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Radio,
   Users,
@@ -78,7 +78,7 @@ import {
   WaveCharacter,
 } from './types';
 import { P2PEngine } from './p2p/p2pEngine';
-import { clearCoversDB, loadAllCoversFromDB, saveCoverToDB, saveTrackToDB } from './p2p/storage';
+import { clearCoversDB, saveCoverToDB, saveTrackToDB } from './p2p/storage';
 import { compressImageToDataUrl, extractAmbientColors, hashCoverDataUrl } from './audio/coverUtils';
 import { analyzeFolderBundle, CollectedFile, collectDroppedFiles, fromFileList } from './audio/folderImport';
 import { buildWaveQueue, EMPTY_WAVE_SIGNALS, WaveSignals } from './audio/waveEngine';
@@ -88,17 +88,19 @@ import {
   loadListeningStats,
   saveListeningStats,
 } from './audio/statsStore';
-import { PostcardModal } from './components/PostcardModal';
-import { AudioVisualizer } from './components/AudioVisualizer';
 import { MyWaveView } from './components/MyWaveView';
-import { LyricsPanel } from './components/LyricsPanel';
-import { CarModeOverlay } from './components/CarModeOverlay';
-import { PlaylistsView } from './components/PlaylistsView';
-import { ArtistsView } from './components/ArtistsView';
-import { PlayerWidgetModal } from './components/PlayerWidgetModal';
 import { TiltCard } from './components/TiltCard';
-import { AuthModal } from './components/AuthModal';
 import { SeedWaveLogo } from './components/SeedWaveLogo';
+
+// Code-split secondary views & modals (faster boot on PC, Phone & Android TV)
+const PostcardModal = lazy(() => import('./components/PostcardModal').then((m) => ({ default: m.PostcardModal })));
+const AudioVisualizer = lazy(() => import('./components/AudioVisualizer').then((m) => ({ default: m.AudioVisualizer })));
+const LyricsPanel = lazy(() => import('./components/LyricsPanel').then((m) => ({ default: m.LyricsPanel })));
+const CarModeOverlay = lazy(() => import('./components/CarModeOverlay').then((m) => ({ default: m.CarModeOverlay })));
+const PlaylistsView = lazy(() => import('./components/PlaylistsView').then((m) => ({ default: m.PlaylistsView })));
+const ArtistsView = lazy(() => import('./components/ArtistsView').then((m) => ({ default: m.ArtistsView })));
+const PlayerWidgetModal = lazy(() => import('./components/PlayerWidgetModal').then((m) => ({ default: m.PlayerWidgetModal })));
+const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
 
 type TabId =
   | 'wave'
@@ -227,7 +229,9 @@ export default function App() {
   const xfadePreparedRef = useRef<{ forHash: string; nextTrack: SwarmTrack; deck: HTMLAudioElement; ready: boolean } | null>(null);
   const lastTvTimeUpdateRef = useRef(0);
   const lastUiTimeUpdateRef = useRef(0);
+  const lastReportedSecRef = useRef(-1);
   const lastReportedDurRef = useRef(0);
+  const [isPageHidden, setIsPageHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
   const [swarmLimit, setSwarmLimit] = useState(() => (typeof window !== 'undefined' && window.innerWidth <= 900 ? 36 : 60));
   const [seedsLimit, setSeedsLimit] = useState(60);
   const [likesLimit, setLikesLimit] = useState(80);
@@ -245,7 +249,12 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [ambientColors, setAmbientColors] = useState<[string, string] | null>(null);
-  const fetchingCoversRef = useRef<Set<string>>(new Set());
+  const islandCoverB64CacheRef = useRef<Map<string, string>>(new Map());
+  const [islandCoversB64, setIslandCoversB64] = useState<{ cur: string; prev: string; next: string }>({
+    cur: '',
+    prev: '',
+    next: '',
+  });
 
   // Swarm, Artists, Playlists, Favorites
   const [tracks, setTracks] = useState<SwarmTrack[]>([]);
@@ -1380,44 +1389,33 @@ export default function App() {
     return () => window.removeEventListener('mousemove', onMove);
   }, [settings.enable3DAnimations]);
 
-  // Load cached covers from IndexedDB on boot
+  // Background battery-saver mode: pause animations & UI timers when tab/app is hidden
   useEffect(() => {
-    loadAllCoversFromDB().then((map) => setCovers(map));
+    const onVis = () => setIsPageHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
-  // Conditionally fetch unique deduplicated covers by coverHash (downloaded ONCE for all tracks sharing the same cover!)
+  // One-time cleanup of legacy 34MB base64 covers from IndexedDB (covers are now served directly via immutable /api/covers/img/:hash!)
   useEffect(() => {
-    if (!settings.loadCovers) return;
-    for (const t of tracks) {
-      if (!t.hasCover) continue;
-      const key = t.coverHash || t.hash;
-      if (covers[key] || fetchingCoversRef.current.has(key)) continue;
-
-      fetchingCoversRef.current.add(key);
-      const endpoint = t.coverHash
-        ? `/api/covers/blob/${encodeURIComponent(t.coverHash)}`
-        : `/api/covers/${encodeURIComponent(t.hash)}`;
-
-      fetch(endpoint)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (data?.dataUrl) {
-            const storeKey = data.coverHash || key;
-            setCovers((prev) => ({ ...prev, [storeKey]: data.dataUrl }));
-            saveCoverToDB(storeKey, data.dataUrl);
-          }
-        })
-        .catch(() => {})
-        .finally(() => fetchingCoversRef.current.delete(key));
+    if (!localStorage.getItem('seedwave_covers_v2')) {
+      clearCoversDB().catch(() => {});
+      localStorage.setItem('seedwave_covers_v2', '1');
     }
-  }, [tracks, covers, settings.loadCovers]);
+  }, []);
 
-  // Map every track.hash -> its shared deduplicated cover dataUrl (zero duplicated image storage!)
+  // Map every track.hash -> direct immutable binary cover URL (0 MB base64 in React RAM, 100% browser/WebView disk cache!)
   const trackCovers = useMemo(() => {
     const map: Record<string, string> = {};
     for (const t of tracks) {
-      const url = (t.coverHash && covers[t.coverHash]) || covers[t.hash];
-      if (url) map[t.hash] = url;
+      if (!t.hasCover) continue;
+      const localOverride = (t.coverHash && covers[t.coverHash]) || covers[t.hash];
+      if (localOverride) {
+        map[t.hash] = localOverride;
+      } else {
+        const key = t.coverHash || t.hash;
+        map[t.hash] = `/api/covers/img/${encodeURIComponent(key)}`;
+      }
     }
     return map;
   }, [tracks, covers]);
@@ -2210,11 +2208,25 @@ export default function App() {
     }
 
     // Launch immediately at full speed (current + next in parallel, then remaining 2-back/2-ahead)
+    // Adaptive 4G / Wi-Fi buffer: on mobile cellular / Save-Data, preload only 1 track ahead so active track streams at 100% speed!
+    const netConn = (navigator as any).connection;
+    const isCellularOrSlow =
+      isConsumerDevice &&
+      Boolean(
+        netConn &&
+          (netConn.saveData ||
+            netConn.type === 'cellular' ||
+            netConn.effectiveType === 'slow-2g' ||
+            netConn.effectiveType === '2g' ||
+            netConn.effectiveType === '3g')
+      );
+    const effectiveTargets = isCellularOrSlow ? targets.slice(0, 1) : targets;
+
     // Cached-but-evicted neighbours are re-warmed from IndexedDB into the small RAM hot set (instant switching)
-    for (const t of targets) {
+    for (const t of effectiveTargets) {
       if (engine.hasLocalTrack(t.hash)) engine.preloadTrackSilently(t);
     }
-    const missing = targets.filter((t) => !engine.hasLocalTrack(t.hash));
+    const missing = effectiveTargets.filter((t) => !engine.hasLocalTrack(t.hash));
     for (const t of missing.slice(0, 2)) {
       engine.preloadTrackSilently(t);
     }
@@ -2397,6 +2409,45 @@ export default function App() {
     };
   }, [currentTrack, settings.loadCovers, tracks, activeQueue, trackCovers]);
 
+  // Android Floating Island expects base64 bitmaps: resolve ONLY the 3 visible Island covers on demand (0 impact on PC/TV/Web!)
+  useEffect(() => {
+    const androidBridge = (window as any).SeedWaveAndroid;
+    if (!androidBridge || typeof androidBridge.updatePlaybackState !== 'function') return;
+    let cancelled = false;
+    const toBase64 = async (url: string): Promise<string> => {
+      if (!url) return '';
+      if (url.startsWith('data:image/')) return url;
+      const cached = islandCoverB64CacheRef.current.get(url);
+      if (cached) return cached;
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return '';
+        const blob = await res.blob();
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+        if (dataUrl) {
+          if (islandCoverB64CacheRef.current.size > 12) islandCoverB64CacheRef.current.clear();
+          islandCoverB64CacheRef.current.set(url, dataUrl);
+        }
+        return dataUrl;
+      } catch {
+        return '';
+      }
+    };
+    Promise.all([toBase64(currentIslandCover), toBase64(prevIslandCover), toBase64(nextIslandCover)]).then(
+      ([cur, prev, next]) => {
+        if (!cancelled) setIslandCoversB64({ cur, prev, next });
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [currentIslandCover, prevIslandCover, nextIslandCover]);
+
   useEffect(() => {
     const androidBridge = (window as any).SeedWaveAndroid;
     if (androidBridge && typeof androidBridge.updatePlaybackState === 'function') {
@@ -2411,9 +2462,9 @@ export default function App() {
         elapsedLabel,
         remainLabel,
         isCurrentLiked,
-        currentIslandCover,
-        prevIslandCover,
-        nextIslandCover
+        islandCoversB64.cur || currentIslandCover,
+        islandCoversB64.prev || prevIslandCover,
+        islandCoversB64.next || nextIslandCover
       );
     }
   }, [
@@ -2421,6 +2472,7 @@ export default function App() {
     currentTrack?.artist,
     isPlaying,
     isCurrentLiked,
+    islandCoversB64,
     currentIslandCover,
     prevIslandCover,
     nextIslandCover,
@@ -2480,24 +2532,38 @@ export default function App() {
 
       const dur = audio.duration || currentTrackRef.current?.duration || 0;
       const now = Date.now();
-      if (isTVDevice) {
-        if (tabRef.current === 'wave' && now - lastTvTimeUpdateRef.current >= 950) {
-          lastTvTimeUpdateRef.current = now;
-          setCurrentTime(audio.currentTime);
-          if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
-            lastReportedDurRef.current = dur;
-            setDuration(dur);
+      const hasAndroidIsland = Boolean((window as any).SeedWaveAndroid);
+      // Battery saver: when app/tab is hidden in background (and no Android Island needs ticks), skip all React UI timer updates!
+      if (!document.hidden || hasAndroidIsland) {
+        if (isTVDevice) {
+          if (tabRef.current === 'wave' && now - lastTvTimeUpdateRef.current >= 950) {
+            lastTvTimeUpdateRef.current = now;
+            setCurrentTime(audio.currentTime);
+            if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
+              lastReportedDurRef.current = dur;
+              setDuration(dur);
+            }
           }
-        }
-      } else {
-        // Throttle full-app timeupdate re-renders: 250ms on desktop Wave, 450ms on other tabs & mobile
-        const minInterval = !isConsumerDevice && tabRef.current === 'wave' ? 250 : 450;
-        if (now - lastUiTimeUpdateRef.current >= minInterval) {
-          lastUiTimeUpdateRef.current = now;
-          setCurrentTime(audio.currentTime);
-          if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
-            lastReportedDurRef.current = dur;
-            setDuration(dur);
+        } else if (!isConsumerDevice && tabRef.current === 'wave' && !document.hidden) {
+          // Desktop Wave visible: smooth 400ms capsule updates
+          if (now - lastUiTimeUpdateRef.current >= 400) {
+            lastUiTimeUpdateRef.current = now;
+            setCurrentTime(audio.currentTime);
+            if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
+              lastReportedDurRef.current = dur;
+              setDuration(dur);
+            }
+          }
+        } else {
+          // Non-Wave tabs, mobile & background Island: update only once per whole second (1 Hz — 4x fewer full-App re-renders!)
+          const wholeSec = Math.floor(audio.currentTime);
+          if (wholeSec !== lastReportedSecRef.current) {
+            lastReportedSecRef.current = wholeSec;
+            setCurrentTime(audio.currentTime);
+            if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
+              lastReportedDurRef.current = dur;
+              setDuration(dur);
+            }
           }
         }
       }
@@ -3625,7 +3691,8 @@ export default function App() {
   }, [isWaveActive, waveQueue, activeQueue, tracks, currentTrack]);
 
   return (
-    <div className={`app-shell ${shellThemeClass}`} style={shellInlineStyle}>
+    <div className={`app-shell ${shellThemeClass}${isPageHidden ? ' app-bg-paused' : ''}`} style={shellInlineStyle}>
+      <Suspense fallback={null}>
       {settings.enable3DAnimations && <div className="film-grain" aria-hidden="true" />}
       {settings.enable3DAnimations && <div ref={glowRef} className="cursor-glow" aria-hidden="true" />}
 
@@ -9913,6 +9980,7 @@ export default function App() {
           onClose={() => setActivePostcard(null)}
         />
       )}
+      </Suspense>
     </div>
   );
 }

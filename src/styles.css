@@ -5091,3 +5091,30 @@ body.tv-mode .swarm-grid {
   content-visibility: auto;
   contain-intrinsic-size: 0 64px;
 }
+
+/* Smartphone & PC background battery saver: freeze all CSS animations when tab/app is hidden */
+.app-bg-paused *,
+.app-bg-paused *::before,
+.app-bg-paused *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+/* Yandex TV / Android TV GPU boost: eliminate costly blur() filters that drop FPS on TV GPUs */
+.tv-mode .panel-card,
+.tv-mode .modal-backdrop,
+.tv-mode .player-bar,
+.tv-mode .p3-play-big,
+.tv-mode .wave-v2-capsule,
+.tv-mode .wave-v2-pill,
+.tv-mode .wave-v2-circle,
+.tv-mode .tv-settings-corner,
+.tv-mode .tv-top-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.tv-mode .wave-ambient-bg,
+.tv-mode .tv-bg-blur {
+  filter: none !important;
+}
