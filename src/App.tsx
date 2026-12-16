@@ -2687,18 +2687,8 @@ export default function App() {
               setDuration(dur);
             }
           }
-        } else if (!isConsumerDevice && tabRef.current === 'wave' && !document.hidden) {
-          // Desktop Wave visible: smooth 400ms capsule updates
-          if (now - lastUiTimeUpdateRef.current >= 400) {
-            lastUiTimeUpdateRef.current = now;
-            setCurrentTime(audio.currentTime);
-            if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
-              lastReportedDurRef.current = dur;
-              setDuration(dur);
-            }
-          }
         } else {
-          // Non-Wave tabs, mobile & background Island: update only once per whole second (1 Hz — 4x fewer full-App re-renders!)
+          // Unified 1 Hz whole-second updates across Desktop, Mobile & Wave (60% fewer full-App re-renders; CSS linear transition keeps progress bar butter-smooth!)
           const wholeSec = Math.floor(audio.currentTime);
           if (wholeSec !== lastReportedSecRef.current) {
             lastReportedSecRef.current = wholeSec;
@@ -3671,6 +3661,24 @@ export default function App() {
     [favoriteTracks]
   );
 
+  const artistLookup = useMemo(() => {
+    const byId = new Map<string, Artist>();
+    const byName = new Map<string, Artist>();
+    for (const a of artists) {
+      byId.set(a.id, a);
+      byName.set(a.name.trim().toLowerCase(), a);
+    }
+    return { byId, byName };
+  }, [artists]);
+
+  const currentWaveArtistPhoto = useMemo(() => {
+    if (!currentTrack) return null;
+    const found =
+      (currentTrack.artistId ? artistLookup.byId.get(currentTrack.artistId) : undefined) ||
+      artistLookup.byName.get((currentTrack.artist || '').trim().toLowerCase());
+    return found?.wavePhotoUrl || null;
+  }, [currentTrack, artistLookup]);
+
   const isLocalPcServer =
     typeof window !== 'undefined' &&
     !isConsumerDevice &&
@@ -3832,7 +3840,6 @@ export default function App() {
   return (
     <div className={`app-shell ${shellThemeClass}${isPageHidden ? ' app-bg-paused' : ''}`} style={shellInlineStyle}>
       <Suspense fallback={null}>
-      {settings.enable3DAnimations && <div className="film-grain" aria-hidden="true" />}
 
       {/* Permanent Dual Audio Decks (Deck A + Deck B) for true zero-cut overlapping Crossfade */}
       <audio
@@ -5070,15 +5077,7 @@ export default function App() {
             analyser={analyserState}
             currentTrack={currentTrack}
             coverUrl={currentCoverUrl}
-            currentArtistAvatar={
-              currentTrack
-                ? artists.find(
-                    (a) =>
-                      (currentTrack.artistId && a.id === currentTrack.artistId) ||
-                      a.name.trim().toLowerCase() === (currentTrack.artist || '').trim().toLowerCase()
-                  )?.wavePhotoUrl || null
-                : null
-            }
+            currentArtistAvatar={currentWaveArtistPhoto}
             activeArtistWaveName={
               activeArtistWaveId ? artists.find((a) => a.id === activeArtistWaveId)?.name || null : null
             }
@@ -6685,7 +6684,10 @@ export default function App() {
                       setPcStart(0);
                     }}
                   >
-                    {tracks.map((t) => (
+                    {(selectedPcTrack && !tracks.slice(0, 150).some((x) => x.hash === selectedPcTrack.hash)
+                      ? [selectedPcTrack, ...tracks.slice(0, 149)]
+                      : tracks.slice(0, 150)
+                    ).map((t) => (
                       <option key={t.hash} value={t.hash}>
                         {t.title} — {t.artist}
                       </option>

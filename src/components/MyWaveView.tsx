@@ -106,7 +106,7 @@ interface PresetWheelItem {
   icon?: 'mix' | 'shake' | 'lang-ru' | 'lang-foreign' | 'unheard' | 'mixer' | 'discovery' | 'chill' | 'energetic' | 'artist';
 }
 
-export const MyWaveView: React.FC<MyWaveViewProps> = ({
+export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
   analyser,
   currentTrack,
   coverUrl,
@@ -929,6 +929,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                     src={currentArtistAvatar}
                     alt={currentTrack.artist}
                     className="wave-artist-portrait-img"
+                    decoding="async"
                     draggable={false}
                   />
                 </div>
@@ -959,6 +960,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
                       src={coverUrl}
                       alt={currentTrack.title}
                       className="wave-cover-img"
+                      decoding="async"
                       draggable={false}
                     />
                   ) : (
@@ -1431,4 +1433,4 @@ export const MyWaveView: React.FC<MyWaveViewProps> = ({
       )}
     </>
   );
-};
+});

@@ -620,6 +620,17 @@ function isDemoTrackMeta(meta) {
   return Boolean(meta && (meta.isDemo || DEMO_TITLES.has(String(meta.title || '').trim())));
 }
 
+function compactPeaks(peaks) {
+  if (!Array.isArray(peaks) || peaks.length === 0) return undefined;
+  if (peaks.length <= 8) return peaks.map((v) => Math.round(Number(v || 0) * 100) / 100);
+  const out = [];
+  const step = peaks.length / 8;
+  for (let i = 0; i < 8; i++) {
+    out.push(Math.round(Number(peaks[Math.floor(i * step)] || 0) * 100) / 100);
+  }
+  return out;
+}
+
 function getSwarmSnapshot() {
   const tracks = [];
   for (const [hash, entry] of swarmTracks.entries()) {
@@ -637,6 +648,7 @@ function getSwarmSnapshot() {
       ...merged,
       title: cleanLabel(merged.title) || merged.title,
       artist: cleanLabel(merged.artist) || merged.artist,
+      waveformPeaks: compactPeaks(merged.waveformPeaks),
     };
     tracks.push({
       ...meta,
