@@ -104,14 +104,17 @@ public class MainActivity extends Activity {
             win.setStatusBarContrastEnforced(false);
             win.setNavigationBarContrastEnforced(false);
         }
-        if (Build.VERSION.SDK_INT >= 28) {
-            WindowManager.LayoutParams lp = win.getAttributes();
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            win.setAttributes(lp);
-        }
         if (Build.VERSION.SDK_INT >= 30) {
+            WindowManager.LayoutParams lp = win.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            win.setAttributes(lp);
             win.setDecorFitsSystemWindows(false);
         } else {
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = win.getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                win.setAttributes(lp);
+            }
             win.getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
@@ -539,6 +542,45 @@ public class MainActivity extends Activity {
             if (hasTrackLoaded) {
                 sendIslandIntent(IslandService.ACTION_UPDATE);
             }
+        }
+
+        @JavascriptInterface
+        public void setSystemBarColor(final String colorStr) {
+            if (colorStr == null || colorStr.trim().isEmpty()) return;
+            final int parsed = parseCssColor(colorStr.trim(), Color.parseColor("#09090B"));
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Window win = getWindow();
+                        win.setStatusBarColor(parsed);
+                        win.setNavigationBarColor(parsed);
+                        if (webView != null) webView.setBackgroundColor(parsed);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        private int parseCssColor(String s, int fallback) {
+            try {
+                if (s.startsWith("#")) return Color.parseColor(s);
+                if (s.startsWith("rgb")) {
+                    int open = s.indexOf('(');
+                    int close = s.indexOf(')');
+                    if (open > 0 && close > open) {
+                        String[] parts = s.substring(open + 1, close).split(",");
+                        if (parts.length >= 3) {
+                            int r = Math.max(0, Math.min(255, Integer.parseInt(parts[0].trim())));
+                            int g = Math.max(0, Math.min(255, Integer.parseInt(parts[1].trim())));
+                            int b = Math.max(0, Math.min(255, Integer.parseInt(parts[2].trim())));
+                            return Color.rgb(r, g, b);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return fallback;
         }
 
         @JavascriptInterface

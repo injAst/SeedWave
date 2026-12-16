@@ -261,6 +261,27 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
     });
   };
 
+  const solidSheetBg = computeSolidThemeBg(ambientColors?.[0], 0.44);
+  const solidBackdropBg = computeSolidThemeBg(ambientColors?.[0], 0.28);
+
+  // Sync native Android status/nav bar AND browser/PWA theme-color with the player's solid adaptive background
+  // so there is NEVER a black frame around the clock/cutout on any phone!
+  useEffect(() => {
+    if (!currentTrack) return;
+    const androidBridge = (window as any).SeedWaveAndroid;
+    try {
+      androidBridge?.setSystemBarColor?.(solidSheetBg);
+    } catch {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', solidSheetBg);
+    return () => {
+      try {
+        androidBridge?.setSystemBarColor?.('#09090b');
+      } catch {}
+      if (meta) meta.setAttribute('content', '#09090b');
+    };
+  }, [solidSheetBg, currentTrack]);
+
   if (!currentTrack) return null;
 
   const totalDur = duration || currentTrack.duration || 1;
@@ -269,9 +290,6 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   const displayTime = scrubPct !== null ? (scrubPct / 100) * totalDur : currentTime;
   const volPct = Math.round(volume * 100);
   const cUrl = loadCovers ? covers[currentTrack.hash] : undefined;
-
-  const solidSheetBg = computeSolidThemeBg(ambientColors?.[0], 0.44);
-  const solidBackdropBg = computeSolidThemeBg(ambientColors?.[0], 0.28);
 
   const activeIdx = Math.max(0, tracks.findIndex((t) => t.hash === currentTrack.hash));
   const upcomingTracks = useMemo(() => {
