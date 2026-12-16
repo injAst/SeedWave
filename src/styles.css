@@ -6682,6 +6682,16 @@ body.tv-mode .swarm-grid {
    ARTIST-SPOTLIGHT MY WAVE & FLUID WINDOW-SCALED TYPOGRAPHY
    ============================================================ */
 
+.wave-hero-heading,
+.wave-artist-spotlight-name {
+  height: clamp(36px, 4.4vw, 60px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 !important;
+  flex-shrink: 0;
+}
+
 .wave-artist-spotlight-name {
   font-size: clamp(26px, 3.3vw, 52px);
   font-weight: 800;
@@ -6695,19 +6705,24 @@ body.tv-mode .swarm-grid {
   text-overflow: ellipsis;
   text-shadow: 0 6px 28px rgba(0, 0, 0, 0.45);
   z-index: 8;
-  margin-bottom: -10px;
 }
 
-.wave-hero-cluster.has-spotlight > :not(.wave-liquid-stage) {
+.wave-hero-cluster > :not(.wave-liquid-stage) {
   position: relative;
   z-index: 8;
+}
+
+.wave-liquid-stage {
+  height: clamp(300px, 44vh, 460px);
+  flex-shrink: 0;
+  overflow: visible;
+  z-index: 2;
 }
 
 .wave-hero-cluster.has-spotlight .wave-liquid-stage {
   border-color: transparent !important;
   background: transparent !important;
   box-shadow: none !important;
-  margin-bottom: -44px;
   z-index: 2;
 }
 
@@ -6718,12 +6733,13 @@ body.tv-mode .swarm-grid {
 .wave-artist-spotlight-stage {
   position: relative;
   width: clamp(360px, 34vw, 560px);
-  height: clamp(340px, 50vh, 520px);
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
   pointer-events: none;
+  transform: translateY(34px);
   z-index: 2;
 }
 
@@ -6748,7 +6764,7 @@ body.tv-mode .swarm-grid {
 
 .wave-spotlight-mini-cover {
   position: absolute;
-  bottom: 42px;
+  bottom: 34px;
   left: 50%;
   transform: translateX(-50%);
   width: clamp(62px, 5.4vw, 78px);
@@ -6761,12 +6777,27 @@ body.tv-mode .swarm-grid {
   z-index: 6;
 }
 
+@media (max-width: 860px) {
+  .wave-liquid-stage {
+    height: min(62vw, 270px);
+  }
+  .wave-artist-spotlight-stage {
+    width: min(86vw, 340px);
+    transform: translateY(22px);
+  }
+  .wave-spotlight-mini-cover {
+    bottom: 22px;
+  }
+}
+
 .wave-bottom-insight {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   margin-top: 8px;
+  min-height: 22px;
+  flex-shrink: 0;
   font-size: clamp(12px, 0.9vw, 14.5px);
   font-weight: 500;
   color: rgba(255, 255, 255, 0.72);
