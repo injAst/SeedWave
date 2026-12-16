@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Radio,
   Users,
@@ -226,6 +226,12 @@ export default function App() {
   const xfadeStartedHashRef = useRef<string | null>(null);
   const xfadePreparedRef = useRef<{ forHash: string; nextTrack: SwarmTrack; deck: HTMLAudioElement; ready: boolean } | null>(null);
   const lastTvTimeUpdateRef = useRef(0);
+  const lastUiTimeUpdateRef = useRef(0);
+  const lastReportedDurRef = useRef(0);
+  const [swarmLimit, setSwarmLimit] = useState(() => (typeof window !== 'undefined' && window.innerWidth <= 900 ? 36 : 60));
+  const [seedsLimit, setSeedsLimit] = useState(60);
+  const [likesLimit, setLikesLimit] = useState(80);
+  const [searchLimit, setSearchLimit] = useState(60);
   const tabRef = useRef<TabId>(tab);
   tabRef.current = tab;
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -2469,18 +2475,27 @@ export default function App() {
       if (audio !== audioRef.current) return;
 
       const dur = audio.duration || currentTrackRef.current?.duration || 0;
+      const now = Date.now();
       if (isTVDevice) {
-        if (tabRef.current === 'wave') {
-          const now = Date.now();
-          if (now - lastTvTimeUpdateRef.current >= 950) {
-            lastTvTimeUpdateRef.current = now;
-            setCurrentTime(audio.currentTime);
+        if (tabRef.current === 'wave' && now - lastTvTimeUpdateRef.current >= 950) {
+          lastTvTimeUpdateRef.current = now;
+          setCurrentTime(audio.currentTime);
+          if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
+            lastReportedDurRef.current = dur;
             setDuration(dur);
           }
         }
       } else {
-        setCurrentTime(audio.currentTime);
-        setDuration(dur);
+        // Throttle full-app timeupdate re-renders: 250ms on desktop Wave, 450ms on other tabs & mobile
+        const minInterval = !isConsumerDevice && tabRef.current === 'wave' ? 250 : 450;
+        if (now - lastUiTimeUpdateRef.current >= minInterval) {
+          lastUiTimeUpdateRef.current = now;
+          setCurrentTime(audio.currentTime);
+          if (Math.abs(dur - lastReportedDurRef.current) > 0.25) {
+            lastReportedDurRef.current = dur;
+            setDuration(dur);
+          }
+        }
       }
 
       // TRUE ZERO-CUT DUAL-DECK CROSSFADE:
@@ -3405,12 +3420,24 @@ export default function App() {
     [playTrack, showToast]
   );
 
-  // Global search filtering
-  const normalizedQuery = globalSearch.trim().toLowerCase().replace(/ё/g, 'е');
+  // O(1) track lookup map for large libraries (1,900+ tracks)
+  const trackByHash = useMemo(() => {
+    const m = new Map<string, SwarmTrack>();
+    for (const t of tracks) m.set(t.hash, t);
+    return m;
+  }, [tracks]);
+
+  // Global search filtering (deferred so typing in search input stays 0ms-instant)
+  const deferredGlobalSearch = useDeferredValue(globalSearch);
+  const normalizedQuery = deferredGlobalSearch.trim().toLowerCase().replace(/ё/g, 'е');
   const matchesQuery = useCallback(
     (text: string) => !normalizedQuery || text.toLowerCase().replace(/ё/g, 'е').includes(normalizedQuery),
     [normalizedQuery]
   );
+
+  useEffect(() => {
+    setSearchLimit(60);
+  }, [normalizedQuery]);
 
   const searchArtists = useMemo(
     () => (normalizedQuery ? artists.filter((a) => matchesQuery(a.name) || matchesQuery(a.bio)) : []),
@@ -3426,8 +3453,8 @@ export default function App() {
   );
 
   const favoriteTracks = useMemo(
-    () => favorites.map((f) => tracks.find((t) => t.hash === f.hash)).filter((t): t is SwarmTrack => Boolean(t)),
-    [favorites, tracks]
+    () => favorites.map((f) => trackByHash.get(f.hash)).filter((t): t is SwarmTrack => Boolean(t)),
+    [favorites, trackByHash]
   );
 
   const favoriteTotalMin = useMemo(
@@ -3454,8 +3481,8 @@ export default function App() {
     : telemetry.seededCount;
 
   const selectedPcTrack = useMemo(
-    () => tracks.find((t) => t.hash === pcTrackHash) || tracks[0] || null,
-    [tracks, pcTrackHash]
+    () => (pcTrackHash ? trackByHash.get(pcTrackHash) : undefined) || tracks[0] || null,
+    [trackByHash, tracks, pcTrackHash]
   );
 
   const phoneLanUrl = useMemo(() => {
@@ -4446,7 +4473,7 @@ export default function App() {
                     <div className="collection-empty">По запросу «{globalSearch}» ничего не найдено</div>
                   ) : (
                     <div className="collection-likes-grid">
-                      {searchTracks.map((t) => {
+                      {searchTracks.slice(0, searchLimit).map((t) => {
                         const isActive = currentTrack?.hash === t.hash;
                         const liked = favoriteHashes.has(t.hash);
                         const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
@@ -4491,6 +4518,16 @@ export default function App() {
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+                  {searchTracks.length > searchLimit && (
+                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => setSearchLimit((n) => n + 60)}
+                      >
+                        Показать ещё ({Math.min(60, searchTracks.length - searchLimit)} из {searchTracks.length - searchLimit})
+                      </button>
                     </div>
                   )}
                 </section>
@@ -5133,7 +5170,7 @@ export default function App() {
             </div>
 
             <div className="swarm-grid">
-              {tracks.map((t) => {
+              {tracks.slice(0, swarmLimit).map((t) => {
                 const isActive = currentTrack?.hash === t.hash;
                 const isLocal = engineRef.current?.hasLocalTrack(t.hash);
                 const liked = favoriteHashes.has(t.hash);
@@ -5236,6 +5273,16 @@ export default function App() {
                 );
               })}
             </div>
+            {tracks.length > swarmLimit && (
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18, marginBottom: 12 }}>
+                <button
+                  className="btn-secondary"
+                  onClick={() => setSwarmLimit((n) => n + 60)}
+                >
+                  Показать ещё треки (показано {swarmLimit} из {tracks.length})
+                </button>
+              </div>
+            )}
           </>
         )}
 
@@ -5684,7 +5731,16 @@ export default function App() {
                     Здесь пока тихо. Открой «Рой» или «Мою волну» и отметь сердечком ❤️ песни, к которым хочется возвращаться.
                   </div>
                 ) : (
-                  <div className="track-list">{favoriteTracks.map(renderTrackRow)}</div>
+                  <>
+                    <div className="track-list">{favoriteTracks.slice(0, likesLimit).map(renderTrackRow)}</div>
+                    {favoriteTracks.length > likesLimit && (
+                      <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+                        <button className="btn-secondary" onClick={() => setLikesLimit((n) => n + 80)}>
+                          Показать ещё ({favoriteTracks.length - likesLimit} ост.)
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -6442,7 +6498,7 @@ export default function App() {
               </div>
             </div>
             <div className="track-list">
-              {mySeededTracks.map((t) => (
+              {mySeededTracks.slice(0, seedsLimit).map((t) => (
                 <div key={t.hash} className="track-card" onClick={() => playTrack(t)}>
                   <div
                     className="track-cover"
@@ -6475,6 +6531,13 @@ export default function App() {
                 </div>
               ))}
             </div>
+            {mySeededTracks.length > seedsLimit && (
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+                <button className="btn-secondary" onClick={() => setSeedsLimit((n) => n + 60)}>
+                  Показать ещё ({seedsLimit} из {mySeededTracks.length})
+                </button>
+              </div>
+            )}
           </>
         )}
 

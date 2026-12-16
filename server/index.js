@@ -64,7 +64,16 @@ const app = express();
 app.use(express.json({ limit: '4mb' }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  maxPayload: 2 * 1024 * 1024,
+  perMessageDeflate: {
+    zlibDeflateOptions: { level: 3 },
+    threshold: 1024,
+  },
+});
+const ruTrackCollator = new Intl.Collator('ru', { numeric: true });
 
 const PORT = Number(process.env.PORT) || 3001;
 
@@ -444,7 +453,7 @@ function getSwarmSnapshot() {
       peersCount: entry.leechers.size,
     });
   }
-  tracks.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'ru', { numeric: true }) || a.hash.localeCompare(b.hash));
+  tracks.sort((a, b) => ruTrackCollator.compare(a.title || '', b.title || '') || a.hash.localeCompare(b.hash));
   return {
     type: 'swarm_update',
     onlinePeers: peers.size,
@@ -452,11 +461,18 @@ function getSwarmSnapshot() {
   };
 }
 
-function broadcastSwarm() {
+let broadcastSwarmTimer = null;
+function broadcastSwarmNow() {
+  broadcastSwarmTimer = null;
   const payload = JSON.stringify(getSwarmSnapshot());
   for (const peer of peers.values()) {
     if (peer.ws.readyState === WebSocket.OPEN) peer.ws.send(payload);
   }
+}
+
+function broadcastSwarm() {
+  if (broadcastSwarmTimer) return;
+  broadcastSwarmTimer = setTimeout(broadcastSwarmNow, 80);
 }
 
 function broadcastArtists() {
@@ -2593,16 +2609,21 @@ clusterManager.start();
 app.get('/api/covers/blob/:coverHash', (req, res) => {
   const dataUrl = coverBlobs[req.params.coverHash];
   if (!dataUrl) return res.status(404).json({ error: 'Обложка не найдена' });
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   res.json({ coverHash: req.params.coverHash, dataUrl });
 });
 
 app.get('/api/covers/:hash', (req, res) => {
   const param = req.params.hash;
   const direct = coverBlobs[param];
-  if (direct) return res.json({ coverHash: param, dataUrl: direct });
+  if (direct) {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.json({ coverHash: param, dataUrl: direct });
+  }
   const ref = trackCoverRefs[param];
   const dataUrl = ref ? coverBlobs[ref] : null;
   if (!dataUrl) return res.status(404).json({ error: 'Обложка не найдена' });
+  res.setHeader('Cache-Control', 'public, max-age=86400');
   res.json({ hash: param, coverHash: ref, dataUrl });
 });
 

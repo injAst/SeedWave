@@ -5070,3 +5070,24 @@ body.tv-mode .swarm-grid {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================
+   60 FPS RENDERING & PAINT CONTAINMENT FOR LARGE LIBRARIES
+   ============================================================ */
+
+.swarm-grid,
+.track-list,
+.collection-likes-grid {
+  contain: layout style;
+}
+
+.swarm-tile {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 210px;
+}
+
+.track-card,
+.collection-mini-track {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 64px;
+}
