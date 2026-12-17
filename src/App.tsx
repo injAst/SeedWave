@@ -609,12 +609,11 @@ export default function App() {
     }
   });
   const [mobileServerInput, setMobileServerInput] = useState('');
-  const [tvApproveCode, setTvApproveCode] = useState(() => {
+  const [pendingQrTvCode, setPendingQrTvCode] = useState(() => {
     if (typeof window === 'undefined') return '';
     const c = new URLSearchParams(window.location.search).get('tvcode') || '';
     return c.replace(/\D/g, '').slice(0, 4);
   });
-  const [tvApproveBusy, setTvApproveBusy] = useState(false);
 
   // TV-only Voice Control (Yandex Music style: "Включи мою волну", "Пауза", "Дальше", "Включи Мияги", "Лайк", etc.)
   const triggerTVVoice = useCallback(async () => {
@@ -1762,6 +1761,39 @@ export default function App() {
       window.removeEventListener('scroll', close, true);
     };
   }, [trackCtxMenu]);
+
+  // Auto-approve ?tvcode=XXXX when scanned via phone camera (and prompt login first if guest!)
+  useEffect(() => {
+    if (pendingQrTvCode.length !== 4) return;
+    if (!authToken) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const code = pendingQrTvCode;
+    setPendingQrTvCode('');
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('tvcode');
+      window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+    } catch {}
+    fetch('/api/auth/tv-code/approve', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({ code }),
+    })
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        if (ok) {
+          showToast('📺 Вход по QR-коду подтверждён!');
+        } else {
+          showToast(d?.error || 'Код устарел — отсканируй QR заново');
+        }
+      })
+      .catch(() => showToast('Не удалось подтвердить QR-код'));
+  }, [pendingQrTvCode, authToken, showToast]);
 
   // Always scroll to top when switching tabs, collection subviews, artist profile, or search
   useEffect(() => {
@@ -7784,57 +7816,6 @@ export default function App() {
                 </div>
               )}
 
-              {authUser && !isTVDevice && (
-                <div className="setting-row">
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>Подключить телевизор по коду</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      На Яндекс ТВ нажми «Войти» → «По коду» и введи 4 цифры с экрана ТВ сюда — войдёт без пароля!
-                    </div>
-                  </div>
-                  <div className="row" style={{ gap: 8 }}>
-                    <input
-                      className="input"
-                      style={{ width: 110, textAlign: 'center', letterSpacing: '0.2em', fontWeight: 700 }}
-                      maxLength={4}
-                      placeholder="0000"
-                      value={tvApproveCode}
-                      onChange={(e) => setTvApproveCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    />
-                    <button
-                      className="btn-primary"
-                      disabled={tvApproveCode.length !== 4 || tvApproveBusy}
-                      onClick={async () => {
-                        setTvApproveBusy(true);
-                        try {
-                          const res = await fetch('/api/auth/tv-code/approve', {
-                            method: 'POST',
-                            headers: {
-                              'Content-Type': 'application/json',
-                              Authorization: `Bearer ${authToken}`,
-                            },
-                            body: JSON.stringify({ code: tvApproveCode }),
-                          });
-                          const data = await res.json();
-                          if (res.ok) {
-                            setTvApproveCode('');
-                            showToast('📺 Телевизор успешно авторизован!');
-                          } else {
-                            showToast(data?.error || 'Неверный код');
-                          }
-                        } catch {
-                          showToast('Ошибка подключения');
-                        } finally {
-                          setTvApproveBusy(false);
-                        }
-                      }}
-                    >
-                      Подключить
-                    </button>
-                  </div>
-                </div>
-              )}
-
               <div className="setting-row">
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>Подгружать обложки треков</div>
@@ -11781,6 +11762,13 @@ export default function App() {
         <AuthModal
           user={authUser}
           token={authToken}
+          qrBaseUrl={
+            typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+              ? phoneLanUrl || window.location.origin
+              : typeof window !== 'undefined'
+              ? window.location.origin
+              : ''
+          }
           onAuthSuccess={handleAuthSuccess}
           onProfileUpdated={handleProfileUpdated}
           onLogout={handleLogout}

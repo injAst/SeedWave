@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, LogIn, UserPlus, LogOut, Image as ImageIcon, Check, ShieldCheck, Eye, EyeOff, Tv, Laptop, Smartphone, Trash2 } from 'lucide-react';
+import { X, LogIn, UserPlus, LogOut, Image as ImageIcon, Check, ShieldCheck, Eye, EyeOff, Tv, Laptop, Smartphone, Trash2, ScanLine, Camera } from 'lucide-react';
 
 interface ActiveSessionItem {
   id: string;
@@ -17,6 +17,7 @@ import { compressImageToDataUrl } from '../audio/coverUtils';
 interface AuthModalProps {
   user: AuthUser | null;
   token: string | null;
+  qrBaseUrl?: string;
   onAuthSuccess: (user: AuthUser, token: string) => void;
   onProfileUpdated: (user: AuthUser) => void;
   onLogout: () => void;
@@ -26,6 +27,7 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({
   user,
   token,
+  qrBaseUrl,
   onAuthSuccess,
   onProfileUpdated,
   onLogout,
@@ -51,6 +53,110 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [tvCode, setTvCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Profile QR / 4-digit code approval panel
+  const [qrPanelOpen, setQrPanelOpen] = useState(false);
+  const [approveCode, setApproveCode] = useState('');
+  const [approveBusy, setApproveBusy] = useState(false);
+  const [approveMsg, setApproveMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cameraScanning, setCameraScanning] = useState(false);
+  const scanVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scanStreamRef = useRef<MediaStream | null>(null);
+  const scanTimerRef = useRef<number | null>(null);
+
+  const stopCameraScan = () => {
+    if (scanTimerRef.current) {
+      window.clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (scanStreamRef.current) {
+      scanStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      scanStreamRef.current = null;
+    }
+    setCameraScanning(false);
+  };
+
+  useEffect(() => {
+    return () => stopCameraScan();
+  }, []);
+
+  const submitApproveCode = async (rawCode: string) => {
+    const clean = rawCode.replace(/\D/g, '').slice(0, 4);
+    if (clean.length !== 4 || !token) return;
+    setApproveBusy(true);
+    setApproveMsg(null);
+    try {
+      const res = await fetch('/api/auth/tv-code/approve', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ code: clean }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setApproveCode('');
+        setApproveMsg({ ok: true, text: '✅ Вход на устройстве подтверждён!' });
+        stopCameraScan();
+      } else {
+        setApproveMsg({ ok: false, text: data?.error || 'Неверный или просроченный код' });
+      }
+    } catch {
+      setApproveMsg({ ok: false, text: 'Ошибка связи с сервером' });
+    } finally {
+      setApproveBusy(false);
+    }
+  };
+
+  const startCameraScan = async () => {
+    setApproveMsg(null);
+    const BD = (window as any).BarcodeDetector;
+    if (!navigator.mediaDevices?.getUserMedia || !BD) {
+      setApproveMsg({
+        ok: false,
+        text: 'Наведи обычную камеру телефона на QR-код (вход сработает автоматически) или введи 4 цифры ниже.',
+      });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: false,
+      });
+      scanStreamRef.current = stream;
+      setCameraScanning(true);
+      setTimeout(() => {
+        if (scanVideoRef.current) {
+          scanVideoRef.current.srcObject = stream;
+          scanVideoRef.current.play().catch(() => {});
+        }
+      }, 60);
+      const detector = new BD({ formats: ['qr_code'] });
+      scanTimerRef.current = window.setInterval(async () => {
+        const video = scanVideoRef.current;
+        if (!video || video.readyState < 2) return;
+        try {
+          const codes = await detector.detect(video);
+          for (const c of codes) {
+            const raw = String(c?.rawValue || '');
+            const m = raw.match(/tvcode=(\d{4})/i) || raw.match(/^(\d{4})$/);
+            if (m && m[1]) {
+              stopCameraScan();
+              setApproveCode(m[1]);
+              submitApproveCode(m[1]);
+              return;
+            }
+          }
+        } catch {}
+      }, 320);
+    } catch {
+      setApproveMsg({
+        ok: false,
+        text: 'Нет доступа к камере. Наведи обычную камеру телефона на QR-код или введи 4 цифры ниже.',
+      });
+    }
+  };
 
   const authCallbacksRef = useRef({ onAuthSuccess, onClose });
   authCallbacksRef.current = { onAuthSuccess, onClose };
@@ -285,7 +391,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {mode === 'tvcode' ? (
               <div style={{ textAlign: 'center', padding: '16px 8px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ fontSize: 13.5, color: 'var(--text-muted)' }}>
-                  Открой SeedWave на ПК или телефоне → <b>Настройки</b> → <b>Подключить ТВ по коду</b> и введи эти 4 цифры:
+                  Наведи камеру телефона на QR-код или открой <b>Профиль → иконка скана</b> и введи эти 4 цифры:
                 </div>
                 <div
                   style={{
@@ -304,16 +410,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {tvCode && (
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
                     <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=8&data=${encodeURIComponent(
-                        `${window.location.origin}/?tvcode=${tvCode}`
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=168x168&margin=8&data=${encodeURIComponent(
+                        `${(qrBaseUrl || window.location.origin).replace(/\/$/, '')}/?tvcode=${tvCode}`
                       )}`}
                       alt={`QR ${tvCode}`}
-                      width={144}
-                      height={144}
+                      width={152}
+                      height={152}
                       style={{ borderRadius: 14, background: '#fff', padding: 6 }}
                     />
                     <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      Или наведи камеру телефона на QR-код
+                      Наведи камеру телефона на QR-код
                     </span>
                   </div>
                 )}
@@ -437,13 +543,108 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <ImageIcon size={10} /> Фото
                 </span>
               </div>
-              <div>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="seed-pill">
                   <ShieldCheck size={11} /> @{user.username}
                 </div>
                 <h2 style={{ fontSize: 21, fontWeight: 800, marginTop: 6 }}>{user.displayName}</h2>
               </div>
+              <button
+                type="button"
+                className={`icon-btn ${qrPanelOpen ? 'active' : ''}`}
+                style={{ width: 38, height: 38, flexShrink: 0 }}
+                title="Вход на ТВ / другом устройстве (QR или код)"
+                aria-label="Вход по QR или коду"
+                onClick={() => {
+                  if (qrPanelOpen) stopCameraScan();
+                  setQrPanelOpen((v) => !v);
+                  setApproveMsg(null);
+                }}
+              >
+                <ScanLine size={18} />
+              </button>
             </div>
+
+            {qrPanelOpen && (
+              <div
+                style={{
+                  marginBottom: 14,
+                  padding: '12px 14px',
+                  borderRadius: 14,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700 }}>Вход по QR или коду</div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: 12 }}
+                    onClick={() => (cameraScanning ? stopCameraScan() : startCameraScan())}
+                  >
+                    <Camera size={14} /> {cameraScanning ? 'Стоп' : 'Скан QR'}
+                  </button>
+                </div>
+
+                {cameraScanning && (
+                  <video
+                    ref={scanVideoRef}
+                    playsInline
+                    muted
+                    style={{
+                      width: '100%',
+                      maxHeight: 200,
+                      borderRadius: 12,
+                      objectFit: 'cover',
+                      background: '#000',
+                    }}
+                  />
+                )}
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, textAlign: 'center', letterSpacing: '0.26em', fontWeight: 800, fontSize: 16 }}
+                    maxLength={4}
+                    placeholder="0000"
+                    inputMode="numeric"
+                    value={approveCode}
+                    onChange={(e) => setApproveCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && approveCode.length === 4) {
+                        e.preventDefault();
+                        submitApproveCode(approveCode);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ padding: '8px 16px', fontSize: 13 }}
+                    disabled={approveCode.length !== 4 || approveBusy}
+                    onClick={() => submitApproveCode(approveCode)}
+                  >
+                    Войти
+                  </button>
+                </div>
+
+                {approveMsg && (
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: approveMsg.ok ? '#2ee6a8' : '#fca5a5',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {approveMsg.text}
+                  </div>
+                )}
+              </div>
+            )}
 
             <form className="auth-form" onSubmit={handleSaveProfile}>
               <input
