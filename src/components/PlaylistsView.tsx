@@ -256,9 +256,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           }}
         />
 
-        {/* Solid opaque Hero section with blurred artwork top fade */}
-        <div className="ym-pl-hero">
-          {heroCoverUrl && (
+        {/* Solid opaque Hero section (collapses when searching so results appear right below search bar) */}
+        <div
+          className="ym-pl-hero"
+          style={inPlSearchOpen ? { paddingBottom: 10, background: 'transparent' } : undefined}
+        >
+          {heroCoverUrl && !inPlSearchOpen && (
             <div
               className="ym-pl-hero-bg"
               style={{ backgroundImage: `url(${heroCoverUrl})` }}
@@ -271,10 +274,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               type="button"
               className="ym-pl-nav-btn"
               onClick={() => {
+                if (inPlSearchOpen) {
+                  setInPlSearchOpen(false);
+                  setInPlSearch('');
+                  return;
+                }
                 setSelectedId(null);
                 setEditingMeta(false);
-                setInPlSearchOpen(false);
-                setInPlSearch('');
                 setAddTracksOpen(false);
                 setPlMenuOpen(false);
               }}
@@ -303,24 +309,39 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           </div>
 
           {inPlSearchOpen && (
-            <div className="ym-pl-searchbar">
-              <Search size={15} color="rgba(255,255,255,0.55)" />
+            <div className="search-page-bar" style={{ position: 'relative', zIndex: 2, marginBottom: 4 }}>
+              <Search size={18} color="rgba(255,255,255,0.55)" />
               <input
-                type="text"
-                placeholder="Найти трек в плейлисте..."
+                className="search-input"
+                placeholder={`Поиск в «${selected.name}»...`}
                 value={inPlSearch}
                 onChange={(e) => setInPlSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setInPlSearch('');
+                    setInPlSearchOpen(false);
+                  }
+                }}
                 autoFocus
               />
-              {inPlSearch && (
-                <button type="button" onClick={() => setInPlSearch('')}>
-                  <X size={15} />
-                </button>
-              )}
+              <button
+                type="button"
+                className="pill-ctrl-btn"
+                style={{ width: 26, height: 26 }}
+                onClick={() => {
+                  if (inPlSearch) setInPlSearch('');
+                  else setInPlSearchOpen(false);
+                }}
+                aria-label="Очистить поиск"
+              >
+                <X size={15} />
+              </button>
             </div>
           )}
 
-          <div className="ym-pl-center">
+          {!inPlSearchOpen && (
+            <>
+              <div className="ym-pl-center">
             <div
               className="ym-pl-cover"
               style={{
@@ -411,7 +432,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               <span className="ym-pl-wave-name">
                 <Play size={15} fill="#fff" color="#fff" /> {selected.name}
               </span>
-            </button>
+              </button>
+            )}
+            </>
           )}
         </div>
 
