@@ -2047,9 +2047,15 @@ export default function App() {
         playTrack(nextQueued, { keepWave: isWaveActiveRef.current });
         return;
       }
-      if (isWaveActiveRef.current && dir === 1) {
-        playNextWaveTrack();
-        return;
+      if (isWaveActiveRef.current) {
+        if (dir === 1) {
+          playNextWaveTrack();
+          return;
+        }
+        if (dir === -1) {
+          playPrevWaveTrack();
+          return;
+        }
       }
       const list = activeQueueRef.current && activeQueueRef.current.length > 0 ? activeQueueRef.current : tracksRef.current;
       if (list.length === 0) return;
@@ -2063,7 +2069,7 @@ export default function App() {
       const nextIdx = curIdx < 0 ? 0 : (curIdx + dir + list.length) % list.length;
       playTrack(list[nextIdx]);
     },
-    [playNextWaveTrack, playTrack]
+    [playNextWaveTrack, playPrevWaveTrack, playTrack]
   );
 
   useEffect(() => {
@@ -4998,8 +5004,7 @@ export default function App() {
                             }}
                             title="Не моё"
                             onClick={() => {
-                              engineRef.current?.addDislike(currentTrack.hash);
-                              playAdjacent(1);
+                              handleDislikeTrack(currentTrack.hash);
                             }}
                           >
                             <HeartOff size={19} />
@@ -5017,7 +5022,7 @@ export default function App() {
                             justifyContent: 'center',
                           }}
                           title="Предыдущий трек"
-                          onClick={() => playAdjacent(-1)}
+                          onClick={() => (isWaveActive ? playPrevWaveTrack() : playAdjacent(-1))}
                         >
                           <SkipBack size={22} />
                         </button>
@@ -5050,7 +5055,7 @@ export default function App() {
                             justifyContent: 'center',
                           }}
                           title="Следующий трек"
-                          onClick={() => playAdjacent(1)}
+                          onClick={() => (isWaveActive ? playNextWaveTrack() : playAdjacent(1))}
                         >
                           <SkipForward size={22} />
                         </button>
@@ -5087,7 +5092,139 @@ export default function App() {
                       )}
 
                       {!tvCinemaIdle && !tvLyricsOpen && (
-                      <div style={{ marginTop: 'clamp(12px, 2.4vh, 22px)', fontSize: 'clamp(11px, 1.7vh, 13px)', color: 'rgba(255,255,255,0.48)' }}>
+                        <div
+                          className="row"
+                          style={{
+                            marginTop: 'clamp(12px, 2.2vh, 20px)',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          {(
+                            [
+                              { id: 'mix', label: '✨ Микс' },
+                              { id: 'discovery', label: '🧭 Незнакомое' },
+                              { id: 'chill', label: '🌙 Спокойнее' },
+                              { id: 'energetic', label: '🔥 Бодрее' },
+                            ] as const
+                          ).map((mode) => (
+                            <button
+                              key={mode.id}
+                              className={`chip ${isWaveActive && waveCharacter === mode.id && waveLanguage === 'all' ? 'active' : ''}`}
+                              style={{ padding: '7px 14px', fontSize: 'clamp(12px, 1.9vh, 15px)' }}
+                              onClick={() => {
+                                setActiveArtistWaveId(null);
+                                setActiveQueue(null);
+                                setWaveLanguage('all');
+                                setWaveCharacter(mode.id);
+                                setIsWaveActive(true);
+                                const nextPool = buildWaveQueue(
+                                  {
+                                    tracks,
+                                    currentHash: currentTrack?.hash || null,
+                                    character: mode.id,
+                                    language: 'all',
+                                    unheardOnly: waveUnheardOnly,
+                                    playlists,
+                                    playCounts: listeningStats.trackSeconds,
+                                    lastPlayedAt: listeningStats.lastPlayedAt,
+                                    favoriteHashes,
+                                    dislikedHashes: dislikedSet,
+                                    recentHashes: [],
+                                    signals: waveSignals,
+                                  },
+                                  5
+                                );
+                                if (nextPool[0]) playTrack(nextPool[0], { keepWave: true });
+                                showToast(`🌊 Моя волна: ${mode.label}`);
+                              }}
+                            >
+                              {mode.label}
+                            </button>
+                          ))}
+                          <button
+                            className={`chip ${isWaveActive && waveLanguage === 'ru' ? 'active' : ''}`}
+                            style={{ padding: '7px 14px', fontSize: 'clamp(12px, 1.9vh, 15px)' }}
+                            onClick={() => {
+                              const nextLang = waveLanguage === 'ru' ? 'all' : 'ru';
+                              setActiveArtistWaveId(null);
+                              setActiveQueue(null);
+                              setWaveLanguage(nextLang);
+                              setIsWaveActive(true);
+                              const nextPool = buildWaveQueue(
+                                {
+                                  tracks,
+                                  currentHash: currentTrack?.hash || null,
+                                  character: waveCharacter,
+                                  language: nextLang,
+                                  unheardOnly: waveUnheardOnly,
+                                  playlists,
+                                  playCounts: listeningStats.trackSeconds,
+                                  lastPlayedAt: listeningStats.lastPlayedAt,
+                                  favoriteHashes,
+                                  dislikedHashes: dislikedSet,
+                                  recentHashes: [],
+                                  signals: waveSignals,
+                                },
+                                5
+                              );
+                              if (nextPool[0]) playTrack(nextPool[0], { keepWave: true });
+                              showToast(nextLang === 'ru' ? '🇷🇺 Волна: Русское' : '🌊 Волна: Все языки');
+                            }}
+                          >
+                            🇷🇺 Русское
+                          </button>
+                          <button
+                            className={`chip ${isWaveActive && waveLanguage === 'foreign' ? 'active' : ''}`}
+                            style={{ padding: '7px 14px', fontSize: 'clamp(12px, 1.9vh, 15px)' }}
+                            onClick={() => {
+                              const nextLang = waveLanguage === 'foreign' ? 'all' : 'foreign';
+                              setActiveArtistWaveId(null);
+                              setActiveQueue(null);
+                              setWaveLanguage(nextLang);
+                              setIsWaveActive(true);
+                              const nextPool = buildWaveQueue(
+                                {
+                                  tracks,
+                                  currentHash: currentTrack?.hash || null,
+                                  character: waveCharacter,
+                                  language: nextLang,
+                                  unheardOnly: waveUnheardOnly,
+                                  playlists,
+                                  playCounts: listeningStats.trackSeconds,
+                                  lastPlayedAt: listeningStats.lastPlayedAt,
+                                  favoriteHashes,
+                                  dislikedHashes: dislikedSet,
+                                  recentHashes: [],
+                                  signals: waveSignals,
+                                },
+                                5
+                              );
+                              if (nextPool[0]) playTrack(nextPool[0], { keepWave: true });
+                              showToast(nextLang === 'foreign' ? '🌍 Волна: Иностранное' : '🌊 Волна: Все языки');
+                            }}
+                          >
+                            🌍 Иностранное
+                          </button>
+                          <button
+                            className="chip"
+                            style={{ padding: '7px 14px', fontSize: 'clamp(12px, 1.9vh, 15px)' }}
+                            onClick={() => {
+                              setActiveArtistWaveId(null);
+                              setActiveQueue(null);
+                              setIsWaveActive(true);
+                              setWaveSessionSeed(Math.floor(Math.random() * 1000000));
+                              playNextWaveTrack();
+                              showToast('🎲 Волна встряхнута!');
+                            }}
+                          >
+                            🎲 Встряхнуть
+                          </button>
+                        </div>
+                      )}
+
+                      {!tvCinemaIdle && !tvLyricsOpen && (
+                      <div style={{ marginTop: 'clamp(10px, 1.8vh, 16px)', fontSize: 'clamp(11px, 1.7vh, 13px)', color: 'rgba(255,255,255,0.48)' }}>
                         Пульт Яндекса: ◀ ▶ навигация • OK пауза/выбор • CH+/CH− трек • Назад на экран
                       </div>
                       )}
@@ -5118,14 +5255,16 @@ export default function App() {
                       style={{ padding: 'clamp(10px, 2vh, 14px) 28px', fontSize: 'clamp(14px, 2.4vh, 18px)', borderRadius: 999 }}
                       onClick={() => {
                         if (tracks.length > 0) {
-                          setActiveQueue(tracks);
-                          playTrack(tracks[0]);
+                          setActiveArtistWaveId(null);
+                          setActiveQueue(null);
+                          setIsWaveActive(true);
+                          playNextWaveTrack();
                         } else {
                           showToast('В библиотеке пока нет треков');
                         }
                       }}
                     >
-                      <Play size={18} /> Включить музыку
+                      <Play size={18} /> Включить Мою волну
                     </button>
                   </div>
                 )}
