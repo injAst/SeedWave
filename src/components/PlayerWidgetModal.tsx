@@ -735,8 +735,27 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                 </button>
               )}
               <div className="fs-meta-text">
-                <h2 className="fs-track-title">{currentTrack.title}</h2>
-                <div className="fs-track-artist">{currentTrack.artist}</div>
+                <h2
+                  className="fs-track-title"
+                  style={onOpenTrackPlaylist ? { cursor: 'pointer' } : undefined}
+                  onClick={() => {
+                    if (onOpenTrackPlaylist) onOpenTrackPlaylist(currentTrack);
+                  }}
+                >
+                  {currentTrack.title}
+                </h2>
+                <div
+                  className="fs-track-artist"
+                  style={onOpenArtistByName ? { cursor: 'pointer' } : undefined}
+                  onClick={() => {
+                    if (onOpenArtistByName) {
+                      const primary = String(currentTrack.artist || '').split(/,|&|feat\.|ft\./i)[0].trim();
+                      onOpenArtistByName(primary || currentTrack.artist, currentTrack);
+                    }
+                  }}
+                >
+                  {currentTrack.artist}
+                </div>
               </div>
               <div className="fs-meta-actions" style={{ position: 'relative' }}>
                 {onShareTrack && (

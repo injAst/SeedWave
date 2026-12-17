@@ -10501,7 +10501,34 @@ export default function App() {
             </div>
             <div className="pc-ym-meta">
               <div className="pc-ym-title-row">
-                <span className="pc-ym-title">{currentTrack?.title || 'SeedWave готов'}</span>
+                <span
+                  className="pc-ym-title"
+                  style={currentTrack ? { cursor: 'pointer' } : undefined}
+                  title={currentTrack ? 'Перейти к плейлисту / альбому' : undefined}
+                  onClick={() => {
+                    if (!currentTrack) return;
+                    const targetPl =
+                      playlists.find((p) => p.artistId && p.trackHashes.includes(currentTrack.hash)) ||
+                      playlists.find((p) => p.trackHashes.includes(currentTrack.hash)) ||
+                      null;
+                    if (targetPl) {
+                      setSelectedPlaylistId(targetPl.id);
+                      setTab('favorites');
+                      setCollectionView('playlists');
+                    } else {
+                      const art =
+                        artistLookup.byId.get(currentTrack.artistId || '') ||
+                        artistLookup.byName.get(currentTrack.artist.trim().toLowerCase());
+                      if (art) {
+                        setSelectedArtistId(art.id);
+                        setTab('favorites');
+                        setCollectionView('artists');
+                      }
+                    }
+                  }}
+                >
+                  {currentTrack?.title || 'SeedWave готов'}
+                </span>
                 {currentTrack && (
                   <div className="pc-ym-more-wrap">
                     <button
@@ -10519,7 +10546,24 @@ export default function App() {
                   </div>
                 )}
               </div>
-              <div className="pc-ym-artist">
+              <div
+                className="pc-ym-artist"
+                style={currentTrack ? { cursor: 'pointer' } : undefined}
+                title={currentTrack ? 'Перейти к автору' : undefined}
+                onClick={() => {
+                  if (!currentTrack) return;
+                  const primary = String(currentTrack.artist || '').split(/,|&|feat\.|ft\./i)[0].trim().toLowerCase();
+                  const found =
+                    artistLookup.byName.get(primary) ||
+                    artists.find((a) => a.name.trim().toLowerCase() === primary) ||
+                    artistLookup.byId.get(currentTrack.artistId || '');
+                  if (found) {
+                    setSelectedArtistId(found.id);
+                    setTab('favorites');
+                    setCollectionView('artists');
+                  }
+                }}
+              >
                 {currentTrack ? currentTrack.artist : 'Запусти «Мою волну»'}
               </div>
             </div>
