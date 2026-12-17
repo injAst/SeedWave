@@ -2321,7 +2321,14 @@ export default function App() {
   const handleDislikeTrack = useCallback(
     (hash: string) => {
       if (!requireAuth('Войди в аккаунт, чтобы дизлайкать и скрывать треки')) return;
-      const nextDisliked = dislikedHashes.includes(hash) ? dislikedHashes : [...dislikedHashes, hash];
+      if (dislikedHashes.includes(hash)) {
+        const nextDisliked = dislikedHashes.filter((h) => h !== hash);
+        setDislikedHashes(nextDisliked);
+        engineRef.current?.removeDislike(hash);
+        showToast('Дизлайк убран — трек снова доступен в волне');
+        return;
+      }
+      const nextDisliked = [...dislikedHashes, hash];
       setDislikedHashes(nextDisliked);
       engineRef.current?.addDislike(hash);
       showToast('Скрыто навсегда для твоего аккаунта');

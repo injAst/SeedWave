@@ -765,6 +765,10 @@ export class P2PEngine {
     this.sendWS({ type: 'dislikes_add', hash }, true);
   }
 
+  public removeDislike(hash: string): void {
+    this.sendWS({ type: 'dislikes_remove', hash }, true);
+  }
+
   public clearDislikes(): void {
     this.sendWS({ type: 'dislikes_clear' }, true);
   }

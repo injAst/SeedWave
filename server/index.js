@@ -4007,6 +4007,20 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'dislikes_remove': {
+        if (!currentPeer.userId) break;
+        const hash = String(msg.hash || '').trim();
+        if (!hash) break;
+        const space = `user:${currentPeer.userId}`;
+        const list = dislikesBySpace[space] || [];
+        if (list.includes(hash)) {
+          dislikesBySpace[space] = list.filter((h) => h !== hash);
+          saveJson(FILES.dislikes, dislikesBySpace);
+        }
+        broadcastSpaceDislikes(space);
+        break;
+      }
+
       case 'dislikes_clear': {
         if (!currentPeer.userId) break;
         const space = `user:${currentPeer.userId}`;
