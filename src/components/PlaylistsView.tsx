@@ -2,8 +2,10 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronRight,
   Download,
   Edit3,
+  Heart,
   Image as ImageIcon,
   ListMusic,
   MoreVertical,
@@ -18,7 +20,6 @@ import {
 } from 'lucide-react';
 import { Playlist, SwarmTrack } from '../types';
 import { compressImageToDataUrl } from '../audio/coverUtils';
-import { TiltCard } from './TiltCard';
 
 interface PlaylistsViewProps {
   playlists: Playlist[];
@@ -29,7 +30,10 @@ interface PlaylistsViewProps {
   spaceKey: string;
   authToken: string | null;
   ownerName?: string;
-  localTrackHashes?: Set<string>;
+  favoritesCount?: number;
+  downloadedHashes?: Set<string>;
+  onBack?: () => void;
+  onOpenLikes?: () => void;
   onRequireAuth: (reason: string) => void;
   onPlayPlaylist: (pl: Playlist, shuffle?: boolean) => void;
   onPlayTrack: (t: SwarmTrack) => void;
@@ -59,11 +63,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   tracks,
   covers,
   loadCovers,
-  enable3D,
   spaceKey,
   authToken,
   ownerName,
-  localTrackHashes,
+  favoritesCount = 0,
+  downloadedHashes,
+  onBack,
+  onOpenLikes,
   onRequireAuth,
   onPlayPlaylist,
   onPlayTrack,
@@ -73,6 +79,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   onToast,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [listTab, setListTab] = useState<'custom' | 'albums'>('custom');
+  const [listSearchOpen, setListSearchOpen] = useState(false);
+  const [listSearch, setListSearch] = useState('');
+
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -94,6 +104,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
   const selected = playlists.find((p) => p.id === selectedId) || null;
   const trackMap = useMemo(() => new Map(tracks.map((t) => [t.hash, t])), [tracks]);
+
+  // Separate user-created playlists from auto-imported album playlists (those with artistId)
+  const { customPlaylists, albumPlaylists } = useMemo(() => {
+    const custom: Playlist[] = [];
+    const albums: Playlist[] = [];
+    for (const pl of playlists) {
+      if (pl.artistId) albums.push(pl);
+      else custom.push(pl);
+    }
+    return { customPlaylists: custom, albumPlaylists: albums };
+  }, [playlists]);
 
   const authHeaders = (): Record<string, string> => ({
     'Content-Type': 'application/json',
@@ -130,6 +151,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       setNewShared(false);
       setNewCover(undefined);
       setCreating(false);
+      setListTab('custom');
       setSelectedId(pl.id);
       onToast(`Плейлист «${pl.name}» создан!`);
     } else if (res.status === 401) {
@@ -191,13 +213,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     }
   };
 
+  // ==================== OPEN PLAYLIST VIEW (Screens 5-6) ====================
   if (selected) {
     const firstCover = selected.trackHashes.map((h) => covers[h]).find(Boolean);
     const heroCoverUrl = loadCovers ? selected.coverDataUrl || firstCover : undefined;
     const allDownloaded =
       selected.trackHashes.length > 0 &&
-      Boolean(localTrackHashes) &&
-      selected.trackHashes.every((h) => localTrackHashes?.has(h));
+      Boolean(downloadedHashes) &&
+      selected.trackHashes.every((h) => downloadedHashes?.has(h));
 
     const filteredHashes = inPlSearch.trim()
       ? selected.trackHashes.filter((h) => {
@@ -233,7 +256,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           }}
         />
 
-        {/* Hero section with subtle top backdrop gradient */}
+        {/* Solid opaque Hero section with blurred artwork top fade */}
         <div className="ym-pl-hero">
           {heroCoverUrl && (
             <div
@@ -243,7 +266,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             />
           )}
 
-          {/* Top navigation bar */}
           <div className="ym-pl-topbar">
             <button
               type="button"
@@ -260,7 +282,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             >
               <ArrowLeft size={22} />
             </button>
-            <div className="ym-pl-topbar-title">{selected.name}</div>
             <div className="ym-pl-topbar-right">
               <button
                 type="button"
@@ -299,7 +320,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             </div>
           )}
 
-          {/* Centered cover + title + author/count */}
           <div className="ym-pl-center">
             <div
               className="ym-pl-cover"
@@ -354,7 +374,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               </>
             )}
 
-            {/* Two big round action buttons: Download + Listen */}
             <div className="ym-pl-round-actions">
               <button
                 type="button"
@@ -382,7 +401,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             </div>
           </div>
 
-          {/* My Wave by Playlist banner */}
           {onStartWaveByPlaylist && selected.trackHashes.length > 0 && (
             <button
               type="button"
@@ -397,7 +415,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           )}
         </div>
 
-        {/* Track list */}
         <div className="ym-pl-tracks">
           {filteredHashes.length === 0 ? (
             <div className="ym-pl-empty">
@@ -409,7 +426,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             filteredHashes.map((hash, idx) => {
               const t = trackMap.get(hash);
               const cUrl = loadCovers ? covers[hash] : undefined;
-              const isDl = Boolean(localTrackHashes?.has(hash));
+              const isDl = Boolean(downloadedHashes?.has(hash));
               return (
                 <div
                   key={`${hash}-${idx}`}
@@ -464,7 +481,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             })
           )}
 
-          {/* Bottom "Добавить треки" pill button */}
           <div className="ym-pl-add-wrap">
             <button
               type="button"
@@ -526,7 +542,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           )}
         </div>
 
-        {/* Playlist options bottom sheet */}
         {plMenuOpen && (
           <div className="tas-backdrop" onClick={() => setPlMenuOpen(false)}>
             <div className="tas-sheet" onClick={(e) => e.stopPropagation()}>
@@ -596,8 +611,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     );
   }
 
+  // ==================== PLAYLISTS LIST VIEW (Screen 7) ====================
+  const activeSource = listTab === 'custom' ? customPlaylists : albumPlaylists;
+  const visiblePlaylists = listSearch.trim()
+    ? activeSource.filter((p) => p.name.toLowerCase().includes(listSearch.toLowerCase()))
+    : activeSource;
+
   return (
-    <div>
+    <div className="ym-pl-list-page">
       <input
         ref={createCoverRef}
         type="file"
@@ -609,42 +630,86 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         }}
       />
 
-      <div className="section-header">
-        <h2>Плейлисты ({playlists.length})</h2>
+      {/* Top nav row */}
+      <div className="ym-pl-list-topbar">
+        {onBack ? (
+          <button type="button" className="ym-pl-nav-btn" onClick={onBack} aria-label="Назад">
+            <ArrowLeft size={22} />
+          </button>
+        ) : (
+          <div />
+        )}
         <button
-          className="btn-primary"
-          onClick={() => {
-            if (!authToken) {
-              onRequireAuth('Войди в аккаунт, чтобы создавать плейлисты');
-              return;
-            }
-            setCreating(!creating);
-          }}
+          type="button"
+          className="ym-pl-nav-btn"
+          onClick={() => setListSearchOpen((v) => !v)}
+          aria-label="Поиск плейлистов"
         >
-          <Plus size={15} /> Новый плейлист
+          <Search size={21} />
         </button>
       </div>
 
+      <h2 className="ym-pl-list-heading">Плейлисты</h2>
+
+      {/* Filter pills like Screen 7 ("Вы собрали • N" / "Альбомы • M") */}
+      <div className="ym-pl-list-tabs">
+        <button
+          type="button"
+          className={`ym-pl-tab-pill ${listTab === 'custom' ? 'active' : ''}`}
+          onClick={() => setListTab('custom')}
+        >
+          Вы собрали • {customPlaylists.length}
+        </button>
+        {albumPlaylists.length > 0 && (
+          <button
+            type="button"
+            className={`ym-pl-tab-pill ${listTab === 'albums' ? 'active' : ''}`}
+            onClick={() => setListTab('albums')}
+          >
+            Альбомы • {albumPlaylists.length}
+          </button>
+        )}
+      </div>
+
+      {listSearchOpen && (
+        <div className="ym-pl-searchbar" style={{ marginBottom: 14 }}>
+          <Search size={15} color="rgba(255,255,255,0.55)" />
+          <input
+            type="text"
+            placeholder="Найти плейлист..."
+            value={listSearch}
+            onChange={(e) => setListSearch(e.target.value)}
+            autoFocus
+          />
+          {listSearch && (
+            <button type="button" onClick={() => setListSearch('')}>
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      )}
+
       {creating && (
-        <div className="panel-card" style={{ marginBottom: 18 }}>
-          <h3>Создать плейлист</h3>
+        <div className="panel-card" style={{ marginBottom: 16 }}>
+          <h3 style={{ marginBottom: 10 }}>Создать плейлист</h3>
           <div className="row" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <div
               className="pl-detail-cover"
               style={{
-                width: 96,
-                height: 96,
+                width: 84,
+                height: 84,
+                borderRadius: 14,
                 background: newCover ? `url(${newCover}) center/cover` : PL_GRADIENTS[0],
               }}
               onClick={() => createCoverRef.current?.click()}
               title="Выбрать обложку"
             >
-              {!newCover && <ImageIcon size={26} color="#fff" />}
+              {!newCover && <ImageIcon size={24} color="#fff" />}
             </div>
             <div style={{ flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input
                 className="input"
-                placeholder="Название плейлиста (например: Ночной драйв)"
+                placeholder="Название плейлиста (например: Rap)"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
@@ -662,11 +727,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 />
                 <span>Общий плейлист (друзья смогут добавлять свои треки)</span>
               </label>
-              <div className="row">
-                <button className="btn-primary" onClick={handleCreate}>
+              <div className="row" style={{ gap: 8 }}>
+                <button type="button" className="btn-primary" onClick={handleCreate}>
                   <Check size={15} /> Создать
                 </button>
-                <button className="btn-secondary" onClick={() => setCreating(false)}>
+                <button type="button" className="btn-secondary" onClick={() => setCreating(false)}>
                   Отмена
                 </button>
               </div>
@@ -675,44 +740,79 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         </div>
       )}
 
-      {playlists.length === 0 ? (
-        <div className="panel-card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
-          <ListMusic size={34} style={{ marginBottom: 10, opacity: 0.5 }} />
-          <div>У тебя пока нет плейлистов. Создай первый!</div>
-        </div>
-      ) : (
-        <div className="pl-grid">
-          {playlists.map((pl) => {
-            const firstCover = pl.trackHashes.map((h) => covers[h]).find(Boolean);
-            const cover = loadCovers ? pl.coverDataUrl || firstCover : undefined;
-            return (
-              <TiltCard key={pl.id} enabled={enable3D} className="pl-card" onClick={() => setSelectedId(pl.id)}>
-                <div
-                  className="pl-card-cover"
-                  style={{ background: cover ? `url(${cover}) center/cover` : pl.coverGradient }}
-                >
-                  {!cover && <ListMusic size={36} color="#fff" />}
-                  <button
-                    className="pl-card-play"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPlayPlaylist(pl, false);
-                    }}
-                    title="Слушать плейлист"
-                  >
-                    <Play size={18} fill="#fff" color="#fff" style={{ marginLeft: 2 }} />
-                  </button>
-                </div>
-                <div className="pl-card-title">{pl.name}</div>
-                <div className="pl-card-meta">
+      {/* Clean Vertical List (Screen 7) */}
+      <div className="ym-pl-vlist">
+        {/* "+ Новый плейлист" row */}
+        {listTab === 'custom' && (
+          <button
+            type="button"
+            className="ym-pl-vrow"
+            onClick={() => {
+              if (!authToken) {
+                onRequireAuth('Войди в аккаунт, чтобы создавать плейлисты');
+                return;
+              }
+              setCreating((v) => !v);
+            }}
+          >
+            <span className="ym-pl-vthumb ym-pl-vthumb-new">
+              <Plus size={26} color="rgba(255,255,255,0.75)" />
+            </span>
+            <span className="ym-pl-vinfo">
+              <span className="ym-pl-vtitle">Новый плейлист</span>
+            </span>
+          </button>
+        )}
+
+        {/* Pinned "Мне нравится" row */}
+        {listTab === 'custom' && onOpenLikes && (
+          <button type="button" className="ym-pl-vrow" onClick={onOpenLikes}>
+            <span className="ym-pl-vthumb ym-pl-vthumb-likes">
+              <Heart size={26} fill="#fff" color="#fff" />
+            </span>
+            <span className="ym-pl-vinfo">
+              <span className="ym-pl-vtitle">Мне нравится</span>
+              <span className="ym-pl-vsub">{pluralTracks(favoritesCount)}</span>
+            </span>
+            <ChevronRight size={20} color="rgba(255,255,255,0.45)" />
+          </button>
+        )}
+
+        {/* User playlists / Albums */}
+        {visiblePlaylists.slice(0, 120).map((pl) => {
+          const firstCover = pl.trackHashes.map((h) => covers[h]).find(Boolean);
+          const cover = loadCovers ? pl.coverDataUrl || firstCover : undefined;
+          return (
+            <button
+              key={pl.id}
+              type="button"
+              className="ym-pl-vrow"
+              onClick={() => setSelectedId(pl.id)}
+            >
+              <span
+                className="ym-pl-vthumb"
+                style={{ background: cover ? `url(${cover}) center/cover` : pl.coverGradient }}
+              >
+                {!cover && <ListMusic size={24} color="#fff" />}
+              </span>
+              <span className="ym-pl-vinfo">
+                <span className="ym-pl-vtitle">{pl.name}</span>
+                <span className="ym-pl-vsub">
                   {pluralTracks(pl.trackHashes.length)}
                   {pl.isShared ? ' • Общий' : ''}
-                </div>
-              </TiltCard>
-            );
-          })}
-        </div>
-      )}
+                </span>
+              </span>
+              <ChevronRight size={20} color="rgba(255,255,255,0.45)" />
+            </button>
+          );
+        })}
+
+        {visiblePlaylists.length === 0 && listTab === 'custom' && (
+          <div className="ym-pl-empty">
+            Пока нет созданных плейлистов — нажми «Новый плейлист» выше.
+          </div>
+        )}
+      </div>
     </div>
   );
 };

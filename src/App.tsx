@@ -228,6 +228,15 @@ export default function App() {
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists' | 'offline' | 'dislikes'>('overview');
   const [trackActionSheet, setTrackActionSheet] = useState<{ track: SwarmTrack; playlistContext?: Playlist | null } | null>(null);
+  const [downloadedHashes, setDownloadedHashes] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('seedwave_downloaded_hashes');
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  });
   const [showAllCollectionArtists, setShowAllCollectionArtists] = useState(false);
   const [tvTrackCursor, setTvTrackCursor] = useState(0);
   const [lyricsOpen, setLyricsOpen] = useState(false);
@@ -3446,37 +3455,72 @@ export default function App() {
     };
   }, [isTVDevice, tab, isPlaying]);
 
-  // Offline Download Helper (saves tracks permanently to IndexedDB so they play without internet!)
+  // Offline Download Helper (saves tracks permanently to IndexedDB and marks them explicitly in downloadedHashes!)
+  const persistDownloadedSet = useCallback((next: Set<string>) => {
+    try {
+      localStorage.setItem('seedwave_downloaded_hashes', JSON.stringify(Array.from(next)));
+    } catch {}
+  }, []);
+
+  const removeDownloadedTrack = useCallback(
+    (hash: string) => {
+      setDownloadedHashes((prev) => {
+        if (!prev.has(hash)) return prev;
+        const next = new Set(prev);
+        next.delete(hash);
+        persistDownloadedSet(next);
+        return next;
+      });
+      showToast('Трек убран из «Скачанного»');
+    },
+    [persistDownloadedSet, showToast]
+  );
+
   const downloadTracksOffline = useCallback(
     async (list: SwarmTrack[], label: string) => {
       if (offlineProgress) {
         showToast('Загрузка офлайн уже идёт...');
         return;
       }
-      const missing = list.filter((t) => !engineRef.current?.hasLocalTrack(t.hash));
+      const missing = list.filter((t) => !downloadedHashes.has(t.hash));
       if (missing.length === 0) {
-        showToast(`✅ «${label}» уже полностью сохранён офлайн!`);
+        showToast(`✅ «${label}» уже полностью скачан!`);
         return;
       }
       setOfflineProgress({ done: 0, total: missing.length });
       let saved = 0;
+      const newlySaved: string[] = [];
       for (const tr of missing) {
         try {
-          const resp = await fetch(`/api/tracks/${encodeURIComponent(tr.hash)}/audio`);
-          if (resp.ok) {
-            const buffer = await resp.arrayBuffer();
-            if (buffer.byteLength > 0) {
-              await saveTrackToDB({ meta: tr, buffer });
-              saved++;
+          if (engineRef.current?.hasLocalTrack(tr.hash)) {
+            newlySaved.push(tr.hash);
+            saved++;
+          } else {
+            const resp = await fetch(`/api/library/audio/${encodeURIComponent(tr.hash)}`);
+            if (resp.ok) {
+              const buffer = await resp.arrayBuffer();
+              if (buffer.byteLength > 0) {
+                await saveTrackToDB({ meta: tr, buffer });
+                newlySaved.push(tr.hash);
+                saved++;
+              }
             }
           }
         } catch {}
         setOfflineProgress({ done: saved, total: missing.length });
       }
+      if (newlySaved.length > 0) {
+        setDownloadedHashes((prev) => {
+          const next = new Set(prev);
+          for (const h of newlySaved) next.add(h);
+          persistDownloadedSet(next);
+          return next;
+        });
+      }
       setOfflineProgress(null);
-      showToast(`✅ Сохранено офлайн: ${saved} из ${missing.length} трек.`);
+      showToast(`✅ Скачано: ${saved} из ${missing.length} трек.`);
     },
-    [offlineProgress, showToast]
+    [offlineProgress, downloadedHashes, persistDownloadedSet, showToast]
   );
 
   // Smart TV D-Pad Focus Management: always places remote cursor in the most natural spot when switching tabs
@@ -4831,6 +4875,34 @@ export default function App() {
           <div className="row" style={{ gap: 6 }}>
             <button
               type="button"
+              className="icon-btn"
+              style={{
+                width: 34,
+                height: 34,
+                position: 'relative',
+                color: devices.some((d) => d.peerId !== engineRef.current?.peerId) ? '#38bdf8' : 'rgba(255,255,255,0.78)',
+              }}
+              onClick={() => setPcHandoffOpen(true)}
+              title="Устройства и управление ТВ"
+              aria-label="Устройства и управление ТВ"
+            >
+              <Tv size={18} />
+              {devices.some((d) => d.peerId !== engineRef.current?.peerId) && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: 5,
+                    right: 5,
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: '#2ee6a8',
+                  }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
               className="year-wrap-mobile-btn"
               onClick={() => setYearWrapOpen(true)}
               title="Итоги года 2026"
@@ -6055,57 +6127,6 @@ export default function App() {
             <div className="collection-head">
               <div>
                 <h2 className="collection-title">Коллекция</h2>
-                <div className="collection-sub">Любимые треки, плейлисты и исполнители в одном месте</div>
-              </div>
-              <div className="collection-pills">
-                <button
-                  className={`chip ${collectionView === 'overview' ? 'active' : ''}`}
-                  onClick={() => setCollectionView('overview')}
-                >
-                  Обзор
-                </button>
-                {authUser && (
-                  <>
-                    <button
-                      className={`chip ${collectionView === 'likes' ? 'active' : ''}`}
-                      onClick={() => setCollectionView('likes')}
-                    >
-                      Мне нравится ({favoriteTracks.length})
-                    </button>
-                    <button
-                      className={`chip ${collectionView === 'playlists' ? 'active' : ''}`}
-                      onClick={() => setCollectionView('playlists')}
-                    >
-                      Плейлисты ({playlists.length})
-                    </button>
-                  </>
-                )}
-                <button
-                  className={`chip ${collectionView === 'artists' ? 'active' : ''}`}
-                  onClick={() => setCollectionView('artists')}
-                >
-                  Авторы ({likedArtists.length})
-                </button>
-                {!isMobileDevice && !isTVDevice && (
-                  <>
-                    <button
-                      className="btn-secondary"
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => folderInputRef.current?.click()}
-                      title="Импортировать папку с музыкой"
-                    >
-                      <FolderOpen size={14} /> Импорт папки
-                    </button>
-                    <button
-                      className="btn-primary"
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => fileInputRef.current?.click()}
-                      title="Добавить аудиофайлы"
-                    >
-                      <Upload size={14} /> Добавить файлы
-                    </button>
-                  </>
-                )}
               </div>
             </div>
 
@@ -6164,7 +6185,7 @@ export default function App() {
                             {favoriteTracks.slice(colIdx * 3, colIdx * 3 + 3).map((t) => {
                               const isActive = currentTrack?.hash === t.hash;
                               const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-                              const isDl = localTrackHashes.has(t.hash);
+                              const isDl = downloadedHashes.has(t.hash);
                               return (
                                 <div
                                   key={t.hash}
@@ -6237,7 +6258,7 @@ export default function App() {
                               {topTracks.slice(colIdx * 3, colIdx * 3 + 3).map(({ track: t }) => {
                                 const isActive = currentTrack?.hash === t.hash;
                                 const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-                                const isDl = localTrackHashes.has(t.hash);
+                                const isDl = downloadedHashes.has(t.hash);
                                 return (
                                   <div
                                     key={t.hash}
@@ -6394,7 +6415,7 @@ export default function App() {
                       </span>
                       <span className="ym-col-more-text">
                         <span className="ym-col-more-name">Скачанное</span>
-                        <span className="ym-col-more-sub">{localTrackHashes.size} трек.</span>
+                        <span className="ym-col-more-sub">{downloadedHashes.size} трек.</span>
                       </span>
                     </button>
 
@@ -6454,6 +6475,38 @@ export default function App() {
                         <span className="ym-col-more-sub">Собрать волну</span>
                       </span>
                     </button>
+
+                    {!isMobileDevice && !isTVDevice && (
+                      <>
+                        <button
+                          type="button"
+                          className="ym-col-more-tile"
+                          onClick={() => folderInputRef.current?.click()}
+                        >
+                          <span className="ym-col-more-thumb">
+                            <FolderOpen size={24} color="#38bdf8" />
+                          </span>
+                          <span className="ym-col-more-text">
+                            <span className="ym-col-more-name">Импорт папки</span>
+                            <span className="ym-col-more-sub">Загрузить с ПК</span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="ym-col-more-tile"
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <span className="ym-col-more-thumb ym-col-thumb-pl">
+                            <Upload size={24} color="#fff" />
+                          </span>
+                          <span className="ym-col-more-text">
+                            <span className="ym-col-more-name">Добавить файлы</span>
+                            <span className="ym-col-more-sub">MP3 / FLAC / M4A</span>
+                          </span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </section>
 
@@ -6488,14 +6541,14 @@ export default function App() {
                     </button>
                   )}
                 </div>
-                <h3 style={{ marginBottom: 12 }}>Скачанное на устройство ({localTrackHashes.size})</h3>
-                {localTrackHashes.size === 0 ? (
+                <h3 style={{ marginBottom: 12 }}>Скачанное на устройство ({downloadedHashes.size})</h3>
+                {downloadedHashes.size === 0 ? (
                   <div className="panel-card" style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    Пока нет скачанных треков. Нажми «Скачать» в плейлисте или меню трека.
+                    Пока нет скачанных треков. Нажми «Скачать» в плейлисте или в меню `•••` любого трека.
                   </div>
                 ) : (
                   <div className="track-list">
-                    {tracks.filter((t) => localTrackHashes.has(t.hash)).slice(0, 120).map(renderTrackRow)}
+                    {tracks.filter((t) => downloadedHashes.has(t.hash)).slice(0, 120).map(renderTrackRow)}
                   </div>
                 )}
               </div>
@@ -6640,7 +6693,10 @@ export default function App() {
                 spaceKey={engineRef.current?.accountKey || 'my-space'}
                 authToken={authToken}
                 ownerName={authUser?.displayName || authUser?.username}
-                localTrackHashes={localTrackHashes}
+                favoritesCount={favoriteTracks.length}
+                downloadedHashes={downloadedHashes}
+                onBack={() => setCollectionView('overview')}
+                onOpenLikes={() => setCollectionView('likes')}
                 onRequireAuth={(reason) => requireAuth(reason)}
                 onPlayPlaylist={handlePlayPlaylist}
                 onPlayTrack={(t) => playTrack(t)}
@@ -6722,7 +6778,12 @@ export default function App() {
             spaceKey={engineRef.current?.accountKey || 'my-space'}
             authToken={authToken}
             ownerName={authUser?.displayName || authUser?.username}
-            localTrackHashes={localTrackHashes}
+            favoritesCount={favoriteTracks.length}
+            downloadedHashes={downloadedHashes}
+            onOpenLikes={() => {
+              setTab('favorites');
+              setCollectionView('likes');
+            }}
             onRequireAuth={(reason) => requireAuth(reason)}
             onPlayPlaylist={handlePlayPlaylist}
             onPlayTrack={(t) => playTrack(t)}
@@ -10267,6 +10328,33 @@ export default function App() {
           <div className="pc-ym-right">
             <button
               type="button"
+              className={`pc-ym-ctrl ${pcHandoffOpen ? 'active' : ''}`}
+              style={{ position: 'relative' }}
+              onClick={() => {
+                setPcSoundOpen(false);
+                setPcQueueOpen(false);
+                setPcHandoffOpen((v) => !v);
+              }}
+              title="Устройства и пульт ТВ"
+              aria-label="Устройства и пульт ТВ"
+            >
+              <Tv size={18} />
+              {devices.some((d) => d.peerId !== engineRef.current?.peerId) && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: 5,
+                    right: 5,
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: '#2ee6a8',
+                  }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
               className={`pc-ym-ctrl ${lyricsOpen ? 'active' : ''}`}
               disabled={!currentTrack}
               onClick={() => setLyricsOpen((v) => !v)}
@@ -10976,8 +11064,8 @@ export default function App() {
         </div>
       )}
 
-      {/* PC FLOATING HANDOFF / DEVICES POPOVER CARD («Выберите устройство») */}
-      {pcHandoffOpen && !isMobileDevice && !isTVDevice && (
+      {/* FLOATING HANDOFF / DEVICES & TV REMOTE CARD («Выберите устройство») */}
+      {pcHandoffOpen && !isTVDevice && (
         <div className="pc-sound-backdrop" onClick={() => setPcHandoffOpen(false)}>
           <div className="pc-sound-card" style={{ width: 'min(420px, 92vw)' }} onClick={(e) => e.stopPropagation()}>
             <div className="pc-sound-head">
@@ -11561,7 +11649,7 @@ export default function App() {
           artist={artistLookup.byId.get(trackActionSheet.track.artistId || '') || artistLookup.byName.get(trackActionSheet.track.artist.trim().toLowerCase())}
           isLiked={favoriteHashes.has(trackActionSheet.track.hash)}
           isDisliked={dislikedSet.has(trackActionSheet.track.hash)}
-          isDownloaded={localTrackHashes.has(trackActionSheet.track.hash)}
+          isDownloaded={downloadedHashes.has(trackActionSheet.track.hash)}
           playlists={playlists}
           authToken={authToken}
           spaceKey={engineRef.current?.accountKey || 'my-space'}
@@ -11569,7 +11657,13 @@ export default function App() {
           onClose={() => setTrackActionSheet(null)}
           onToggleLike={() => handleToggleFavorite(trackActionSheet.track.hash)}
           onToggleDislike={() => handleDislikeTrack(trackActionSheet.track.hash)}
-          onDownloadOffline={() => downloadTracksOffline([trackActionSheet.track], trackActionSheet.track.title)}
+          onDownloadOffline={() => {
+            if (downloadedHashes.has(trackActionSheet.track.hash)) {
+              removeDownloadedTrack(trackActionSheet.track.hash);
+            } else {
+              downloadTracksOffline([trackActionSheet.track], trackActionSheet.track.title);
+            }
+          }}
           onShare={() => handleShareTrack(trackActionSheet.track)}
           onPlayNext={() => queuePlayNext(trackActionSheet.track)}
           onShowLyrics={() => {

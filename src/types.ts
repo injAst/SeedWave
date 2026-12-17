@@ -82,6 +82,7 @@ export interface Playlist {
   space: string;
   ownerName?: string;
   isShared?: boolean;
+  artistId?: string;
   name: string;
   description: string;
   coverDataUrl?: string;

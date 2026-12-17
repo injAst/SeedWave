@@ -8507,7 +8507,7 @@ body.tv-mode .swarm-grid {
   position: fixed;
   inset: 0;
   z-index: 460;
-  background: radial-gradient(circle at 50% 42%, rgba(255, 77, 26, 0.24), #07070b 70%);
+  background: radial-gradient(circle at 50% 42%, #2a130c 0%, #0e0e13 55%, #07070b 100%);
   display: flex;
   flex-direction: column;
   padding: 28px 40px;
@@ -8965,7 +8965,7 @@ body.tv-mode .glass-card {
   overflow: hidden;
   border-radius: 22px;
   padding: 12px 16px 20px;
-  background: linear-gradient(180deg, rgba(90, 90, 96, 0.42) 0%, rgba(16, 16, 20, 0.92) 78%, #0a0a0d 100%);
+  background: linear-gradient(180deg, #3c3c42 0%, #17171c 62%, #0a0a0d 100%);
   margin-bottom: 14px;
 }
 
@@ -9275,6 +9275,113 @@ body.tv-mode .glass-card {
 }
 .ym-pl-add-pill:hover {
   background: rgba(255, 255, 255, 0.18);
+}
+
+/* Playlists vertical list (Screen 7) */
+.ym-pl-list-page {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 24px;
+}
+
+.ym-pl-list-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.ym-pl-list-heading {
+  font-size: clamp(26px, 6vw, 34px);
+  font-weight: 900;
+  color: #fff;
+  margin: 0 0 14px;
+}
+
+.ym-pl-list-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.ym-pl-tab-pill {
+  border: none;
+  border-radius: 999px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.56);
+  cursor: pointer;
+}
+.ym-pl-tab-pill.active {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.ym-pl-vlist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ym-pl-vrow {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 6px 4px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  text-align: left;
+  color: #fff;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+.ym-pl-vrow:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ym-pl-vthumb {
+  width: 60px;
+  height: 60px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.ym-pl-vthumb-new {
+  background: rgba(255, 255, 255, 0.1);
+}
+.ym-pl-vthumb-likes {
+  background: linear-gradient(135deg, #ff5e3a, #c81d4e);
+}
+
+.ym-pl-vinfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ym-pl-vtitle {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ym-pl-vsub {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.55);
 }
 
 /* ============================================================
