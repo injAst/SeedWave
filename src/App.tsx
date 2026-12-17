@@ -5531,7 +5531,11 @@ export default function App() {
                               handleDislikeTrack(currentTrack.hash);
                             }}
                           >
-                            <HeartOff size={19} />
+                            <HeartOff
+                              size={19}
+                              fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'none'}
+                              color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'currentColor'}
+                            />
                           </button>
                         )}
                         <button
@@ -5823,6 +5827,7 @@ export default function App() {
             duration={duration}
             volume={volume}
             isLiked={Boolean(currentTrack && favoriteHashes.has(currentTrack.hash))}
+          isDisliked={Boolean(currentTrack && dislikedSet.has(currentTrack.hash))}
             canRate={Boolean(authUser)}
             activeArtistWaveId={activeArtistWaveId}
             waveArtists={artists.slice(0, 8).map((a) => {
@@ -10558,7 +10563,11 @@ export default function App() {
               title="Не нравится (пропустить)"
               aria-label="Не нравится"
             >
-              <HeartOff size={18} />
+              <HeartOff
+                size={18}
+                fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'none'}
+                color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'currentColor'}
+              />
             </button>
             <button
               type="button"
@@ -10814,7 +10823,11 @@ export default function App() {
                   aria-label="Не нравится"
                   title="Не нравится"
                 >
-                  <HeartOff size={18} />
+                  <HeartOff
+                    size={18}
+                    fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'none'}
+                    color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'currentColor'}
+                  />
                 </button>
                 <button
                   type="button"
@@ -11006,6 +11019,7 @@ export default function App() {
           coverUrl={currentCoverUrl}
           isPlaying={isPlaying}
           isLiked={Boolean(currentTrack && favoriteHashes.has(currentTrack.hash))}
+          isDisliked={Boolean(currentTrack && dislikedSet.has(currentTrack.hash))}
           canRate={Boolean(authUser)}
           onTogglePlay={() => {
             if (!currentTrack && tracks.length > 0) playTrack(tracks[0]);

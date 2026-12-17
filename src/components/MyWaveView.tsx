@@ -58,6 +58,7 @@ interface MyWaveViewProps {
   duration?: number;
   volume?: number;
   isLiked?: boolean;
+  isDisliked?: boolean;
   canRate?: boolean;
   waveArtists?: WaveArtistChip[];
   activeArtistWaveId?: string | null;
@@ -150,6 +151,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
   duration = 0,
   volume = 0.85,
   isLiked = false,
+  isDisliked = false,
   canRate = false,
   waveArtists = [],
   activeArtistWaveId = null,
@@ -1158,7 +1160,11 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                         onDislike();
                       }}
                     >
-                      <HeartOff size={16} />
+                      <HeartOff
+                        size={16}
+                        fill={isDisliked ? '#ff4d1a' : 'none'}
+                        color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                      />
                     </button>
                   ) : null}
 
@@ -1569,8 +1575,12 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                       onDislike();
                     }}
                   >
-                    <HeartOff size={19} />
-                    <span>Не нравится</span>
+                    <HeartOff
+                      size={19}
+                      fill={isDisliked ? '#ff4d1a' : 'none'}
+                      color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                    />
+                    <span>{isDisliked ? 'Убрать дизлайк' : 'Не нравится'}</span>
                   </button>
                 </>
               )}

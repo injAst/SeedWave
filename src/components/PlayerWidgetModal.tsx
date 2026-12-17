@@ -47,6 +47,7 @@ interface PlayerWidgetModalProps {
   shuffle: boolean;
   repeat: RepeatMode;
   isLiked: boolean;
+  isDisliked?: boolean;
   covers: Record<string, string>;
   loadCovers: boolean;
   ambientColors?: [string, string] | null;
@@ -136,6 +137,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   shuffle,
   repeat,
   isLiked,
+  isDisliked = false,
   covers,
   loadCovers,
   ambientColors,
@@ -796,7 +798,11 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                 title="Не нравится (пропустить)"
                 aria-label="Не нравится"
               >
-                <HeartOff size={22} />
+                <HeartOff
+                  size={22}
+                  fill={isDisliked ? '#ff4d1a' : 'none'}
+                  color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                />
               </button>
               <button
                 type="button"
@@ -1068,8 +1074,12 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                       onDislike(currentTrack.hash);
                     }}
                   >
-                    <HeartOff size={19} />
-                    <span>Не нравится</span>
+                    <HeartOff
+                      size={19}
+                      fill={isDisliked ? '#ff4d1a' : 'none'}
+                      color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                    />
+                    <span>{isDisliked ? 'Убрать дизлайк' : 'Не нравится'}</span>
                   </button>
                 )}
               </div>

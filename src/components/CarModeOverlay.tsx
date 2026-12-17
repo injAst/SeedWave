@@ -7,6 +7,7 @@ interface CarModeOverlayProps {
   coverUrl?: string;
   isPlaying: boolean;
   isLiked: boolean;
+  isDisliked?: boolean;
   canRate: boolean;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -21,6 +22,7 @@ export const CarModeOverlay: React.FC<CarModeOverlayProps> = ({
   coverUrl,
   isPlaying,
   isLiked,
+  isDisliked = false,
   canRate,
   onTogglePlay,
   onPrev,
@@ -62,8 +64,8 @@ export const CarModeOverlay: React.FC<CarModeOverlayProps> = ({
       {canRate && track && (
         <div className="car-mode-rate">
           <button className="car-rate-btn" onClick={onDislike}>
-            <HeartOff size={28} />
-            <span>Не моё</span>
+            <HeartOff size={28} fill={isDisliked ? '#ff4d1a' : 'none'} color={isDisliked ? '#ff4d1a' : 'currentColor'} />
+            <span>{isDisliked ? 'Убрать дизлайк' : 'Не моё'}</span>
           </button>
           <button className={`car-rate-btn ${isLiked ? 'liked' : ''}`} onClick={onToggleLike}>
             <Heart size={28} fill={isLiked ? '#ff4d6d' : 'none'} />
