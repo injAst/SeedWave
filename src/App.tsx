@@ -6584,10 +6584,23 @@ export default function App() {
 
             {collectionView === 'dislikes' && (
               <div>
-                <div className="section-header" style={{ marginBottom: 14 }}>
+                <div className="section-header" style={{ marginBottom: 14, justifyContent: 'flex-start', gap: 10 }}>
                   <button className="btn-secondary" onClick={() => setCollectionView('overview')}>
                     ← Коллекция
                   </button>
+                  {dislikedHashes.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        setDislikedHashes([]);
+                        engineRef.current?.clearDislikes();
+                        showToast('Все дизлайки убраны');
+                      }}
+                    >
+                      Убрать все дизлайки
+                    </button>
+                  )}
                 </div>
                 <h3 style={{ marginBottom: 12 }}>Ваши дизлайки ({dislikedHashes.length})</h3>
                 {dislikedHashes.length === 0 ? (
@@ -6595,14 +6608,14 @@ export default function App() {
                     Список дизлайков пуст.
                   </div>
                 ) : (
-                  <div className="track-list">
+                  <div className="ym-pl-tracks">
                     {dislikedHashes
                       .map((h) => trackByHash.get(h))
                       .filter((x): x is SwarmTrack => Boolean(x))
                       .map((t) => (
-                        <div key={t.hash} className="track-row" onClick={() => playTrack(t)}>
+                        <div key={t.hash} className="ym-pl-track-row" onClick={() => playTrack(t)}>
                           <div
-                            className="track-cover"
+                            className="ym-pl-track-cover"
                             style={{
                               background:
                                 settings.loadCovers && trackCovers[t.hash]
@@ -6610,20 +6623,21 @@ export default function App() {
                                   : t.coverGradient,
                             }}
                           />
-                          <div className="track-info">
-                            <div className="track-title">{t.title}</div>
-                            <div className="track-meta">{t.artist}</div>
+                          <div className="ym-pl-track-info">
+                            <div className="ym-pl-track-title">{t.title}</div>
+                            <div className="ym-pl-track-artist">{t.artist}</div>
                           </div>
                           <button
                             type="button"
-                            className="btn-secondary"
-                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            className="ym-pl-more-btn"
+                            title="Убрать дизлайк"
+                            aria-label="Убрать дизлайк"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleDislikeTrack(t.hash);
                             }}
                           >
-                            Убрать дизлайк
+                            <HeartOff size={20} fill="#ff4d1a" color="#ff4d1a" />
                           </button>
                         </div>
                       ))}
