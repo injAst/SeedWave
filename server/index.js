@@ -234,6 +234,85 @@ function purgeTrackLocally(rawHash, deletedAt = Date.now()) {
   if (hasSwarm) {
     swarmTracks.delete(hash);
   }
+  // Remove transcoded cache variants if any
+  try {
+    if (fs.existsSync(TRANSCODE_CACHE_DIR)) {
+      for (const f of fs.readdirSync(TRANSCODE_CACHE_DIR)) {
+        if (f.startsWith(`${hash}_`)) {
+          try { fs.unlinkSync(path.join(TRANSCODE_CACHE_DIR, f)); } catch {}
+        }
+      }
+    }
+  } catch {}
+
+  // Remove from ALL users' favorites and broadcast
+  let favChanged = false;
+  for (const [space, list] of Object.entries(favoritesBySpace)) {
+    if (Array.isArray(list) && list.some((it) => it && it.hash === hash)) {
+      favoritesBySpace[space] = list.filter((it) => it && it.hash !== hash);
+      favChanged = true;
+      try { broadcastSpaceFavorites(space); } catch {}
+    }
+  }
+  if (favChanged) saveJson(FILES.favorites, favoritesBySpace);
+
+  // Remove from ALL users' dislikes and broadcast
+  let disChanged = false;
+  for (const [space, list] of Object.entries(dislikesBySpace)) {
+    if (Array.isArray(list) && list.includes(hash)) {
+      dislikesBySpace[space] = list.filter((h) => h !== hash);
+      disChanged = true;
+      try { broadcastSpaceDislikes(space); } catch {}
+    }
+  }
+  if (disChanged) saveJson(FILES.dislikes, dislikesBySpace);
+
+  // Remove from ALL playlists (and drop empty auto-generated album playlists)
+  let plChanged = false;
+  const affectedPlSpaces = new Set();
+  const nextPlaylists = [];
+  for (const pl of playlists) {
+    if (Array.isArray(pl.trackHashes) && pl.trackHashes.includes(hash)) {
+      pl.trackHashes = pl.trackHashes.filter((h) => h !== hash);
+      pl.updatedAt = Date.now();
+      plChanged = true;
+      if (pl.space) affectedPlSpaces.add(pl.space);
+      if (pl.artistId && pl.trackHashes.length === 0) continue; // drop empty album playlist
+    }
+    nextPlaylists.push(pl);
+  }
+  if (plChanged) {
+    playlists = nextPlaylists;
+    saveJson(FILES.playlists, playlists);
+    for (const sp of affectedPlSpaces) {
+      try { broadcastSpacePlaylists(sp); } catch {}
+    }
+  }
+
+  // Remove from active room queues
+  for (const room of rooms.values()) {
+    if (Array.isArray(room.queue) && room.queue.includes(hash)) {
+      room.queue = room.queue.filter((h) => h !== hash);
+      try { broadcastRoom(room); } catch {}
+    }
+  }
+
+  // Remove from listening stats
+  if (typeof statsBySpace === 'object' && statsBySpace) {
+    let stChanged = false;
+    for (const st of Object.values(statsBySpace)) {
+      if (st?.trackSeconds && hash in st.trackSeconds) {
+        delete st.trackSeconds[hash];
+        stChanged = true;
+      }
+      if (st?.lastPlayedAt && hash in st.lastPlayedAt) {
+        delete st.lastPlayedAt[hash];
+        stChanged = true;
+      }
+    }
+    if (stChanged) saveJson(FILES.stats, statsBySpace);
+  }
+
   return true;
 }
 
@@ -5096,6 +5175,118 @@ app.post('/api/admin/scan-music-folder', (req, res) => {
   const result = scanMusicWatchFolder(true);
   res.json(result);
 });
+
+// Clean up any leftover references to already-deleted / missing tracks across all stores
+function cleanupOrphanDeletedTrackRefs() {
+  const validHashes = new Set(Object.keys(libraryTracks));
+  const isDead = (h) => !h || Boolean(deletedTracks[h]) || !validHashes.has(h);
+  let removedFavs = 0;
+  let removedDislikes = 0;
+  let removedPlTracks = 0;
+  let removedEmptyAlbums = 0;
+  let removedBindings = 0;
+  let removedCoverRefs = 0;
+  let removedStats = 0;
+
+  let favChanged = false;
+  for (const [space, list] of Object.entries(favoritesBySpace)) {
+    if (!Array.isArray(list)) continue;
+    const filtered = list.filter((it) => it && !isDead(it.hash));
+    if (filtered.length !== list.length) {
+      removedFavs += list.length - filtered.length;
+      favoritesBySpace[space] = filtered;
+      favChanged = true;
+    }
+  }
+  if (favChanged) saveJson(FILES.favorites, favoritesBySpace);
+
+  let disChanged = false;
+  for (const [space, list] of Object.entries(dislikesBySpace)) {
+    if (!Array.isArray(list)) continue;
+    const filtered = list.filter((h) => !isDead(h));
+    if (filtered.length !== list.length) {
+      removedDislikes += list.length - filtered.length;
+      dislikesBySpace[space] = filtered;
+      disChanged = true;
+    }
+  }
+  if (disChanged) saveJson(FILES.dislikes, dislikesBySpace);
+
+  let plChanged = false;
+  const cleanedPls = [];
+  for (const pl of playlists) {
+    if (Array.isArray(pl.trackHashes)) {
+      const before = pl.trackHashes.length;
+      const filtered = pl.trackHashes.filter((h) => !isDead(h));
+      if (filtered.length !== before) {
+        removedPlTracks += before - filtered.length;
+        pl.trackHashes = filtered;
+        plChanged = true;
+      }
+      if (pl.artistId && pl.trackHashes.length === 0) {
+        removedEmptyAlbums++;
+        plChanged = true;
+        continue;
+      }
+    }
+    cleanedPls.push(pl);
+  }
+  if (plChanged) {
+    playlists = cleanedPls;
+    saveJson(FILES.playlists, playlists);
+  }
+
+  let bindChanged = false;
+  for (const h of Object.keys(trackBindings)) {
+    if (isDead(h)) {
+      delete trackBindings[h];
+      removedBindings++;
+      bindChanged = true;
+    }
+  }
+  if (bindChanged) saveJson(FILES.trackBindings, trackBindings);
+
+  let covChanged = false;
+  for (const h of Object.keys(trackCoverRefs)) {
+    if (isDead(h)) {
+      delete trackCoverRefs[h];
+      removedCoverRefs++;
+      covChanged = true;
+    }
+  }
+  if (covChanged) saveCoversStore();
+
+  let stChanged = false;
+  for (const st of Object.values(statsBySpace || {})) {
+    if (st?.trackSeconds) {
+      for (const h of Object.keys(st.trackSeconds)) {
+        if (isDead(h)) {
+          delete st.trackSeconds[h];
+          removedStats++;
+          stChanged = true;
+        }
+      }
+    }
+    if (st?.lastPlayedAt) {
+      for (const h of Object.keys(st.lastPlayedAt)) {
+        if (isDead(h)) {
+          delete st.lastPlayedAt[h];
+          stChanged = true;
+        }
+      }
+    }
+  }
+  if (stChanged) saveJson(FILES.stats, statsBySpace);
+
+  const total = removedFavs + removedDislikes + removedPlTracks + removedEmptyAlbums + removedBindings + removedCoverRefs + removedStats;
+  if (total > 0) {
+    console.log(
+      `🧹 Cleaned deleted track refs: favs=${removedFavs}, dislikes=${removedDislikes}, playlists=${removedPlTracks}, emptyAlbums=${removedEmptyAlbums}, bindings=${removedBindings}, covers=${removedCoverRefs}, stats=${removedStats}`
+    );
+  }
+}
+
+cleanupOrphanDeletedTrackRefs();
 
 server.listen(PORT, '0.0.0.0', () => {
   const ips = getLocalIPs();
