@@ -6646,13 +6646,22 @@ export default function App() {
             )}
 
             {collectionView === 'likes' && (() => {
-              const filteredFavs = favoriteTracks.filter((t) => {
-                if (likesSearch.trim()) {
-                  const q = likesSearch.toLowerCase();
-                  if (!t.title.toLowerCase().includes(q) && !t.artist.toLowerCase().includes(q)) return false;
-                }
-                return true;
-              });
+              const qLikes = likesSearch.trim().toLowerCase();
+              const filteredFavs = qLikes
+                ? favoriteTracks.filter(
+                    (t) => t.title.toLowerCase().includes(qLikes) || t.artist.toLowerCase().includes(qLikes)
+                  )
+                : favoriteTracks;
+              const otherLibraryMatches = qLikes
+                ? tracks
+                    .filter(
+                      (t) =>
+                        !favoriteHashes.has(t.hash) &&
+                        !dislikedSet.has(t.hash) &&
+                        (t.title.toLowerCase().includes(qLikes) || t.artist.toLowerCase().includes(qLikes))
+                    )
+                    .slice(0, 15)
+                : [];
               const allFavsDownloaded =
                 favoriteTracks.length > 0 && favoriteTracks.every((t) => downloadedHashes.has(t.hash));
               const totalHoursStr =
@@ -6784,20 +6793,33 @@ export default function App() {
                     </div>
 
                     {likesSearchOpen && (
-                      <div className="ym-pl-searchbar">
-                        <Search size={15} color="rgba(255,255,255,0.55)" />
+                      <div className="search-page-bar" style={{ position: 'relative', zIndex: 2, marginBottom: 14 }}>
+                        <Search size={18} color="rgba(255,255,255,0.55)" />
                         <input
-                          type="text"
-                          placeholder="Найти в любимом..."
+                          className="search-input"
+                          placeholder="Поиск в «Мне нравится» и библиотеке..."
                           value={likesSearch}
                           onChange={(e) => setLikesSearch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setLikesSearch('');
+                              setLikesSearchOpen(false);
+                            }
+                          }}
                           autoFocus
                         />
-                        {likesSearch && (
-                          <button type="button" onClick={() => setLikesSearch('')}>
-                            <X size={15} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="pill-ctrl-btn"
+                          style={{ width: 26, height: 26 }}
+                          onClick={() => {
+                            if (likesSearch) setLikesSearch('');
+                            else setLikesSearchOpen(false);
+                          }}
+                          aria-label="Очистить поиск"
+                        >
+                          <X size={15} />
+                        </button>
                       </div>
                     )}
 
@@ -6847,36 +6869,43 @@ export default function App() {
                   </div>
 
                   {/* Tracks + Inline "Моя волна по плейлисту Мне нравится" banner (Screen 2) */}
-                  {filteredFavs.length === 0 ? (
+                  {filteredFavs.length === 0 && otherLibraryMatches.length === 0 ? (
                     <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13.5, textAlign: 'center', padding: 28 }}>
-                      {favoriteTracks.length === 0
+                      {favoriteTracks.length === 0 && !qLikes
                         ? 'Нажимай ❤️ на понравившихся треках — они появятся здесь.'
-                        : 'По этому фильтру треков не нашлось.'}
+                        : 'По этому запросу ничего не нашлось.'}
                     </div>
                   ) : (
                     <div className="ym-pl-tracks">
+                      {qLikes && filteredFavs.length > 0 && (
+                        <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.58)', padding: '4px 6px 6px' }}>
+                          В «Мне нравится» ({filteredFavs.length})
+                        </div>
+                      )}
                       {firstChunk.map(renderFavRow)}
 
-                      <button
-                        type="button"
-                        className="ym-likes-wave-banner"
-                        onClick={() => {
-                          setWaveCharacter('mix');
-                          setWaveSeedTrackHash(null);
-                          setIsWaveActive(true);
-                          setTab('wave');
-                          const pool = filteredFavs.length > 0 ? filteredFavs : favoriteTracks;
-                          if (pool.length > 0) {
-                            playTrack(pool[Math.floor(Math.random() * pool.length)], { keepWave: true });
-                          }
-                          showToast('🌊 Моя волна по «Мне нравится»');
-                        }}
-                      >
-                        <span className="ym-pl-wave-sub">Моя волна по плейлисту</span>
-                        <span className="ym-pl-wave-name">
-                          <Play size={15} fill="#fff" color="#fff" /> Мне нравится
-                        </span>
-                      </button>
+                      {!qLikes && (
+                        <button
+                          type="button"
+                          className="ym-likes-wave-banner"
+                          onClick={() => {
+                            setWaveCharacter('mix');
+                            setWaveSeedTrackHash(null);
+                            setIsWaveActive(true);
+                            setTab('wave');
+                            const pool = filteredFavs.length > 0 ? filteredFavs : favoriteTracks;
+                            if (pool.length > 0) {
+                              playTrack(pool[Math.floor(Math.random() * pool.length)], { keepWave: true });
+                            }
+                            showToast('🌊 Моя волна по «Мне нравится»');
+                          }}
+                        >
+                          <span className="ym-pl-wave-sub">Моя волна по плейлисту</span>
+                          <span className="ym-pl-wave-name">
+                            <Play size={15} fill="#fff" color="#fff" /> Мне нравится
+                          </span>
+                        </button>
+                      )}
 
                       {restChunk.map(renderFavRow)}
 
@@ -6890,6 +6919,63 @@ export default function App() {
                             Показать ещё ({filteredFavs.length - likesLimit})
                           </button>
                         </div>
+                      )}
+
+                      {otherLibraryMatches.length > 0 && (
+                        <>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.52)', padding: '16px 6px 6px' }}>
+                            Ещё в библиотеке ({otherLibraryMatches.length})
+                          </div>
+                          {otherLibraryMatches.map((t) => {
+                            const isActive = currentTrack?.hash === t.hash;
+                            const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                            return (
+                              <div
+                                key={t.hash}
+                                className={`ym-pl-track-row ${isActive ? 'active' : ''}`}
+                                onClick={() => {
+                                  setActiveQueue(otherLibraryMatches);
+                                  isActive ? togglePlay() : playTrack(t);
+                                }}
+                              >
+                                <div
+                                  className="ym-pl-track-cover"
+                                  style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                                >
+                                  {!cUrl && <Music2 size={18} color="#fff" />}
+                                </div>
+                                <div className="ym-pl-track-info">
+                                  <div className="ym-pl-track-title" style={isActive ? { color: '#ff6b2b' } : undefined}>
+                                    {t.title}
+                                  </div>
+                                  <div className="ym-pl-track-artist">{t.artist}</div>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="ym-pl-more-btn"
+                                  title="В любимое"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleFavorite(t.hash);
+                                  }}
+                                >
+                                  <Heart size={17} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ym-pl-more-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setTrackActionSheet({ track: t });
+                                  }}
+                                  aria-label="Меню трека"
+                                >
+                                  <MoreVertical size={18} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </>
                       )}
                     </div>
                   )}
