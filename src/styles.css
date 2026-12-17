@@ -9717,16 +9717,29 @@ body.tv-mode .glass-card {
   margin-bottom: -6px;
 }
 
+@keyframes ymHeartFloat {
+  0%, 100% {
+    transform: translateX(-50%) translateY(0px) rotate(-14deg) scale(1);
+  }
+  50% {
+    transform: translateX(-50%) translateY(-8px) rotate(-10.5deg) scale(1.045);
+  }
+}
+
 .ym-likes-heart-art {
   position: absolute;
-  top: -12px;
+  top: -8px;
   left: 50%;
-  transform: translateX(-50%);
-  width: clamp(240px, 72vw, 330px);
+  transform: translateX(-50%) rotate(-14deg);
+  width: clamp(250px, 72vw, 350px);
   height: auto;
   pointer-events: none;
-  opacity: 0.92;
+  opacity: 0.94;
   filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.45));
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 52%, rgba(0, 0, 0, 0.42) 78%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 52%, rgba(0, 0, 0, 0.42) 78%, transparent 100%);
+  animation: ymHeartFloat 5.5s ease-in-out infinite;
+  will-change: transform;
 }
 
 .ym-likes-hero-center {
