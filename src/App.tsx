@@ -227,6 +227,9 @@ export default function App() {
   const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists' | 'offline' | 'dislikes'>('overview');
+  const [likesFilter, setLikesFilter] = useState<'all' | 'energetic' | 'calm' | 'ru' | 'foreign' | 'downloaded'>('all');
+  const [likesSearchOpen, setLikesSearchOpen] = useState(false);
+  const [likesSearch, setLikesSearch] = useState('');
   const [trackActionSheet, setTrackActionSheet] = useState<{ track: SwarmTrack; playlistContext?: Playlist | null } | null>(null);
   const [downloadedHashes, setDownloadedHashes] = useState<Set<string>>(() => {
     try {
@@ -6146,11 +6149,13 @@ export default function App() {
         {/* TAB: COLLECTION (Yandex-Music-Style Hub: Мне нравится + Исполнители + Мои плейлисты) */}
         {tab === 'favorites' && (
           <div className="collection-hub">
-            <div className="collection-head">
-              <div>
-                <h2 className="collection-title">Коллекция</h2>
+            {collectionView === 'overview' && (
+              <div className="collection-head">
+                <div>
+                  <h2 className="collection-title">Коллекция</h2>
+                </div>
               </div>
-            </div>
+            )}
 
             {collectionView === 'overview' && (
               <div className="ym-col-overview">
@@ -6627,84 +6632,284 @@ export default function App() {
               </div>
             )}
 
-            {collectionView === 'likes' && (
-              <>
-                <section className="fav-hero">
-                  <div className="fav-collage">
-                    {[0, 1, 2, 3].map((i) => {
-                      const ft = favoriteTracks[i];
-                      const cUrl = ft && settings.loadCovers ? trackCovers[ft.hash] : undefined;
-                      return (
-                        <div
-                          key={i}
-                          className="fav-collage-cell"
-                          style={{
-                            background: cUrl
-                              ? `url(${cUrl}) center/cover`
-                              : ft?.coverGradient || 'linear-gradient(135deg, rgba(255,77,157,0.35), rgba(126,34,206,0.45))',
-                          }}
-                        >
-                          {!ft && i === 0 && <Heart size={26} color="rgba(255,255,255,0.75)" />}
-                        </div>
-                      );
-                    })}
-                  </div>
+            {collectionView === 'likes' && (() => {
+              const isRuTrack = (t: SwarmTrack) => /[а-яё]/i.test(`${t.title} ${t.artist}`);
+              const filteredFavs = favoriteTracks.filter((t) => {
+                if (likesSearch.trim()) {
+                  const q = likesSearch.toLowerCase();
+                  if (!t.title.toLowerCase().includes(q) && !t.artist.toLowerCase().includes(q)) return false;
+                }
+                if (likesFilter === 'energetic') return computeTrackEnergy(t) >= 0.58;
+                if (likesFilter === 'calm') return computeTrackEnergy(t) < 0.52;
+                if (likesFilter === 'ru') return isRuTrack(t);
+                if (likesFilter === 'foreign') return !isRuTrack(t);
+                if (likesFilter === 'downloaded') return downloadedHashes.has(t.hash);
+                return true;
+              });
+              const allFavsDownloaded =
+                favoriteTracks.length > 0 && favoriteTracks.every((t) => downloadedHashes.has(t.hash));
+              const totalHoursStr =
+                favoriteTotalMin >= 60
+                  ? `${(favoriteTotalMin / 60).toFixed(1).replace('.', ',')} часов`
+                  : `${favoriteTotalMin} мин`;
 
-                  <div className="fav-hero-copy">
-                    <span className="editorial-tag" style={{ color: '#ff85bc' }}>ТВОЯ КОЛЛЕКЦИЯ</span>
-                    <h2 className="fav-hero-title">
-                      Мне <span className="serif-italic">нравится</span>
-                    </h2>
-                    <p className="fav-hero-sub">
-                      {favoriteTracks.length > 0
-                        ? `${favoriteTracks.length} трек. • ${favoriteTotalMin} мин • синхронизируется с телефоном`
-                        : 'Собирай треки, которые цепляют — нажимай ❤️ на любой песне'}
-                    </p>
-                    {favoriteTracks.length > 0 && (
-                      <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+              const renderFavRow = (t: SwarmTrack) => {
+                const isActive = currentTrack?.hash === t.hash;
+                const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                const isDl = downloadedHashes.has(t.hash);
+                return (
+                  <div
+                    key={t.hash}
+                    className={`ym-pl-track-row ${isActive ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveQueue(filteredFavs);
+                      isActive ? togglePlay() : playTrack(t);
+                    }}
+                  >
+                    <div
+                      className="ym-pl-track-cover"
+                      style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                    >
+                      {!cUrl && <Music2 size={18} color="#fff" />}
+                    </div>
+                    <div className="ym-pl-track-info">
+                      <div className="ym-pl-track-title" style={isActive ? { color: '#ff6b2b' } : undefined}>
+                        {t.title}
+                      </div>
+                      <div className="ym-pl-track-artist">{t.artist}</div>
+                    </div>
+                    {isDl && (
+                      <span className="ym-pl-dl-badge" title="Скачан на устройство">
+                        <Download size={15} color="#2ee6a8" />
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="ym-pl-more-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setTrackActionSheet({ track: t });
+                      }}
+                      aria-label="Меню трека"
+                    >
+                      <MoreVertical size={18} />
+                    </button>
+                  </div>
+                );
+              };
+
+              const visibleFavs = filteredFavs.slice(0, likesLimit);
+              const firstChunk = visibleFavs.slice(0, 4);
+              const restChunk = visibleFavs.slice(4);
+
+              return (
+                <div className="ym-likes-page">
+                  {/* Red/Coral 3D Heart Hero (Screen 1) */}
+                  <div className="ym-likes-hero">
+                    <svg
+                      className="ym-likes-heart-art"
+                      viewBox="0 0 240 220"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <radialGradient id="swHeartGrad" cx="62%" cy="32%" r="72%">
+                          <stop offset="0%" stopColor="#ffd1c4" />
+                          <stop offset="32%" stopColor="#ff7b54" />
+                          <stop offset="68%" stopColor="#dc2626" />
+                          <stop offset="100%" stopColor="#5c0a0a" />
+                        </radialGradient>
+                        <linearGradient id="swHeartRim" x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop offset="0%" stopColor="#880e16" />
+                          <stop offset="100%" stopColor="#ff9b7a" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        d="M120 202 C120 202 22 142 22 72 C22 36 50 12 82 12 C102 12 114 24 120 36 C126 24 138 12 158 12 C190 12 218 36 218 72 C218 142 120 202 120 202 Z"
+                        fill="url(#swHeartRim)"
+                        transform="translate(-12, 4)"
+                        opacity="0.72"
+                      />
+                      <path
+                        d="M120 202 C120 202 22 142 22 72 C22 36 50 12 82 12 C102 12 114 24 120 36 C126 24 138 12 158 12 C190 12 218 36 218 72 C218 142 120 202 120 202 Z"
+                        fill="url(#swHeartGrad)"
+                      />
+                    </svg>
+
+                    <div className="ym-pl-topbar">
+                      <button
+                        type="button"
+                        className="ym-pl-nav-btn"
+                        onClick={() => {
+                          setLikesSearchOpen(false);
+                          setLikesSearch('');
+                          setCollectionView('overview');
+                        }}
+                        aria-label="Назад"
+                      >
+                        <ChevronLeft size={24} />
+                      </button>
+                      <div className="ym-pl-topbar-right">
                         <button
-                          className="btn-primary fav-play-btn"
-                          onClick={() => {
-                            setActiveQueue(favoriteTracks);
-                            setShuffle(false);
-                            playTrack(favoriteTracks[0]);
-                          }}
+                          type="button"
+                          className="ym-pl-nav-btn"
+                          onClick={() => setLikesSearchOpen((v) => !v)}
+                          aria-label="Поиск в любимом"
                         >
-                          <Play size={16} /> Слушать коллекцию
+                          <Search size={21} />
                         </button>
                         <button
-                          className="btn-secondary"
+                          type="button"
+                          className="ym-pl-nav-btn"
                           onClick={() => {
-                            setActiveQueue(favoriteTracks);
+                            if (filteredFavs.length === 0) return;
+                            setActiveQueue(filteredFavs);
                             setShuffle(true);
-                            playTrack(favoriteTracks[Math.floor(Math.random() * favoriteTracks.length)]);
+                            playTrack(filteredFavs[Math.floor(Math.random() * filteredFavs.length)]);
+                            showToast('🔀 Любимое вперемешку');
                           }}
+                          title="Вперемешку"
+                          aria-label="Вперемешку"
                         >
-                          <Shuffle size={15} /> Вперемешку
+                          <Shuffle size={20} />
                         </button>
                       </div>
-                    )}
-                  </div>
-                </section>
+                    </div>
 
-                {favoriteTracks.length === 0 ? (
-                  <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13.5, textAlign: 'center', padding: 28 }}>
-                    Здесь пока тихо. Открой «Рой» или «Мою волну» и отметь сердечком ❤️ песни, к которым хочется возвращаться.
-                  </div>
-                ) : (
-                  <>
-                    <div className="track-list">{favoriteTracks.slice(0, likesLimit).map(renderTrackRow)}</div>
-                    {favoriteTracks.length > likesLimit && (
-                      <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
-                        <button className="btn-secondary" onClick={() => setLikesLimit((n) => n + 80)}>
-                          Показать ещё ({favoriteTracks.length - likesLimit} ост.)
-                        </button>
+                    {likesSearchOpen && (
+                      <div className="ym-pl-searchbar">
+                        <Search size={15} color="rgba(255,255,255,0.55)" />
+                        <input
+                          type="text"
+                          placeholder="Найти в любимом..."
+                          value={likesSearch}
+                          onChange={(e) => setLikesSearch(e.target.value)}
+                          autoFocus
+                        />
+                        {likesSearch && (
+                          <button type="button" onClick={() => setLikesSearch('')}>
+                            <X size={15} />
+                          </button>
+                        )}
                       </div>
                     )}
-                  </>
-                )}
-              </>
-            )}
+
+                    <div className="ym-likes-hero-center">
+                      <h2 className="ym-likes-title">Мне нравится</h2>
+                      <div className="ym-likes-sub">
+                        {favoriteTracks.length} трек. • {totalHoursStr}
+                      </div>
+
+                      <div className="ym-pl-round-actions" style={{ marginTop: 22 }}>
+                        <button
+                          type="button"
+                          className="ym-pl-round-wrap"
+                          onClick={() => downloadTracksOffline(favoriteTracks, 'Мне нравится')}
+                          disabled={favoriteTracks.length === 0 || Boolean(offlineProgress)}
+                        >
+                          <span className={`ym-pl-round-btn secondary ym-likes-dl-ring ${allFavsDownloaded ? 'downloaded' : ''}`}>
+                            {allFavsDownloaded ? <Check size={24} /> : <Download size={24} />}
+                          </span>
+                          <span>
+                            {offlineProgress
+                              ? `${offlineProgress.done}/${offlineProgress.total}`
+                              : allFavsDownloaded
+                              ? 'Скачано'
+                              : 'Скачать'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="ym-pl-round-wrap"
+                          onClick={() => {
+                            if (filteredFavs.length === 0) return;
+                            setActiveQueue(filteredFavs);
+                            setShuffle(false);
+                            playTrack(filteredFavs[0]);
+                          }}
+                          disabled={filteredFavs.length === 0}
+                        >
+                          <span className="ym-pl-round-btn primary">
+                            <Play size={26} fill="#fff" color="#fff" style={{ marginLeft: 3 }} />
+                          </span>
+                          <span>Слушать</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Horizontal filter pills (Screen 1 & 2) */}
+                    <div className="ym-likes-filters">
+                      {[
+                        { id: 'all', label: 'Всё' },
+                        { id: 'energetic', label: 'Бодрое' },
+                        { id: 'calm', label: 'Спокойное' },
+                        { id: 'ru', label: 'Русское' },
+                        { id: 'foreign', label: 'Иностранное' },
+                        { id: 'downloaded', label: 'Скачанное' },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          className={`ym-likes-pill ${likesFilter === f.id ? 'active' : ''}`}
+                          onClick={() => setLikesFilter(f.id as typeof likesFilter)}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Tracks + Inline "Моя волна по плейлисту Мне нравится" banner (Screen 2) */}
+                  {filteredFavs.length === 0 ? (
+                    <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13.5, textAlign: 'center', padding: 28 }}>
+                      {favoriteTracks.length === 0
+                        ? 'Нажимай ❤️ на понравившихся треках — они появятся здесь.'
+                        : 'По этому фильтру треков не нашлось.'}
+                    </div>
+                  ) : (
+                    <div className="ym-pl-tracks">
+                      {firstChunk.map(renderFavRow)}
+
+                      <button
+                        type="button"
+                        className="ym-likes-wave-banner"
+                        onClick={() => {
+                          setWaveCharacter('mix');
+                          setWaveSeedTrackHash(null);
+                          setIsWaveActive(true);
+                          setTab('wave');
+                          const pool = filteredFavs.length > 0 ? filteredFavs : favoriteTracks;
+                          if (pool.length > 0) {
+                            playTrack(pool[Math.floor(Math.random() * pool.length)], { keepWave: true });
+                          }
+                          showToast('🌊 Моя волна по «Мне нравится»');
+                        }}
+                      >
+                        <span className="ym-pl-wave-sub">Моя волна по плейлисту</span>
+                        <span className="ym-pl-wave-name">
+                          <Play size={15} fill="#fff" color="#fff" /> Мне нравится
+                        </span>
+                      </button>
+
+                      {restChunk.map(renderFavRow)}
+
+                      {filteredFavs.length > likesLimit && (
+                        <div className="ym-pl-add-wrap">
+                          <button
+                            type="button"
+                            className="ym-pl-add-pill"
+                            onClick={() => setLikesLimit((n) => n + 80)}
+                          >
+                            Показать ещё ({filteredFavs.length - likesLimit})
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {collectionView === 'playlists' && (
               <PlaylistsView
