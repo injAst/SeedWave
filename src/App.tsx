@@ -10499,106 +10499,125 @@ export default function App() {
                       <MoreHorizontal size={16} />
                     </button>
                     {pcMoreOpen && (
-                      <div className="pc-ym-more-popover" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            setTab('rooms');
-                          }}
-                        >
-                          <Users size={15} />
-                          <span>Слушать в комнате</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            setPcSoundOpen(false);
-                            setPcQueueOpen(false);
-                            setPcHandoffOpen(true);
-                          }}
-                        >
-                          <ArrowRightLeft size={15} />
-                          <span>Handoff (устройства)</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            handleShareTrack(currentTrack);
-                          }}
-                        >
-                          <Share2 size={15} />
-                          <span>Поделиться треком</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            if (currentTrack) setTrackActionSheet({ track: currentTrack });
-                          }}
-                        >
-                          <Plus size={15} />
-                          <span>Добавить в плейлист</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            cycleSleepTimer();
-                          }}
-                        >
-                          <Moon size={15} />
-                          <span>{sleepRemainingMin ? `Таймер сна: ${sleepRemainingMin} мин` : 'Таймер сна'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            setSleepAtTrackEnd((v) => {
-                              const next = !v;
-                              showToast(next ? '🌙 Остановится в конце этого трека' : 'Таймер конца трека отменён');
-                              return next;
-                            });
-                          }}
-                        >
-                          <Moon
-                            size={15}
-                            fill={sleepAtTrackEnd ? '#ff4d1a' : 'none'}
-                            color={sleepAtTrackEnd ? '#ff4d1a' : 'currentColor'}
-                          />
-                          <span style={sleepAtTrackEnd ? { color: '#ff4d1a', fontWeight: 700 } : undefined}>
-                            Остановить в конце трека
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            setPcCinemaMode(true);
-                          }}
-                        >
-                          <Maximize2 size={15} />
-                          <span>Кино-режим / Вечеринка</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fs-more-item"
-                          onClick={() => {
-                            setPcMoreOpen(false);
-                            openFloatingMiniWindow();
-                          }}
-                        >
-                          <Monitor size={15} />
-                          <span>Окно поверх всех окон (PiP)</span>
-                        </button>
+                      <div className="tas-backdrop" onClick={() => setPcMoreOpen(false)}>
+                        <div className="tas-sheet" onClick={(e) => e.stopPropagation()}>
+                          <div className="tas-handle" />
+                          <div className="tas-header">
+                            <div
+                              className="tas-cover"
+                              style={{
+                                background: currentCoverUrl
+                                  ? `url(${currentCoverUrl}) center/cover`
+                                  : currentTrack.coverGradient,
+                              }}
+                            />
+                            <div className="tas-meta">
+                              <div className="tas-title">{currentTrack.title}</div>
+                              <div className="tas-dur">{currentTrack.artist}</div>
+                            </div>
+                          </div>
+                          <div className="tas-list">
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                setPcMoreOpen(false);
+                                setTab('rooms');
+                              }}
+                            >
+                              <Users size={20} />
+                              <span>Слушать в комнате</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                setPcMoreOpen(false);
+                                setPcSoundOpen(false);
+                                setPcQueueOpen(false);
+                                setPcHandoffOpen(true);
+                              }}
+                            >
+                              <ArrowRightLeft size={20} />
+                              <span>Handoff (устройства)</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                setPcMoreOpen(false);
+                                handleShareTrack(currentTrack);
+                              }}
+                            >
+                              <Share2 size={20} />
+                              <span>Поделиться треком</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                setPcMoreOpen(false);
+                                if (currentTrack) setTrackActionSheet({ track: currentTrack });
+                              }}
+                            >
+                              <Plus size={20} />
+                              <span>Добавить в плейлист</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                cycleSleepTimer();
+                              }}
+                            >
+                              <Moon size={20} />
+                              <span>{sleepRemainingMin ? `Таймер сна: ${sleepRemainingMin} мин` : 'Таймер сна'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                setPcMoreOpen(false);
+                                setSleepAtTrackEnd((v) => {
+                                  const next = !v;
+                                  showToast(next ? '🌙 Остановится в конце этого трека' : 'Таймер конца трека отменён');
+                                  return next;
+                                });
+                              }}
+                            >
+                              <Moon
+                                size={20}
+                                fill={sleepAtTrackEnd ? '#ff4d1a' : 'none'}
+                                color={sleepAtTrackEnd ? '#ff4d1a' : 'currentColor'}
+                              />
+                              <span style={sleepAtTrackEnd ? { color: '#ff4d1a', fontWeight: 700 } : undefined}>
+                                Остановить в конце трека
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                setPcMoreOpen(false);
+                                setPcCinemaMode(true);
+                              }}
+                            >
+                              <Maximize2 size={20} />
+                              <span>Кино-режим / Вечеринка</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tas-row"
+                              onClick={() => {
+                                setPcMoreOpen(false);
+                                openFloatingMiniWindow();
+                              }}
+                            >
+                              <Monitor size={20} />
+                              <span>Окно поверх всех окон (PiP)</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
