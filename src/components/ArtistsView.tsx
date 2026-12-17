@@ -112,6 +112,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const songInputRef = useRef<HTMLInputElement | null>(null);
+  const artPortraitRef = useRef<HTMLDivElement | null>(null);
 
   const selected = artists.find((a) => a.id === selectedArtistId) || null;
 
@@ -120,6 +121,34 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     if (main) main.scrollTop = 0;
     window.scrollTo(0, 0);
   }, [selectedArtistId, selectedAlbumName, showAllTracks, showFamiliarOnly]);
+
+  // Smooth GPU-accelerated Parallax on scroll for Artist portrait hero
+  useEffect(() => {
+    if (!selectedArtistId) return;
+    const main = document.querySelector('.main-area') as HTMLElement | null;
+    let rafId = 0;
+    const apply = () => {
+      rafId = 0;
+      const y = Math.max(0, main ? main.scrollTop : window.scrollY);
+      const clamped = Math.min(y, 400);
+      if (artPortraitRef.current) {
+        const scale = 1 + clamped * 0.00055;
+        const op = Math.max(0.22, 1 - clamped / 360);
+        artPortraitRef.current.style.transform = `translate3d(0, ${Math.round(clamped * 0.34)}px, 0) scale(${scale.toFixed(4)})`;
+        artPortraitRef.current.style.opacity = op.toFixed(3);
+      }
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(apply);
+    };
+    main?.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      main?.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [selectedArtistId]);
 
   const getArtistTracks = (artist: Artist) => {
     const lower = artist.name.trim().toLowerCase();
@@ -326,7 +355,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           style={artistSearchOpen ? { paddingBottom: 8, background: 'transparent' } : undefined}
         >
           {heroPhoto && !artistSearchOpen && (
-            <div className="ym-art-portrait-wrap" aria-hidden="true">
+            <div ref={artPortraitRef} className="ym-art-portrait-wrap" style={{ willChange: 'transform, opacity' }} aria-hidden="true">
               <img
                 src={heroPhoto}
                 alt={selected.name}

@@ -110,6 +110,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
   const createCoverRef = useRef<HTMLInputElement | null>(null);
   const editCoverRef = useRef<HTMLInputElement | null>(null);
+  const plHeroBgRef = useRef<HTMLDivElement | null>(null);
+  const plHeroCoverRef = useRef<HTMLDivElement | null>(null);
 
   const selected = playlists.find((p) => p.id === selectedId) || null;
   const trackMap = useMemo(() => new Map(tracks.map((t) => [t.hash, t])), [tracks]);
@@ -119,6 +121,37 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     if (main) main.scrollTop = 0;
     window.scrollTo(0, 0);
   }, [selectedId, listTab]);
+
+  // Smooth GPU-accelerated Parallax on scroll for open Playlist hero
+  useEffect(() => {
+    if (!selectedId) return;
+    const main = document.querySelector('.main-area') as HTMLElement | null;
+    let rafId = 0;
+    const apply = () => {
+      rafId = 0;
+      const y = Math.max(0, main ? main.scrollTop : window.scrollY);
+      const clamped = Math.min(y, 380);
+      if (plHeroBgRef.current) {
+        plHeroBgRef.current.style.transform = `translate3d(0, ${Math.round(clamped * 0.32)}px, 0) scale(${(1 + clamped * 0.0005).toFixed(4)})`;
+      }
+      if (plHeroCoverRef.current) {
+        const scale = Math.max(0.84, 1 - clamped * 0.00048);
+        const op = Math.max(0.25, 1 - clamped / 340);
+        plHeroCoverRef.current.style.transform = `translate3d(0, ${Math.round(clamped * 0.24)}px, 0) scale(${scale.toFixed(4)})`;
+        plHeroCoverRef.current.style.opacity = op.toFixed(3);
+      }
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(apply);
+    };
+    main?.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      main?.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [selectedId]);
 
   // Separate user-created playlists from auto-imported album playlists (those with artistId)
   const { customPlaylists, albumPlaylists } = useMemo(() => {
@@ -278,6 +311,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         >
           {heroCoverUrl && !inPlSearchOpen && (
             <div
+              ref={plHeroBgRef}
               className="ym-pl-hero-bg"
               style={{ backgroundImage: `url(${heroCoverUrl})` }}
               aria-hidden="true"
@@ -358,9 +392,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             <>
               <div className="ym-pl-center">
             <div
+              ref={plHeroCoverRef}
               className="ym-pl-cover"
               style={{
                 background: heroCoverUrl ? `url(${heroCoverUrl}) center/cover` : selected.coverGradient,
+                willChange: 'transform, opacity',
               }}
               onClick={() => editCoverRef.current?.click()}
               title="Нажми, чтобы сменить обложку"
