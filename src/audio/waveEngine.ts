@@ -267,7 +267,12 @@ export function buildWaveQueue(ctx: WaveContext, count = 10): SwarmTrack[] {
           score += 10;
         }
       } else {
-        // 5. Real energy scoring for "Спокойнее" & "Бодрее" + time-of-day adaptation
+        // 5. Real energy & harmonic BPM scoring for modes + time-of-day adaptation
+        const anchorBpm = currentTrack?.bpm || signals.preferredBpm || 116;
+        const bpmDiff = Math.abs((t.bpm || 116) - anchorBpm);
+        if (bpmDiff <= 10) score += 7;
+        else if (bpmDiff <= 18) score += 3;
+
         if (character === 'chill') {
           if (energy <= 46) score += 26;
           else if (energy <= 58) score += 10;
@@ -276,6 +281,20 @@ export function buildWaveQueue(ctx: WaveContext, count = 10): SwarmTrack[] {
           if (energy >= 68) score += 26;
           else if (energy >= 56) score += 10;
           else if (energy <= 44) score -= 24;
+        } else if (character === 'workout') {
+          if (energy >= 70 || (t.bpm || 0) >= 122) score += 30;
+          else if (energy >= 58) score += 12;
+          else score -= 24;
+        } else if (character === 'focus') {
+          if (energy <= 48 && (t.bpm || 116) <= 116) score += 28;
+          else if (energy <= 58) score += 10;
+          else score -= 22;
+        } else if (character === 'drive') {
+          if (energy >= 52 && energy <= 78) score += 24;
+          if (favoriteHashes.has(t.hash)) score += 6;
+        } else if (character === 'party') {
+          if (energy >= 66) score += 26;
+          if (favoriteHashes.has(t.hash) || (playCounts[t.hash] || 0) >= 60) score += 12;
         } else {
           // Smooth energy flow in Mix/Discovery + subtle time-of-day nudge
           const eDiff = Math.abs(energy - anchorEnergy);
@@ -359,6 +378,10 @@ export function getWaveTrackReason(
   if (opts.character === 'discovery') return 'Новое для тебя';
   if (opts.character === 'energetic') return 'Бодрый ритм';
   if (opts.character === 'chill') return 'Спокойная атмосфера';
+  if (opts.character === 'workout') return 'Для тренировки и зала';
+  if (opts.character === 'focus') return 'Для фокуса и работы';
+  if (opts.character === 'drive') return 'Ночной драйв в дорогу';
+  if (opts.character === 'party') return 'Хиты для вечеринки';
 
   const lastAt = opts.lastPlayedAt?.[track.hash];
   if (lastAt && Date.now() - lastAt > 14 * 24 * 60 * 60 * 1000) {
@@ -374,4 +397,48 @@ export function getWaveTrackReason(
   if (opts.language === 'ru') return 'Русская волна';
   if (opts.language === 'foreign') return 'Зарубежная волна';
   return 'Подобрано для тебя';
+}
+
+
+/**
+ * Generates a deterministic daily 25-track "Плейлист дня" that refreshes every morning at 06:00 local time.
+ * Blends user favorites, forgotten gems, and fresh discoveries with artist spacing.
+ */
+export function buildDailyPlaylist(
+  tracks: SwarmTrack[],
+  favoriteHashes: Set<string>,
+  dislikedHashes: Set<string>,
+  lastPlayedAt: Record<string, number> = {}
+): { dayKey: string; tracks: SwarmTrack[] } {
+  const shifted = new Date(Date.now() - 6 * 60 * 60 * 1000);
+  const dayKey = `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}-${String(shifted.getDate()).padStart(2, '0')}`;
+  let daySeed = 2166136261;
+  for (let i = 0; i < dayKey.length; i++) {
+    daySeed = Math.imul(daySeed ^ dayKey.charCodeAt(i), 16777619);
+  }
+  const pool = tracks.filter((t) => !dislikedHashes.has(t.hash) && !t.isDemo);
+  if (pool.length === 0) return { dayKey, tracks: [] };
+
+  const scored = pool
+    .map((t) => {
+      let score = deterministicJitter(t.hash, daySeed) * 30;
+      if (favoriteHashes.has(t.hash)) score += 16;
+      const last = lastPlayedAt[t.hash] || 0;
+      if (last === 0) score += 10; // fresh discovery
+      else if (Date.now() - last > 7 * 24 * 60 * 60 * 1000) score += 12; // forgotten gem
+      return { track: t, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const out: SwarmTrack[] = [];
+  const usedArtists = new Map<string, number>();
+  for (const s of scored) {
+    if (out.length >= 25) break;
+    const ak = (s.track.artist || '').trim().toLowerCase();
+    const count = usedArtists.get(ak) || 0;
+    if (count >= 2 && scored.length > 40) continue;
+    usedArtists.set(ak, count + 1);
+    out.push(s.track);
+  }
+  return { dayKey, tracks: out };
 }

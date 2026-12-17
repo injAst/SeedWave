@@ -1,7 +1,10 @@
 package com.seedwave.music;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.media.AudioManager;
@@ -55,6 +58,7 @@ public class MainActivity extends Activity {
     private long lastBackPress = 0;
     private int lastSafeTopDp = 0;
     private int lastSafeBottomDp = 0;
+    private BroadcastReceiver noisyReceiver;
 
     private void injectSafeAreaVars() {
         if (webView == null) return;
@@ -129,6 +133,19 @@ public class MainActivity extends Activity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setFitsSystemWindows(false);
         setContentView(webView);
+
+        // Auto-pause when Bluetooth headphones / car audio disconnect (#19)
+        noisyReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                    dispatchMediaCommand("pause");
+                }
+            }
+        };
+        try {
+            registerReceiver(noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        } catch (Throwable ignored) {}
 
         // Android 13/14/15 Predictive Back gesture interception (routes system edge-swipe Back into SeedWave!)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -390,6 +407,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (activeInstance == this) activeInstance = null;
+        if (noisyReceiver != null) {
+            try { unregisterReceiver(noisyReceiver); } catch (Throwable ignored) {}
+            noisyReceiver = null;
+        }
         try {
             Intent i = new Intent(this, IslandService.class);
             i.setAction(IslandService.ACTION_STOP);
@@ -577,6 +598,7 @@ public class MainActivity extends Activity {
             if (prevCoverB64 != null) lastPrevCoverB64 = prevCoverB64;
             if (nextCoverB64 != null) lastNextCoverB64 = nextCoverB64;
             hasTrackLoaded = (title != null && !title.isEmpty());
+            SeedWaveWidgetProvider.updateAllWidgets(MainActivity.this, lastTitle, lastArtist, lastPlaying);
             if (hasTrackLoaded) {
                 sendIslandIntent(IslandService.ACTION_UPDATE);
             }

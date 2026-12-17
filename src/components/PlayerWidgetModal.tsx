@@ -68,6 +68,7 @@ interface PlayerWidgetModalProps {
   onOpenHandoff?: () => void;
   onTransferToDevice?: (peerId: string, deviceName: string) => void;
   onPullFromDevice?: (peerId: string) => void;
+  onRemoteDeviceCmd?: (peerId: string, cmd: 'toggle' | 'next' | 'prev') => void;
   onShareTrack?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   onStartTrackWave?: (track: SwarmTrack) => void;
@@ -155,6 +156,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   onOpenHandoff,
   onTransferToDevice,
   onPullFromDevice,
+  onRemoteDeviceCmd,
   onShareTrack,
   onCycleSleepTimer,
   onStartTrackWave,
@@ -1105,22 +1107,51 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                 {otherDevices.map((d) => {
                   const isSelected = selectedDeviceId === d.peerId;
                   return (
-                    <button
-                      key={d.peerId}
-                      type="button"
-                      className={`fs-device-row ${isSelected ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedDeviceId(d.peerId);
-                        onTransferToDevice?.(d.peerId, d.deviceName);
-                        setDeviceSheetOpen(false);
-                      }}
-                    >
-                      <span className="fs-device-icon">
-                        <DeviceGlyph type={d.deviceType} size={20} />
-                      </span>
-                      <span className="fs-device-name">{d.deviceName}</span>
-                      {isSelected && <Check size={19} className="fs-device-check" />}
-                    </button>
+                    <div key={d.peerId} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`fs-device-row ${isSelected ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedDeviceId(d.peerId);
+                          onTransferToDevice?.(d.peerId, d.deviceName);
+                          setDeviceSheetOpen(false);
+                        }}
+                      >
+                        <span className="fs-device-icon">
+                          <DeviceGlyph type={d.deviceType} size={20} />
+                        </span>
+                        <span className="fs-device-name">{d.deviceName}</span>
+                        {isSelected && <Check size={19} className="fs-device-check" />}
+                      </button>
+                      {onRemoteDeviceCmd && (
+                        <div style={{ display: 'flex', gap: 6, paddingLeft: 44 }}>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            onClick={() => onRemoteDeviceCmd(d.peerId, 'prev')}
+                          >
+                            <SkipBack size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '6px 14px', fontSize: 12 }}
+                            onClick={() => onRemoteDeviceCmd(d.peerId, 'toggle')}
+                          >
+                            <Play size={13} /> / <Pause size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            onClick={() => onRemoteDeviceCmd(d.peerId, 'next')}
+                          >
+                            <SkipForward size={13} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

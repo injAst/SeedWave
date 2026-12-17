@@ -10,13 +10,14 @@ import {
   Check,
   Music2,
 } from 'lucide-react';
-import { Artist, SwarmTrack, VibeId } from '../types';
+import { Artist, Playlist, SwarmTrack, VibeId } from '../types';
 import { compressImageToDataUrl } from '../audio/coverUtils';
 import { TiltCard } from './TiltCard';
 
 interface ArtistsViewProps {
   artists: Artist[];
   tracks: SwarmTrack[];
+  playlists?: Playlist[];
   covers: Record<string, string>;
   loadCovers: boolean;
   enable3D: boolean;
@@ -26,6 +27,7 @@ interface ArtistsViewProps {
   onRequireAuth: (reason: string) => void;
   onSelectArtist: (id: string | null) => void;
   onPlayTrack: (t: SwarmTrack) => void;
+  onPlayPlaylist?: (pl: Playlist) => void;
   onUploadForArtist: (artist: Artist, files: FileList | null) => void;
   onBindTrackToArtist: (hash: string, artist: Artist) => void;
   onToast: (msg: string) => void;
@@ -34,6 +36,7 @@ interface ArtistsViewProps {
 export const ArtistsView: React.FC<ArtistsViewProps> = ({
   artists,
   tracks,
+  playlists = [],
   covers,
   loadCovers,
   enable3D,
@@ -43,6 +46,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   onRequireAuth,
   onSelectArtist,
   onPlayTrack,
+  onPlayPlaylist,
   onUploadForArtist,
   onBindTrackToArtist,
   onToast,
@@ -215,6 +219,54 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
             </div>
           </div>
         )}
+
+        {/* Artist Albums (grouped from artist playlists) */}
+        {(() => {
+          const nmLower = selected.name.trim().toLowerCase();
+          const artistAlbums = playlists.filter(
+            (p) =>
+              (p.description || '').toLowerCase().includes(nmLower) &&
+              p.trackHashes.length > 0
+          );
+          if (artistAlbums.length === 0) return null;
+          return (
+            <div style={{ marginBottom: 22 }}>
+              <div className="section-header" style={{ marginBottom: 10 }}>
+                <h2 style={{ fontSize: 18 }}>Альбомы ({artistAlbums.length})</h2>
+              </div>
+              <div className="collection-playlists-strip">
+                {artistAlbums.map((alb) => {
+                  const firstTr = tracks.find((tr) => tr.hash === alb.trackHashes[0]);
+                  const albCov = alb.coverDataUrl || (firstTr && loadCovers ? covers[firstTr.hash] : undefined);
+                  return (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      className="collection-pl-card"
+                      onClick={() => {
+                        if (onPlayPlaylist) onPlayPlaylist(alb);
+                        else if (firstTr) onPlayTrack(firstTr);
+                      }}
+                    >
+                      <div
+                        className="collection-pl-cover"
+                        style={{
+                          background: albCov
+                            ? `url(${albCov}) center/cover`
+                            : firstTr?.coverGradient || alb.coverGradient,
+                        }}
+                      >
+                        {!albCov && <Music2 size={30} color="rgba(255,255,255,0.65)" />}
+                      </div>
+                      <div className="collection-pl-name">{alb.name}</div>
+                      <div className="collection-pl-sub">{alb.trackHashes.length} трек.</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Artist Tracks */}
         <div className="section-header">

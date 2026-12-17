@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Car,
+  Clock,
   Compass,
+  Dumbbell,
   Flame,
   Globe,
+  Headphones,
   Heart,
   Languages,
   Mic2,
@@ -25,6 +28,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { SwarmTrack, WaveCharacter, WaveLanguage } from '../types';
 import { SeedWaveLogo } from './SeedWaveLogo';
@@ -85,6 +89,10 @@ interface MyWaveViewProps {
   onShareTrack?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   sleepRemainingMin?: number | null;
+  sleepAtTrackEnd?: boolean;
+  onToggleSleepAtTrackEnd?: () => void;
+  waveHistoryTracks?: SwarmTrack[];
+  onPlayHistoryTrack?: (track: SwarmTrack) => void;
   onStartVoice?: () => void;
 }
 
@@ -105,7 +113,21 @@ interface PresetWheelItem {
   accent: string;
   domeBg: string;
   avatarUrl?: string;
-  icon?: 'mix' | 'shake' | 'lang-ru' | 'lang-foreign' | 'unheard' | 'mixer' | 'discovery' | 'chill' | 'energetic' | 'artist';
+  icon?:
+    | 'mix'
+    | 'shake'
+    | 'lang-ru'
+    | 'lang-foreign'
+    | 'unheard'
+    | 'mixer'
+    | 'discovery'
+    | 'chill'
+    | 'energetic'
+    | 'workout'
+    | 'focus'
+    | 'drive'
+    | 'party'
+    | 'artist';
 }
 
 export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
@@ -158,6 +180,10 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
   onShareTrack,
   onCycleSleepTimer,
   sleepRemainingMin = null,
+  sleepAtTrackEnd = false,
+  onToggleSleepAtTrackEnd,
+  waveHistoryTracks = [],
+  onPlayHistoryTrack,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const centerRef = useRef<HTMLDivElement | null>(null);
@@ -169,6 +195,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
   const [shaking, setShaking] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [moreDragY, setMoreDragY] = useState(0);
   const moreDragRef = useRef<{ startY: number; startTime: number; active: boolean }>({
     startY: 0,
@@ -457,6 +484,46 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
         domeBg: 'radial-gradient(circle at 50% 18%, rgba(244, 63, 94, 0.7), rgba(112, 16, 40, 0.25) 75%)',
         icon: 'energetic',
       },
+      {
+        key: 'char-workout',
+        kind: 'char',
+        charId: 'workout',
+        label: 'Тренировка',
+        sub: 'Высокий BPM',
+        accent: '#ef4444',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(239, 68, 68, 0.72), rgba(127, 29, 29, 0.25) 75%)',
+        icon: 'workout',
+      },
+      {
+        key: 'char-focus',
+        kind: 'char',
+        charId: 'focus',
+        label: 'Фокус',
+        sub: 'Для работы и учёбы',
+        accent: '#06b6d4',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(6, 182, 212, 0.68), rgba(8, 51, 68, 0.25) 75%)',
+        icon: 'focus',
+      },
+      {
+        key: 'char-drive',
+        kind: 'char',
+        charId: 'drive',
+        label: 'В дорогу',
+        sub: 'Ночной драйв',
+        accent: '#8b5cf6',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(139, 92, 246, 0.7), rgba(46, 16, 101, 0.25) 75%)',
+        icon: 'drive',
+      },
+      {
+        key: 'char-party',
+        kind: 'char',
+        charId: 'party',
+        label: 'Вечеринка',
+        sub: 'Главные хиты',
+        accent: '#f59e0b',
+        domeBg: 'radial-gradient(circle at 50% 18%, rgba(245, 158, 11, 0.72), rgba(120, 53, 15, 0.25) 75%)',
+        icon: 'party',
+      },
     ];
 
     const artistItems: PresetWheelItem[] = waveArtists.slice(0, 6).map((a, idx) => {
@@ -687,6 +754,14 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
         return <Moon size={size} color="#fff" />;
       case 'energetic':
         return <Flame size={size} color="#fff" />;
+      case 'workout':
+        return <Dumbbell size={size} color="#fff" />;
+      case 'focus':
+        return <Headphones size={size} color="#fff" />;
+      case 'drive':
+        return <Car size={size} color="#fff" />;
+      case 'party':
+        return <Zap size={size} color="#fff" />;
       default:
         return <Sparkles size={size} color="#fff" />;
     }
@@ -1412,6 +1487,53 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                     {sleepRemainingMin ? `Таймер сна: ${sleepRemainingMin} мин` : 'Таймер сна (выкл)'}
                   </span>
                 </button>
+              )}
+              {onToggleSleepAtTrackEnd && (
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    onToggleSleepAtTrackEnd();
+                    setMoreOpen(false);
+                  }}
+                >
+                  <Moon size={19} />
+                  <span>{sleepAtTrackEnd ? '✅ Остановить в конце трека' : 'Остановить в конце этого трека'}</span>
+                </button>
+              )}
+              {waveHistoryTracks.length > 0 && onPlayHistoryTrack && (
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    setHistoryOpen((v) => !v);
+                  }}
+                >
+                  <Clock size={19} />
+                  <span>История волны ({waveHistoryTracks.length})</span>
+                </button>
+              )}
+              {historyOpen && waveHistoryTracks.length > 0 && onPlayHistoryTrack && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto', padding: '4px 6px' }}>
+                  {waveHistoryTracks.slice(0, 20).map((ht, i) => (
+                    <button
+                      key={`wh-${ht.hash}-${i}`}
+                      type="button"
+                      className="fs-sheet-row"
+                      style={{ padding: '7px 10px', fontSize: 13 }}
+                      onClick={() => {
+                        setHistoryOpen(false);
+                        setMoreOpen(false);
+                        onPlayHistoryTrack(ht);
+                      }}
+                    >
+                      <Play size={13} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {ht.artist} — {ht.title}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               )}
 
               {canRate && onDislike && currentTrack && (

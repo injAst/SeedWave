@@ -1,0 +1,21 @@
+name: SeedWave
+options:
+  bundleIdPrefix: com.seedwave
+targets:
+  SeedWave:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: SeedWaveApp.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.seedwave.music
+        MARKETING_VERSION: "2.4.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: SeedWave
+        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
+        INFOPLIST_KEY_UIBackgroundModes: audio
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CODE_SIGNING_ALLOWED: NO

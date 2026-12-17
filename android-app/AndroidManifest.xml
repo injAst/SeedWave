@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.seedwave.music"
-    android:versionCode="4"
-    android:versionName="2.3.0">
+    android:versionCode="5"
+    android:versionName="2.4.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -39,5 +39,18 @@
             android:name=".IslandService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".SeedWaveWidgetProvider"
+            android:exported="true"
+            android:label="SeedWave Плеер">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.seedwave.music.WIDGET_CMD" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/seedwave_widget_info" />
+        </receiver>
     </application>
 </manifest>

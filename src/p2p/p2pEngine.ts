@@ -816,7 +816,7 @@ export class P2PEngine {
     // On mobile/TV (or when no browser peers are seeding), stream directly via native HTTP Range!
     // Avoids slow mobile CGNAT WebRTC timeouts AND avoids double-downloading the same file in parallel.
     if (hasServerSeed && (isConsumer || remoteSeeders.length === 0)) {
-      const serverStreamUrl = `/api/library/audio/${encodeURIComponent(track.hash)}`;
+      const serverStreamUrl = this.getServerAudioUrl(track.hash);
       onStreamUrlReady(serverStreamUrl, true);
       if (!isConsumer && !this.inFlightDownloads.has(track.hash)) {
         this.downloadFromServer(track, true).catch(() => {});
@@ -1004,7 +1004,7 @@ export class P2PEngine {
       } catch (err) {
         // Fallback to server-seed if P2P stream fails mid-way
         if (hasServerSeed) {
-          const fallbackUrl = `/api/library/audio/${encodeURIComponent(track.hash)}`;
+          const fallbackUrl = this.getServerAudioUrl(track.hash);
           onStreamUrlReady(fallbackUrl, true);
           this.inFlightDownloads.delete(track.hash);
           return this.downloadFromServer(track, true);
@@ -1675,8 +1675,23 @@ export class P2PEngine {
     this.sendWS({ type: 'room_queue_add', hash }, true);
   }
 
+  public audioQuality: 'original' | 'optimal' | 'economy' = 'original';
+
+  public setAudioQuality(q: 'original' | 'optimal' | 'economy'): void {
+    this.audioQuality = q;
+  }
+
+  private getServerAudioUrl(hash: string): string {
+    const q = this.audioQuality && this.audioQuality !== 'original' ? `?quality=${this.audioQuality}` : '';
+    return `/api/library/audio/${encodeURIComponent(hash)}${q}`;
+  }
+
   public voteRoomTrack(hash: string): void {
     this.sendWS({ type: 'room_vote_track', hash }, true);
+  }
+
+  public voteSkipRoomTrack(): void {
+    this.sendWS({ type: 'room_vote_skip' }, true);
   }
 
   public sendRoomReaction(emoji: string): void {

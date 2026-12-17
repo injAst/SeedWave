@@ -1,7 +1,17 @@
 export type VibeId = 'all' | 'night' | 'focus' | 'chill' | 'energy' | 'rain';
 export type VisualizerMode = 'aurora' | 'radial' | 'bars' | 'mesh';
 export type RepeatMode = 'off' | 'all' | 'one';
-export type WaveCharacter = 'mix' | 'discovery' | 'chill' | 'energetic';
+export type WaveCharacter =
+  | 'mix'
+  | 'discovery'
+  | 'chill'
+  | 'energetic'
+  | 'workout'
+  | 'focus'
+  | 'drive'
+  | 'party';
+export type AudioQuality = 'original' | 'optimal' | 'economy';
+export type ThemeAccent = 'orange' | 'purple' | 'emerald' | 'oled';
 export type WaveLanguage = 'all' | 'ru' | 'foreign';
 
 export interface AuthUser {
@@ -23,6 +33,9 @@ export interface AppSettings {
   ephemeralCache: boolean;
   crossfadeSec?: number;
   normalizeVolume?: boolean;
+  gaplessTrim?: boolean;
+  audioQuality?: AudioQuality;
+  themeAccent?: ThemeAccent;
   eqPreset?: 'flat' | 'bass' | 'vocal' | 'electronic' | 'night' | 'custom';
   eqGains?: number[];
 }
@@ -46,6 +59,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ephemeralCache: false,
   crossfadeSec: 4,
   normalizeVolume: true,
+  gaplessTrim: true,
+  audioQuality: 'original',
+  themeAccent: 'orange',
   eqPreset: 'flat',
   eqGains: [0, 0, 0, 0, 0],
 };
@@ -64,6 +80,8 @@ export interface Artist {
 export interface Playlist {
   id: string;
   space: string;
+  ownerName?: string;
+  isShared?: boolean;
   name: string;
   description: string;
   coverDataUrl?: string;
@@ -171,6 +189,7 @@ export interface RoomState {
   syncNonce?: number;
   queue: string[];
   queueVotes?: Record<string, string[]>;
+  skipVotes?: string[];
   messages: RoomMessage[];
 }
 

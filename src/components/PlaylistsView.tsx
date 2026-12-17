@@ -13,6 +13,8 @@ import {
   X,
   Music2,
   Search,
+  Users,
+  Download,
 } from 'lucide-react';
 import { Playlist, SwarmTrack } from '../types';
 import { compressImageToDataUrl } from '../audio/coverUtils';
@@ -29,6 +31,7 @@ interface PlaylistsViewProps {
   onRequireAuth: (reason: string) => void;
   onPlayPlaylist: (pl: Playlist, shuffle?: boolean) => void;
   onPlayTrack: (t: SwarmTrack) => void;
+  onDownloadPlaylistOffline?: (pl: Playlist) => void;
   onToast: (msg: string) => void;
 }
 
@@ -50,12 +53,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   onRequireAuth,
   onPlayPlaylist,
   onPlayTrack,
+  onDownloadPlaylistOffline,
   onToast,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const [newShared, setNewShared] = useState(false);
   const [newCover, setNewCover] = useState<string | undefined>(undefined);
 
   const [editingMeta, setEditingMeta] = useState(false);
@@ -94,6 +99,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         description: newDesc.trim(),
         coverDataUrl: newCover,
         coverGradient: grad,
+        isShared: newShared,
         trackHashes: [],
       }),
     });
@@ -101,6 +107,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       const pl: Playlist = await res.json();
       setNewName('');
       setNewDesc('');
+      setNewShared(false);
       setNewCover(undefined);
       setCreating(false);
       setSelectedId(pl.id);
@@ -195,7 +202,27 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           <button className="btn-secondary" onClick={() => { setSelectedId(null); setEditingMeta(false); }}>
             ← Все плейлисты
           </button>
-          <div className="row">
+          <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+            {onDownloadPlaylistOffline && selected.trackHashes.length > 0 && (
+              <button
+                className="btn-secondary"
+                onClick={() => onDownloadPlaylistOffline(selected)}
+                title="Сохранить все треки этого плейлиста в память для прослушивания без интернета"
+              >
+                <Download size={14} /> Офлайн
+              </button>
+            )}
+            <button
+              className={`btn-secondary ${selected.isShared ? 'active' : ''}`}
+              onClick={() => {
+                const next = !selected.isShared;
+                patchPlaylist(selected.id, { isShared: next });
+                onToast(next ? '👥 Плейлист стал общим — друзья могут добавлять треки!' : '🔒 Плейлист снова личный');
+              }}
+              title="Разрешить друзьям добавлять треки в этот плейлист"
+            >
+              <Users size={14} /> {selected.isShared ? 'Общий ✓' : 'Сделать общим'}
+            </button>
             <button
               className="btn-secondary"
               onClick={() => {

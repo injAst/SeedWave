@@ -301,6 +301,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 >
                   {tvCode || '••••'}
                 </div>
+                {tvCode && (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=8&data=${encodeURIComponent(
+                        `${window.location.origin}/?tvcode=${tvCode}`
+                      )}`}
+                      alt={`QR ${tvCode}`}
+                      width={144}
+                      height={144}
+                      style={{ borderRadius: 14, background: '#fff', padding: 6 }}
+                    />
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      Или наведи камеру телефона на QR-код
+                    </span>
+                  </div>
+                )}
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   Как только подтвердишь код — вход выполнится автоматически!
                 </div>
