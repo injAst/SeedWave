@@ -1,20 +1,20 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  Check,
+  Download,
+  Edit3,
+  Image as ImageIcon,
   ListMusic,
-  Plus,
+  MoreVertical,
+  Music2,
   Play,
+  Plus,
+  Search,
   Shuffle,
   Trash2,
-  ArrowUp,
-  ArrowDown,
-  Image as ImageIcon,
-  Edit3,
-  Check,
-  X,
-  Music2,
-  Search,
   Users,
-  Download,
+  X,
 } from 'lucide-react';
 import { Playlist, SwarmTrack } from '../types';
 import { compressImageToDataUrl } from '../audio/coverUtils';
@@ -28,10 +28,14 @@ interface PlaylistsViewProps {
   enable3D: boolean;
   spaceKey: string;
   authToken: string | null;
+  ownerName?: string;
+  localTrackHashes?: Set<string>;
   onRequireAuth: (reason: string) => void;
   onPlayPlaylist: (pl: Playlist, shuffle?: boolean) => void;
   onPlayTrack: (t: SwarmTrack) => void;
   onDownloadPlaylistOffline?: (pl: Playlist) => void;
+  onStartWaveByPlaylist?: (pl: Playlist) => void;
+  onOpenTrackSheet?: (t: SwarmTrack, pl: Playlist) => void;
   onToast: (msg: string) => void;
 }
 
@@ -42,6 +46,14 @@ const PL_GRADIENTS = [
   'linear-gradient(145deg, #2ee6a8 0%, #0e7490 55%, #071418 100%)',
 ];
 
+function pluralTracks(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} трек`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} трека`;
+  return `${n} треков`;
+}
+
 export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   playlists,
   tracks,
@@ -50,10 +62,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   enable3D,
   spaceKey,
   authToken,
+  ownerName,
+  localTrackHashes,
   onRequireAuth,
   onPlayPlaylist,
   onPlayTrack,
   onDownloadPlaylistOffline,
+  onStartWaveByPlaylist,
+  onOpenTrackSheet,
   onToast,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -66,6 +82,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [editingMeta, setEditingMeta] = useState(false);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const [plMenuOpen, setPlMenuOpen] = useState(false);
+  const [inPlSearchOpen, setInPlSearchOpen] = useState(false);
+  const [inPlSearch, setInPlSearch] = useState('');
+  const [addTracksOpen, setAddTracksOpen] = useState(false);
   const [addSearch, setAddSearch] = useState('');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
 
@@ -73,7 +93,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const editCoverRef = useRef<HTMLInputElement | null>(null);
 
   const selected = playlists.find((p) => p.id === selectedId) || null;
-  const trackMap = new Map(tracks.map((t) => [t.hash, t]));
+  const trackMap = useMemo(() => new Map(tracks.map((t) => [t.hash, t])), [tracks]);
 
   const authHeaders = (): Record<string, string> => ({
     'Content-Type': 'application/json',
@@ -140,6 +160,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       headers: authHeaders(),
     });
     setSelectedId(null);
+    setPlMenuOpen(false);
     onToast(`Плейлист «${pl.name}» удалён`);
   };
 
@@ -160,10 +181,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     onToast('Трек добавлен в плейлист');
   };
 
-  const removeTrackFromPl = (pl: Playlist, hash: string) => {
-    patchPlaylist(pl.id, { trackHashes: pl.trackHashes.filter((h) => h !== hash) });
-  };
-
   const handlePickCover = async (file: File | undefined, onDone: (dataUrl: string) => void) => {
     if (!file) return;
     try {
@@ -175,15 +192,33 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   };
 
   if (selected) {
-    const availableToAdd = tracks.filter((t) => {
-      if (selected.trackHashes.includes(t.hash)) return false;
-      if (!addSearch.trim()) return true;
-      const q = addSearch.toLowerCase();
-      return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
-    });
+    const firstCover = selected.trackHashes.map((h) => covers[h]).find(Boolean);
+    const heroCoverUrl = loadCovers ? selected.coverDataUrl || firstCover : undefined;
+    const allDownloaded =
+      selected.trackHashes.length > 0 &&
+      Boolean(localTrackHashes) &&
+      selected.trackHashes.every((h) => localTrackHashes?.has(h));
+
+    const filteredHashes = inPlSearch.trim()
+      ? selected.trackHashes.filter((h) => {
+          const t = trackMap.get(h);
+          if (!t) return false;
+          const q = inPlSearch.toLowerCase();
+          return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
+        })
+      : selected.trackHashes;
+
+    const availableToAdd = addTracksOpen
+      ? tracks.filter((t) => {
+          if (selected.trackHashes.includes(t.hash)) return false;
+          if (!addSearch.trim()) return true;
+          const q = addSearch.toLowerCase();
+          return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
+        })
+      : [];
 
     return (
-      <div>
+      <div className="ym-pl-page">
         <input
           ref={editCoverRef}
           type="file"
@@ -198,138 +233,187 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           }}
         />
 
-        <div className="section-header">
-          <button className="btn-secondary" onClick={() => { setSelectedId(null); setEditingMeta(false); }}>
-            ← Все плейлисты
-          </button>
-          <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-            {onDownloadPlaylistOffline && selected.trackHashes.length > 0 && (
-              <button
-                className="btn-secondary"
-                onClick={() => onDownloadPlaylistOffline(selected)}
-                title="Сохранить все треки этого плейлиста в память для прослушивания без интернета"
-              >
-                <Download size={14} /> Офлайн
-              </button>
-            )}
-            <button
-              className={`btn-secondary ${selected.isShared ? 'active' : ''}`}
-              onClick={() => {
-                const next = !selected.isShared;
-                patchPlaylist(selected.id, { isShared: next });
-                onToast(next ? '👥 Плейлист стал общим — друзья могут добавлять треки!' : '🔒 Плейлист снова личный');
-              }}
-              title="Разрешить друзьям добавлять треки в этот плейлист"
-            >
-              <Users size={14} /> {selected.isShared ? 'Общий ✓' : 'Сделать общим'}
-            </button>
-            <button
-              className="btn-secondary"
-              onClick={() => {
-                setEditingMeta(!editingMeta);
-                setEditName(selected.name);
-                setEditDesc(selected.description);
-              }}
-            >
-              <Edit3 size={14} /> Редактировать
-            </button>
-            <button className="btn-secondary btn-danger" onClick={() => handleDelete(selected)}>
-              <Trash2 size={14} /> Удалить
-            </button>
-          </div>
-        </div>
-
-        {/* Playlist Header Banner */}
-        <div className="panel-card" style={{ marginBottom: 18 }}>
-          <div className="row" style={{ gap: 18, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        {/* Hero section with subtle top backdrop gradient */}
+        <div className="ym-pl-hero">
+          {heroCoverUrl && (
             <div
-              className="pl-detail-cover"
+              className="ym-pl-hero-bg"
+              style={{ backgroundImage: `url(${heroCoverUrl})` }}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Top navigation bar */}
+          <div className="ym-pl-topbar">
+            <button
+              type="button"
+              className="ym-pl-nav-btn"
+              onClick={() => {
+                setSelectedId(null);
+                setEditingMeta(false);
+                setInPlSearchOpen(false);
+                setInPlSearch('');
+                setAddTracksOpen(false);
+                setPlMenuOpen(false);
+              }}
+              aria-label="Назад"
+            >
+              <ArrowLeft size={22} />
+            </button>
+            <div className="ym-pl-topbar-title">{selected.name}</div>
+            <div className="ym-pl-topbar-right">
+              <button
+                type="button"
+                className="ym-pl-nav-btn"
+                onClick={() => setInPlSearchOpen((v) => !v)}
+                aria-label="Поиск в плейлисте"
+              >
+                <Search size={21} />
+              </button>
+              <button
+                type="button"
+                className="ym-pl-nav-btn"
+                onClick={() => setPlMenuOpen((v) => !v)}
+                aria-label="Меню плейлиста"
+              >
+                <MoreVertical size={21} />
+              </button>
+            </div>
+          </div>
+
+          {inPlSearchOpen && (
+            <div className="ym-pl-searchbar">
+              <Search size={15} color="rgba(255,255,255,0.55)" />
+              <input
+                type="text"
+                placeholder="Найти трек в плейлисте..."
+                value={inPlSearch}
+                onChange={(e) => setInPlSearch(e.target.value)}
+                autoFocus
+              />
+              {inPlSearch && (
+                <button type="button" onClick={() => setInPlSearch('')}>
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Centered cover + title + author/count */}
+          <div className="ym-pl-center">
+            <div
+              className="ym-pl-cover"
               style={{
-                background:
-                  loadCovers && selected.coverDataUrl
-                    ? `url(${selected.coverDataUrl}) center/cover`
-                    : selected.coverGradient,
+                background: heroCoverUrl ? `url(${heroCoverUrl}) center/cover` : selected.coverGradient,
               }}
               onClick={() => editCoverRef.current?.click()}
               title="Нажми, чтобы сменить обложку"
             >
-              {(!loadCovers || !selected.coverDataUrl) && <ListMusic size={42} color="#fff" />}
-              <span className="cover-edit-pill">
-                <ImageIcon size={12} /> Сменить
+              {!heroCoverUrl && <ListMusic size={54} color="#fff" />}
+            </div>
+
+            {editingMeta ? (
+              <div className="ym-pl-edit-box">
+                <input
+                  className="input"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Название плейлиста"
+                />
+                <input
+                  className="input"
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  placeholder="Описание плейлиста"
+                />
+                <div className="row" style={{ justifyContent: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => {
+                      patchPlaylist(selected.id, { name: editName, description: editDesc });
+                      setEditingMeta(false);
+                      onToast('Плейлист обновлён');
+                    }}
+                  >
+                    <Check size={15} /> Сохранить
+                  </button>
+                  <button type="button" className="btn-secondary" onClick={() => setEditingMeta(false)}>
+                    <X size={15} /> Отмена
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <h2 className="ym-pl-title">{selected.name}</h2>
+                <div className="ym-pl-subtitle">
+                  {ownerName || 'SeedWave'} • {pluralTracks(selected.trackHashes.length)}
+                  {selected.isShared ? ' • Общий' : ''}
+                </div>
+                {selected.description && <div className="ym-pl-desc">{selected.description}</div>}
+              </>
+            )}
+
+            {/* Two big round action buttons: Download + Listen */}
+            <div className="ym-pl-round-actions">
+              <button
+                type="button"
+                className="ym-pl-round-wrap"
+                onClick={() => onDownloadPlaylistOffline && onDownloadPlaylistOffline(selected)}
+                disabled={selected.trackHashes.length === 0}
+              >
+                <span className={`ym-pl-round-btn secondary ${allDownloaded ? 'downloaded' : ''}`}>
+                  {allDownloaded ? <Check size={24} /> : <Download size={24} />}
+                </span>
+                <span>{allDownloaded ? 'Скачано' : 'Скачать'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="ym-pl-round-wrap"
+                onClick={() => onPlayPlaylist(selected, false)}
+                disabled={selected.trackHashes.length === 0}
+              >
+                <span className="ym-pl-round-btn primary">
+                  <Play size={26} fill="#fff" color="#fff" style={{ marginLeft: 3 }} />
+                </span>
+                <span>Слушать</span>
+              </button>
+            </div>
+          </div>
+
+          {/* My Wave by Playlist banner */}
+          {onStartWaveByPlaylist && selected.trackHashes.length > 0 && (
+            <button
+              type="button"
+              className="ym-pl-wave-banner"
+              onClick={() => onStartWaveByPlaylist(selected)}
+            >
+              <span className="ym-pl-wave-sub">Моя волна по плейлисту</span>
+              <span className="ym-pl-wave-name">
+                <Play size={15} fill="#fff" color="#fff" /> {selected.name}
               </span>
-            </div>
-
-            <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span className="editorial-tag">PLAYLIST • {selected.trackHashes.length} ТРЕК.</span>
-              {editingMeta ? (
-                <>
-                  <input
-                    className="input"
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    placeholder="Название плейлиста"
-                  />
-                  <textarea
-                    className="input"
-                    rows={2}
-                    value={editDesc}
-                    onChange={(e) => setEditDesc(e.target.value)}
-                    placeholder="Описание плейлиста"
-                  />
-                  <div className="row">
-                    <button
-                      className="btn-primary"
-                      onClick={() => {
-                        patchPlaylist(selected.id, { name: editName, description: editDesc });
-                        setEditingMeta(false);
-                        onToast('Плейлист обновлён');
-                      }}
-                    >
-                      <Check size={15} /> Сохранить
-                    </button>
-                    <button className="btn-secondary" onClick={() => setEditingMeta(false)}>
-                      <X size={15} /> Отмена
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <h2 style={{ fontSize: 26, fontWeight: 800 }}>{selected.name}</h2>
-                  {selected.description && (
-                    <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{selected.description}</p>
-                  )}
-                  <div className="row" style={{ marginTop: 6, flexWrap: 'wrap' }}>
-                    <button className="btn-primary" onClick={() => onPlayPlaylist(selected, false)}>
-                      <Play size={15} /> Слушать
-                    </button>
-                    <button className="btn-secondary" onClick={() => onPlayPlaylist(selected, true)}>
-                      <Shuffle size={15} /> Вперемешку
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+            </button>
+          )}
         </div>
 
-        {/* Playlist Tracks with Reorder (Drag & Drop + Up/Down buttons) */}
-        <div className="section-header">
-          <h2 style={{ fontSize: 17 }}>Треки в плейлисте (перетаскивай или жми ↑/↓)</h2>
-        </div>
-
-        {selected.trackHashes.length === 0 ? (
-          <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 18 }}>
-            Плейлист пока пуст. Добавь треки из списка ниже!
-          </div>
-        ) : (
-          <div className="track-list" style={{ marginBottom: 22 }}>
-            {selected.trackHashes.map((hash, idx) => {
+        {/* Track list */}
+        <div className="ym-pl-tracks">
+          {filteredHashes.length === 0 ? (
+            <div className="ym-pl-empty">
+              {selected.trackHashes.length === 0
+                ? 'Плейлист пока пуст — добавь треки кнопкой ниже.'
+                : 'По запросу ничего не найдено'}
+            </div>
+          ) : (
+            filteredHashes.map((hash, idx) => {
               const t = trackMap.get(hash);
               const cUrl = loadCovers ? covers[hash] : undefined;
+              const isDl = Boolean(localTrackHashes?.has(hash));
               return (
                 <div
                   key={`${hash}-${idx}`}
-                  className="track-card"
+                  className="ym-pl-track-row"
                   draggable
                   onDragStart={() => setDragIndex(idx)}
                   onDragOver={(e) => e.preventDefault()}
@@ -340,98 +424,174 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   onClick={() => t && onPlayTrack(t)}
                 >
                   <div
-                    className="track-cover"
+                    className="ym-pl-track-cover"
                     style={{
                       background: cUrl
                         ? `url(${cUrl}) center/cover`
                         : t?.coverGradient || 'var(--gradient)',
                     }}
                   >
-                    {!cUrl && <Music2 size={18} />}
+                    {!cUrl && <Music2 size={18} color="#fff" />}
                   </div>
-                  <div className="track-info">
-                    <div className="track-title">
-                      {idx + 1}. {t ? t.title : `Оффлайн-трек (${hash.slice(0, 8)})`}
+                  <div className="ym-pl-track-info">
+                    <div className="ym-pl-track-title">
+                      {t ? t.title : `Офлайн-трек (${hash.slice(0, 8)})`}
                     </div>
-                    <div className="track-meta">
-                      {t ? t.artist : 'Нет активных сидов в рое'}
+                    <div className="ym-pl-track-artist">
+                      {t ? t.artist : 'Нет активных сидов'}
                     </div>
                   </div>
-                  <div className="track-seed-col" />
-                  <div className="track-actions" onClick={(e) => e.stopPropagation()}>
+                  {isDl && (
+                    <span className="ym-pl-dl-badge" title="Скачан на устройство">
+                      <Download size={15} color="#2ee6a8" />
+                    </span>
+                  )}
+                  {t && (
                     <button
-                      className="icon-btn"
-                      disabled={idx === 0}
-                      title="Выше"
-                      onClick={() => moveTrack(selected, idx, idx - 1)}
+                      type="button"
+                      className="ym-pl-more-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onOpenTrackSheet) onOpenTrackSheet(t, selected);
+                      }}
+                      aria-label="Действия с треком"
                     >
-                      <ArrowUp size={14} />
+                      <MoreVertical size={18} />
                     </button>
-                    <button
-                      className="icon-btn"
-                      disabled={idx === selected.trackHashes.length - 1}
-                      title="Ниже"
-                      onClick={() => moveTrack(selected, idx, idx + 1)}
-                    >
-                      <ArrowDown size={14} />
-                    </button>
-                    <button
-                      className="icon-btn btn-danger"
-                      title="Убрать из плейлиста"
-                      onClick={() => removeTrackFromPl(selected, hash)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                  )}
                 </div>
               );
-            })}
+            })
+          )}
+
+          {/* Bottom "Добавить треки" pill button */}
+          <div className="ym-pl-add-wrap">
+            <button
+              type="button"
+              className="ym-pl-add-pill"
+              onClick={() => setAddTracksOpen((v) => !v)}
+            >
+              {addTracksOpen ? 'Скрыть подбор треков' : 'Добавить треки'}
+            </button>
+          </div>
+
+          {addTracksOpen && (
+            <div className="panel-card" style={{ marginTop: 14 }}>
+              <div className="search-input-wrap" style={{ marginBottom: 10 }}>
+                <Search size={15} color="var(--text-muted)" />
+                <input
+                  className="search-input"
+                  placeholder="Найти трек или автора..."
+                  value={addSearch}
+                  onChange={(e) => setAddSearch(e.target.value)}
+                />
+              </div>
+              <div className="track-list">
+                {availableToAdd.slice(0, 15).map((t) => {
+                  const cUrl = loadCovers ? covers[t.hash] : undefined;
+                  return (
+                    <div key={t.hash} className="device-card" style={{ padding: '8px 10px' }}>
+                      <div className="row" style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          className="track-cover"
+                          style={{
+                            width: 40,
+                            height: 40,
+                            background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient,
+                          }}
+                        />
+                        <div className="track-info">
+                          <div className="track-title" style={{ fontSize: 13.5 }}>{t.title}</div>
+                          <div className="track-meta" style={{ fontSize: 11.5 }}>{t.artist}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '6px 10px', fontSize: 12 }}
+                        onClick={() => addTrackToPl(selected, t.hash)}
+                      >
+                        <Plus size={14} /> Добавить
+                      </button>
+                    </div>
+                  );
+                })}
+                {availableToAdd.length === 0 && (
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', textAlign: 'center', padding: 10 }}>
+                    Ничего не найдено
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Playlist options bottom sheet */}
+        {plMenuOpen && (
+          <div className="tas-backdrop" onClick={() => setPlMenuOpen(false)}>
+            <div className="tas-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="tas-handle" />
+              <div className="tas-list">
+                <button
+                  type="button"
+                  className="tas-row"
+                  onClick={() => {
+                    onPlayPlaylist(selected, true);
+                    setPlMenuOpen(false);
+                  }}
+                >
+                  <Shuffle size={20} />
+                  <span>Слушать вперемешку</span>
+                </button>
+                <button
+                  type="button"
+                  className="tas-row"
+                  onClick={() => {
+                    const next = !selected.isShared;
+                    patchPlaylist(selected.id, { isShared: next });
+                    onToast(next ? '👥 Плейлист стал общим' : '🔒 Плейлист снова личный');
+                    setPlMenuOpen(false);
+                  }}
+                >
+                  <Users size={20} />
+                  <span>{selected.isShared ? 'Сделать личным' : 'Сделать общим для друзей'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="tas-row"
+                  onClick={() => {
+                    setEditName(selected.name);
+                    setEditDesc(selected.description);
+                    setEditingMeta(true);
+                    setPlMenuOpen(false);
+                  }}
+                >
+                  <Edit3 size={20} />
+                  <span>Редактировать название и описание</span>
+                </button>
+                <button
+                  type="button"
+                  className="tas-row"
+                  onClick={() => {
+                    setPlMenuOpen(false);
+                    editCoverRef.current?.click();
+                  }}
+                >
+                  <ImageIcon size={20} />
+                  <span>Сменить обложку</span>
+                </button>
+                <button
+                  type="button"
+                  className="tas-row danger"
+                  onClick={() => handleDelete(selected)}
+                >
+                  <Trash2 size={20} />
+                  <span>Удалить плейлист</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
-
-        {/* Add Tracks to Playlist */}
-        <div className="panel-card">
-          <h3><Plus size={16} color="var(--accent)" /> Добавить треки в плейлист</h3>
-          <div className="search-input-wrap">
-            <Search size={15} color="var(--text-muted)" />
-            <input
-              className="search-input"
-              placeholder="Найти трек или автора..."
-              value={addSearch}
-              onChange={(e) => setAddSearch(e.target.value)}
-            />
-          </div>
-          <div className="track-list">
-            {availableToAdd.slice(0, 12).map((t) => {
-              const cUrl = loadCovers ? covers[t.hash] : undefined;
-              return (
-                <div key={t.hash} className="device-card" style={{ padding: '9px 12px' }}>
-                  <div className="row" style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      className="track-cover"
-                      style={{
-                        width: 38,
-                        height: 38,
-                        background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient,
-                      }}
-                    />
-                    <div className="track-info">
-                      <div className="track-title" style={{ fontSize: 13 }}>{t.title}</div>
-                      <div className="track-meta" style={{ fontSize: 11 }}>{t.artist}</div>
-                    </div>
-                  </div>
-                  <button
-                    className="btn-secondary"
-                    style={{ padding: '6px 12px', fontSize: 12 }}
-                    onClick={() => addTrackToPl(selected, t.hash)}
-                  >
-                    <Plus size={14} /> Добавить
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
       </div>
     );
   }
@@ -444,16 +604,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         accept="image/*"
         style={{ display: 'none' }}
         onChange={(e) => {
-          handlePickCover(e.target.files?.[0], (url) => setNewCover(url));
+          handlePickCover(e.target.files?.[0], (dataUrl) => setNewCover(dataUrl));
           e.target.value = '';
         }}
       />
 
       <div className="section-header">
-        <div>
-          <span className="editorial-tag">03 / PLAYLISTS</span>
-          <h2 style={{ marginTop: 4 }}>Плейлисты ({playlists.length})</h2>
-        </div>
+        <h2>Плейлисты ({playlists.length})</h2>
         <button
           className="btn-primary"
           onClick={() => {
@@ -464,33 +621,47 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             setCreating(!creating);
           }}
         >
-          <Plus size={16} /> Создать плейлист
+          <Plus size={15} /> Новый плейлист
         </button>
       </div>
 
       {creating && (
         <div className="panel-card" style={{ marginBottom: 18 }}>
-          <h3>Новый плейлист</h3>
-          <div className="grid-2">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <h3>Создать плейлист</h3>
+          <div className="row" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div
+              className="pl-detail-cover"
+              style={{
+                width: 96,
+                height: 96,
+                background: newCover ? `url(${newCover}) center/cover` : PL_GRADIENTS[0],
+              }}
+              onClick={() => createCoverRef.current?.click()}
+              title="Выбрать обложку"
+            >
+              {!newCover && <ImageIcon size={26} color="#fff" />}
+            </div>
+            <div style={{ flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input
                 className="input"
-                placeholder="Название плейлиста (например, Ночной кайф)"
+                placeholder="Название плейлиста (например: Ночной драйв)"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
-              <textarea
+              <input
                 className="input"
-                rows={2}
                 placeholder="Описание (необязательно)"
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
               />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <button className="btn-secondary" onClick={() => createCoverRef.current?.click()}>
-                <ImageIcon size={15} /> {newCover ? 'Обложка выбрана ✓' : 'Загрузить обложку (необязательно)'}
-              </button>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'rgba(255,255,255,0.78)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={newShared}
+                  onChange={(e) => setNewShared(e.target.checked)}
+                />
+                <span>Общий плейлист (друзья смогут добавлять свои треки)</span>
+              </label>
               <div className="row">
                 <button className="btn-primary" onClick={handleCreate}>
                   <Check size={15} /> Создать
@@ -505,43 +676,41 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       )}
 
       {playlists.length === 0 ? (
-        <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-          У тебя пока нет плейлистов. Нажми «Создать плейлист», чтобы собрать свою коллекцию!
+        <div className="panel-card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
+          <ListMusic size={34} style={{ marginBottom: 10, opacity: 0.5 }} />
+          <div>У тебя пока нет плейлистов. Создай первый!</div>
         </div>
       ) : (
-        <div className="media-grid">
-          {playlists.map((pl) => (
-            <TiltCard
-              key={pl.id}
-              enabled={enable3D}
-              className="media-tile"
-              onClick={() => setSelectedId(pl.id)}
-            >
-              <div
-                className="media-tile-cover"
-                style={{
-                  background:
-                    loadCovers && pl.coverDataUrl
-                      ? `url(${pl.coverDataUrl}) center/cover`
-                      : pl.coverGradient,
-                }}
-              >
-                {(!loadCovers || !pl.coverDataUrl) && <ListMusic size={36} color="rgba(255,255,255,0.85)" />}
-                <button
-                  className="tile-play-fab"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPlayPlaylist(pl, false);
-                  }}
-                  title="Слушать плейлист"
+        <div className="pl-grid">
+          {playlists.map((pl) => {
+            const firstCover = pl.trackHashes.map((h) => covers[h]).find(Boolean);
+            const cover = loadCovers ? pl.coverDataUrl || firstCover : undefined;
+            return (
+              <TiltCard key={pl.id} enabled={enable3D} className="pl-card" onClick={() => setSelectedId(pl.id)}>
+                <div
+                  className="pl-card-cover"
+                  style={{ background: cover ? `url(${cover}) center/cover` : pl.coverGradient }}
                 >
-                  <Play size={18} color="#fff" />
-                </button>
-              </div>
-              <div className="media-tile-title">{pl.name}</div>
-              <div className="media-tile-sub">{pl.trackHashes.length} трек.</div>
-            </TiltCard>
-          ))}
+                  {!cover && <ListMusic size={36} color="#fff" />}
+                  <button
+                    className="pl-card-play"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlayPlaylist(pl, false);
+                    }}
+                    title="Слушать плейлист"
+                  >
+                    <Play size={18} fill="#fff" color="#fff" style={{ marginLeft: 2 }} />
+                  </button>
+                </div>
+                <div className="pl-card-title">{pl.name}</div>
+                <div className="pl-card-meta">
+                  {pluralTracks(pl.trackHashes.length)}
+                  {pl.isShared ? ' • Общий' : ''}
+                </div>
+              </TiltCard>
+            );
+          })}
         </div>
       )}
     </div>

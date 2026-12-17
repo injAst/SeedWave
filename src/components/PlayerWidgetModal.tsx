@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ListMusic,
   ListPlus,
+  Plus,
   MoreVertical,
   FileText,
   Users,
@@ -70,6 +71,7 @@ interface PlayerWidgetModalProps {
   onPullFromDevice?: (peerId: string) => void;
   onRemoteDeviceCmd?: (peerId: string, cmd: 'toggle' | 'next' | 'prev') => void;
   onShareTrack?: (track: SwarmTrack) => void;
+  onAddToPlaylist?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   onStartTrackWave?: (track: SwarmTrack) => void;
   onClose: () => void;
@@ -158,6 +160,7 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   onPullFromDevice,
   onRemoteDeviceCmd,
   onShareTrack,
+  onAddToPlaylist,
   onCycleSleepTimer,
   onStartTrackWave,
   onClose,
@@ -1007,6 +1010,19 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                   >
                     <Share size={19} />
                     <span>Поделиться треком</span>
+                  </button>
+                )}
+                {onAddToPlaylist && (
+                  <button
+                    type="button"
+                    className="fs-sheet-row"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onAddToPlaylist(currentTrack);
+                    }}
+                  >
+                    <Plus size={19} />
+                    <span>Добавить в плейлист</span>
                   </button>
                 )}
                 {onOpenRooms && (

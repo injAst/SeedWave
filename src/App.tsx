@@ -56,6 +56,8 @@ import {
   ArrowUp,
   ArrowDown,
   MoreHorizontal,
+  MoreVertical,
+  Crown,
   FileText,
   SlidersHorizontal,
   Moon,
@@ -105,6 +107,7 @@ import {
 import { MyWaveView } from './components/MyWaveView';
 import { TiltCard } from './components/TiltCard';
 import { SeedWaveLogo } from './components/SeedWaveLogo';
+import { TrackActionSheet } from './components/TrackActionSheet';
 
 // Code-split secondary views & modals (faster boot on PC, Phone & Android TV)
 const PostcardModal = lazy(() => import('./components/PostcardModal').then((m) => ({ default: m.PostcardModal })));
@@ -223,7 +226,8 @@ export default function App() {
   const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
   const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
   const [navCollapsed, setNavCollapsed] = useState(false);
-  const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists'>('overview');
+  const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists' | 'offline' | 'dislikes'>('overview');
+  const [trackActionSheet, setTrackActionSheet] = useState<{ track: SwarmTrack; playlistContext?: Playlist | null } | null>(null);
   const [showAllCollectionArtists, setShowAllCollectionArtists] = useState(false);
   const [tvTrackCursor, setTvTrackCursor] = useState(0);
   const [lyricsOpen, setLyricsOpen] = useState(false);
@@ -1552,6 +1556,10 @@ export default function App() {
     }
     if (yearWrapOpen) {
       setYearWrapOpen(false);
+      return true;
+    }
+    if (trackActionSheet) {
+      setTrackActionSheet(null);
       return true;
     }
     if (authModalOpen) {
@@ -4169,6 +4177,16 @@ export default function App() {
     return tracks.filter((t) => engine.hasLocalTrack(t.hash));
   }, [tracks, telemetry.seededCount, isLocalPcServer]);
 
+  const localTrackHashes = useMemo(() => {
+    const set = new Set<string>();
+    const engine = engineRef.current;
+    if (!engine) return set;
+    for (const t of tracks) {
+      if (engine.hasLocalTrack(t.hash)) set.add(t.hash);
+    }
+    return set;
+  }, [tracks, telemetry.seededCount]);
+
   const effectiveSeededCount = isLocalPcServer
     ? Math.max(mySeededTracks.length, clusterStatus?.localTracksCount || 0)
     : telemetry.seededCount;
@@ -4292,6 +4310,13 @@ export default function App() {
               <Plus size={14} />
             </button>
           )}
+          <button
+            className="icon-btn"
+            title="Ещё (добавить в плейлист, поделиться...)"
+            onClick={() => setTrackActionSheet({ track: t })}
+          >
+            <MoreVertical size={15} />
+          </button>
         </div>
       </div>
     );
@@ -5844,6 +5869,7 @@ export default function App() {
             onOpenLyrics={() => setWaveLyricsInline((v) => !v)}
             onOpenCarMode={() => setCarModeOpen(true)}
             onShareTrack={handleShareTrack}
+            onAddToPlaylist={(tr) => setTrackActionSheet({ track: tr })}
             onCycleSleepTimer={cycleSleepTimer}
             sleepRemainingMin={sleepRemainingMin}
             sleepAtTrackEnd={sleepAtTrackEnd}
@@ -6084,106 +6110,297 @@ export default function App() {
             </div>
 
             {collectionView === 'overview' && (
-              <>
-                {/* 1. Мне нравится (compact 2-column grid like Yandex Music) */}
+              <div className="ym-col-overview">
+                {/* Orange Wave by Collection Banner (Screen 3) */}
+                <button
+                  type="button"
+                  className="ym-col-wave-banner"
+                  onClick={() => {
+                    setWaveCharacter('mix');
+                    setWaveSeedTrackHash(null);
+                    setIsWaveActive(true);
+                    setTab('wave');
+                    const pool = favoriteTracks.length > 0 ? favoriteTracks : tracks;
+                    if (pool.length > 0) {
+                      playTrack(pool[Math.floor(Math.random() * pool.length)], { keepWave: true });
+                    }
+                  }}
+                >
+                  <span className="ym-col-wave-sub">Моя волна по коллекции</span>
+                  <span className="ym-col-wave-main">
+                    <Play size={18} fill="#fff" color="#fff" /> Коллекция
+                  </span>
+                </button>
+
+                {/* 1. Мне нравится > (3-row horizontal snap columns like Yandex Music Screen 3) */}
                 {authUser && (
-                  <section className="collection-section">
-                    <div className="collection-sec-head">
-                      <button className="collection-sec-link" onClick={() => setCollectionView('likes')}>
-                        <span className="ym-fav-thumb" style={{ width: 32, height: 32, borderRadius: 10 }}>
-                          <Heart size={16} fill="#fff" color="#fff" />
+                  <section className="ym-col-sec">
+                    <button
+                      type="button"
+                      className="ym-col-sec-head"
+                      onClick={() => setCollectionView('likes')}
+                    >
+                      <span className="ym-col-heart-badge">
+                        <Heart size={24} fill="#fff" color="#fff" />
+                      </span>
+                      <span className="ym-col-sec-titles">
+                        <span className="ym-col-sec-title">
+                          Мне нравится <ChevronRight size={20} color="rgba(255,255,255,0.65)" />
                         </span>
-                        <span>
-                          <span className="collection-sec-title">Мне нравится</span>
-                          <span className="collection-sec-meta">{favoriteTracks.length} трек. • {favoriteTotalMin} мин</span>
+                        <span className="ym-col-sec-sub">
+                          {favoriteTracks.length} трек. • {favoriteTotalMin} мин
                         </span>
-                        <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
-                      </button>
-                      {favoriteTracks.length > 0 && (
-                        <div className="row" style={{ gap: 8 }}>
-                          <button
-                            className="btn-secondary"
-                            style={{ padding: '6px 12px', fontSize: 12 }}
-                            onClick={() => downloadTracksOffline(favoriteTracks, 'Мне нравится')}
-                            disabled={Boolean(offlineProgress)}
-                            title="Сохранить любимые треки в память для прослушивания без интернета"
-                          >
-                            <Download size={13} />{' '}
-                            {offlineProgress
-                              ? `${offlineProgress.done}/${offlineProgress.total}`
-                              : 'Офлайн'}
-                          </button>
-                          <button
-                            className="btn-secondary"
-                            style={{ padding: '6px 12px', fontSize: 12 }}
-                            onClick={() => {
-                              setActiveQueue(favoriteTracks);
-                              setShuffle(false);
-                              playTrack(favoriteTracks[0]);
-                            }}
-                          >
-                            <Play size={13} /> Слушать
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                      </span>
+                    </button>
 
                     {favoriteTracks.length === 0 ? (
                       <div className="collection-empty">
                         Нажимай ❤️ на понравившихся треках — они появятся здесь.
                       </div>
                     ) : (
-                      <div className="collection-likes-grid">
-                        {favoriteTracks.slice(0, 8).map((t) => {
-                          const isActive = currentTrack?.hash === t.hash;
-                          const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-                          return (
-                            <div
-                              key={t.hash}
-                              className={`collection-mini-track ${isActive ? 'active' : ''}`}
-                              onClick={() => {
-                                setActiveQueue(favoriteTracks);
-                                isActive ? togglePlay() : playTrack(t);
-                              }}
-                            >
-                              <div
-                                className="collection-mini-cover"
-                                style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
-                              >
-                                {isActive && isPlaying ? <Pause size={15} color="#fff" /> : <Play size={15} color="#fff" style={{ marginLeft: 1 }} />}
-                              </div>
-                              <div className="collection-mini-meta">
-                                <div className="collection-mini-title">{t.title}</div>
-                                <div className="collection-mini-artist">{t.artist}</div>
-                              </div>
-                              <button
-                                className="icon-btn btn-liked-icon"
-                                style={{ width: 30, height: 30 }}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleFavorite(t.hash);
-                                }}
-                                title="Убрать из любимого"
-                              >
-                                <Heart size={13} fill="currentColor" />
-                              </button>
-                              <span className="collection-mini-dur">{formatTime(t.duration)}</span>
-                            </div>
-                          );
-                        })}
+                      <div className="ym-col-cols-strip">
+                        {Array.from({ length: Math.ceil(Math.min(favoriteTracks.length, 15) / 3) }).map((_, colIdx) => (
+                          <div key={colIdx} className="ym-col-track-col">
+                            {favoriteTracks.slice(colIdx * 3, colIdx * 3 + 3).map((t) => {
+                              const isActive = currentTrack?.hash === t.hash;
+                              const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                              const isDl = localTrackHashes.has(t.hash);
+                              return (
+                                <div
+                                  key={t.hash}
+                                  className={`ym-col-track-row ${isActive ? 'active' : ''}`}
+                                  onClick={() => {
+                                    setActiveQueue(favoriteTracks);
+                                    isActive ? togglePlay() : playTrack(t);
+                                  }}
+                                >
+                                  <div
+                                    className="ym-col-track-cover"
+                                    style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                                  />
+                                  <div className="ym-col-track-meta">
+                                    <div className="ym-col-track-title">{t.title}</div>
+                                    <div className="ym-col-track-artist">{t.artist}</div>
+                                  </div>
+                                  {isDl && <Download size={14} color="#2ee6a8" style={{ flexShrink: 0 }} />}
+                                  <button
+                                    type="button"
+                                    className="ym-pl-more-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setTrackActionSheet({ track: t });
+                                    }}
+                                    aria-label="Меню трека"
+                                  >
+                                    <MoreVertical size={17} />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ))}
                       </div>
                     )}
                   </section>
                 )}
 
-                {/* 1.25 Умные подборки: Забытые хиты + Новые в библиотеке + Быстрое превью 25с */}
-                <section className="collection-section">
-                  <div className="collection-sec-head">
-                    <span className="collection-sec-title">Умные подборки</span>
+                {/* 2. Мой 2026 > (Screen 3 & 4 — opens YearWrapModal + horizontal 3-row columns of top tracks) */}
+                {(() => {
+                  const topTracks = Object.entries(listeningStats.trackSeconds)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 12)
+                    .map(([hash, sec]) => ({ track: trackByHash.get(hash), sec }))
+                    .filter((x): x is { track: SwarmTrack; sec: number } => Boolean(x.track));
+                  return (
+                    <section className="ym-col-sec">
+                      <button
+                        type="button"
+                        className="ym-col-sec-head"
+                        onClick={() => setYearWrapOpen(true)}
+                      >
+                        <span className="ym-col-2026-badge">
+                          <span>20</span>
+                          <span>26</span>
+                        </span>
+                        <span className="ym-col-sec-titles">
+                          <span className="ym-col-sec-title">
+                            Мой 2026 <ChevronRight size={20} color="rgba(255,255,255,0.65)" />
+                          </span>
+                          <span className="ym-col-sec-sub">Это всё — музыка вашего года</span>
+                        </span>
+                      </button>
+
+                      {topTracks.length > 0 && (
+                        <div className="ym-col-cols-strip">
+                          {Array.from({ length: Math.ceil(topTracks.length / 3) }).map((_, colIdx) => (
+                            <div key={colIdx} className="ym-col-track-col">
+                              {topTracks.slice(colIdx * 3, colIdx * 3 + 3).map(({ track: t }) => {
+                                const isActive = currentTrack?.hash === t.hash;
+                                const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
+                                const isDl = localTrackHashes.has(t.hash);
+                                return (
+                                  <div
+                                    key={t.hash}
+                                    className={`ym-col-track-row ${isActive ? 'active' : ''}`}
+                                    onClick={() => (isActive ? togglePlay() : playTrack(t))}
+                                  >
+                                    <div
+                                      className="ym-col-track-cover"
+                                      style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                                    />
+                                    <div className="ym-col-track-meta">
+                                      <div className="ym-col-track-title">{t.title}</div>
+                                      <div className="ym-col-track-artist">{t.artist}</div>
+                                    </div>
+                                    {isDl && <Download size={14} color="#2ee6a8" style={{ flexShrink: 0 }} />}
+                                    <button
+                                      type="button"
+                                      className="ym-pl-more-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setTrackActionSheet({ track: t });
+                                      }}
+                                      aria-label="Меню трека"
+                                    >
+                                      <MoreVertical size={17} />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
+
+                {/* 3. Любимые исполнители > (Screen 4 & 5 — big circular portraits + rank crown + listening time) */}
+                {(() => {
+                  const rankedArtists = [...likedArtists]
+                    .map((a) => ({
+                      artist: a,
+                      sec: listeningStats.artistSeconds[a.name] || 0,
+                    }))
+                    .sort((a, b) => b.sec - a.sec)
+                    .slice(0, 12);
+                  if (rankedArtists.length === 0) return null;
+                  return (
+                    <section className="ym-col-sec">
+                      <button
+                        type="button"
+                        className="ym-col-sec-head"
+                        onClick={() => setCollectionView('artists')}
+                      >
+                        <span className="ym-col-sec-title">
+                          Любимые исполнители <ChevronRight size={20} color="rgba(255,255,255,0.65)" />
+                        </span>
+                      </button>
+                      <div className="ym-col-artists-carousel">
+                        {rankedArtists.map(({ artist: a, sec }, idx) => {
+                          const aTrack = tracks.find(
+                            (tr) => tr.artistId === a.id || tr.artist.trim().toLowerCase() === a.name.trim().toLowerCase()
+                          );
+                          const aCover =
+                            a.avatarDataUrl ||
+                            a.wavePhotoUrl ||
+                            (aTrack && settings.loadCovers ? trackCovers[aTrack.hash] : undefined);
+                          return (
+                            <button
+                              key={a.id}
+                              type="button"
+                              className="ym-col-artist-card"
+                              onClick={() => {
+                                setSelectedArtistId(a.id);
+                                setCollectionView('artists');
+                              }}
+                            >
+                              <div
+                                className="ym-col-artist-circle"
+                                style={{
+                                  background: aCover
+                                    ? `url(${aCover}) center/cover`
+                                    : aTrack?.coverGradient || 'linear-gradient(135deg, #27272a, #18181b)',
+                                }}
+                              >
+                                {!aCover && <UserCircle2 size={46} color="rgba(255,255,255,0.45)" />}
+                              </div>
+                              <div className="ym-col-artist-rank">
+                                <span>{idx + 1}</span>
+                                {idx === 0 ? (
+                                  <Crown size={14} fill="#facc15" color="#facc15" />
+                                ) : (
+                                  <span style={{ opacity: 0.45 }}>—</span>
+                                )}
+                              </div>
+                              <div className="ym-col-artist-name">{a.name}</div>
+                              <div className="ym-col-artist-time">
+                                {sec > 0 ? formatDurationHuman(sec) : 'В любимом'}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })()}
+
+                {/* 4. Ещё у вас в Коллекции (2-column compact tile grid like Screens 4-5) */}
+                <section className="ym-col-sec">
+                  <div className="ym-col-sec-title" style={{ marginBottom: 14 }}>
+                    Ещё у вас в Коллекции
                   </div>
-                  <div className="smart-picks-grid">
+                  <div className="ym-col-more-grid">
                     <button
-                      className="smart-pick-card smart-pick-daily"
+                      type="button"
+                      className="ym-col-more-tile"
+                      onClick={() => setCollectionView('playlists')}
+                    >
+                      <span className="ym-col-more-thumb ym-col-thumb-pl">
+                        <ListMusic size={24} color="#fff" />
+                      </span>
+                      <span className="ym-col-more-text">
+                        <span className="ym-col-more-name">Плейлисты</span>
+                        <span className="ym-col-more-sub">
+                          {playlists[0]?.name || `${playlists.length} шт.`}
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="ym-col-more-tile"
+                      onClick={() => {
+                        setShowAllCollectionArtists(true);
+                        setCollectionView('artists');
+                      }}
+                    >
+                      <span className="ym-col-more-thumb">
+                        <UserCircle2 size={24} color="#fff" />
+                      </span>
+                      <span className="ym-col-more-text">
+                        <span className="ym-col-more-name">Исполнители</span>
+                        <span className="ym-col-more-sub">{artists.length} авт.</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="ym-col-more-tile"
+                      onClick={() => setCollectionView('offline')}
+                    >
+                      <span className="ym-col-more-thumb">
+                        <Download size={24} color="#2ee6a8" />
+                      </span>
+                      <span className="ym-col-more-text">
+                        <span className="ym-col-more-name">Скачанное</span>
+                        <span className="ym-col-more-sub">{localTrackHashes.size} трек.</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="ym-col-more-tile"
                       onClick={() => {
                         const { tracks: daily } = buildDailyPlaylist(
                           tracks,
@@ -6195,253 +6412,143 @@ export default function App() {
                         setActiveQueue(daily);
                         setShuffle(false);
                         playTrack(daily[0]);
-                        showToast(`☀️ Плейлист дня (${daily.length} трек., обновляется в 06:00)`);
+                        showToast(`☀️ Плейлист дня (${daily.length} трек.)`);
                       }}
                     >
-                      <Sparkles size={22} color="#f59e0b" />
-                      <div className="smart-pick-title">Плейлист дня</div>
-                      <div className="smart-pick-sub">25 треков • свежий каждый день в 06:00</div>
+                      <span className="ym-col-more-thumb">
+                        <Sparkles size={24} color="#f59e0b" />
+                      </span>
+                      <span className="ym-col-more-text">
+                        <span className="ym-col-more-name">Плейлист дня</span>
+                        <span className="ym-col-more-sub">Свежий в 06:00</span>
+                      </span>
                     </button>
 
                     <button
-                      className="smart-pick-card smart-pick-forgotten"
-                      onClick={() => {
-                        const pool = favoriteTracks.length > 0 ? favoriteTracks : tracks;
-                        const lastMap = listeningStats.lastPlayedAt || {};
-                        const forgotten = [...pool]
-                          .sort((a, b) => (lastMap[a.hash] || 0) - (lastMap[b.hash] || 0))
-                          .slice(0, 40);
-                        if (forgotten.length === 0) {
-                          showToast('Добавь треки в «Любимое», чтобы собрать Забытые хиты');
-                          return;
-                        }
-                        setActiveQueue(forgotten);
-                        setShuffle(false);
-                        playTrack(forgotten[0]);
-                        showToast(`🕰️ Забытые хиты (${forgotten.length} трек.)`);
-                      }}
+                      type="button"
+                      className="ym-col-more-tile"
+                      onClick={() => setTab('rooms')}
                     >
-                      <Clock size={22} color="#fbbf24" />
-                      <div className="smart-pick-title">Забытые хиты</div>
-                      <div className="smart-pick-sub">Любимое, что давно не играло</div>
+                      <span className="ym-col-more-thumb ym-col-thumb-blend">
+                        <Users size={24} color="#fff" />
+                      </span>
+                      <span className="ym-col-more-text">
+                        <span className="ym-col-more-name">Моя волна на двоих</span>
+                        <span className="ym-col-more-sub">Blend и комнаты</span>
+                      </span>
                     </button>
 
                     <button
-                      className="smart-pick-card smart-pick-fresh"
+                      type="button"
+                      className="ym-col-more-tile"
                       onClick={() => {
-                        const fresh = [...tracks].reverse().slice(0, 50);
-                        if (fresh.length === 0) return;
-                        setActiveQueue(fresh);
-                        setShuffle(false);
-                        playTrack(fresh[0]);
-                        showToast(`✨ Свежие в библиотеке (${fresh.length} трек.)`);
+                        setMultiArtistSearch('');
+                        setMultiArtistModalOpen(true);
                       }}
                     >
-                      <Sparkles size={22} color="#38bdf8" />
-                      <div className="smart-pick-title">Новые в библиотеке</div>
-                      <div className="smart-pick-sub">Последние загруженные треки</div>
-                    </button>
-
-                    <button
-                      className={`smart-pick-card smart-pick-preview ${previewMode ? 'active' : ''}`}
-                      onClick={() => {
-                        const next = !previewMode;
-                        setPreviewMode(next);
-                        showToast(
-                          next
-                            ? '⚡ Режим превью включён: по 25с с припева каждого трека'
-                            : '⚡ Режим превью выключен'
-                        );
-                      }}
-                    >
-                      <Zap size={22} color={previewMode ? '#ff6b2b' : '#c084fc'} />
-                      <div className="smart-pick-title">
-                        {previewMode ? 'Превью: ВКЛ (25с)' : 'Быстрое превью'}
-                      </div>
-                      <div className="smart-pick-sub">Слушать по 25с с припева</div>
+                      <span className="ym-col-more-thumb">
+                        <Shuffle size={24} color="#ff4d1a" />
+                      </span>
+                      <span className="ym-col-more-text">
+                        <span className="ym-col-more-name">Микс артистов</span>
+                        <span className="ym-col-more-sub">Собрать волну</span>
+                      </span>
                     </button>
                   </div>
                 </section>
 
-                {/* 1.5 Мои итоги 2026 (Always visible inside Collection -> Overview!) */}
-                {(() => {
-                  const topTracks = Object.entries(listeningStats.trackSeconds)
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([h, sec]) => ({ track: tracks.find((tr) => tr.hash === h), sec }))
-                    .filter((x): x is { track: SwarmTrack; sec: number } => Boolean(x.track))
-                    .slice(0, 4);
-                  const topArtists = Object.entries(listeningStats.artistSeconds)
-                    .sort((a, b) => b[1] - a[1])
-                    .slice(0, 5);
-                  return (
-                    <section className="collection-section stats-recap-card">
-                      <div className="collection-sec-head">
-                        <div className="row" style={{ gap: 10 }}>
-                          <span className="stats-year-badge">2026</span>
-                          <div>
-                            <span className="collection-sec-title">Мои итоги</span>
-                            <span className="collection-sec-meta">
-                              {listeningStats.totalSeconds > 0
-                                ? `Прослушано: ${formatDurationHuman(listeningStats.totalSeconds)}`
-                                : 'Статистика собирается автоматически во время прослушивания'}
-                            </span>
+                {/* 5. Ваши дизлайки > (Screen 5) */}
+                <button
+                  type="button"
+                  className="ym-col-dislikes-row"
+                  onClick={() => setCollectionView('dislikes')}
+                >
+                  <span>Ваши дизлайки</span>
+                  <ChevronRight size={20} color="rgba(255,255,255,0.6)" />
+                </button>
+              </div>
+            )}
+
+            {collectionView === 'offline' && (
+              <div>
+                <div className="section-header" style={{ marginBottom: 14 }}>
+                  <button className="btn-secondary" onClick={() => setCollectionView('overview')}>
+                    ← Коллекция
+                  </button>
+                  {favoriteTracks.length > 0 && (
+                    <button
+                      className="btn-primary"
+                      onClick={() => downloadTracksOffline(favoriteTracks, 'Мне нравится')}
+                      disabled={Boolean(offlineProgress)}
+                    >
+                      <Download size={14} />{' '}
+                      {offlineProgress
+                        ? `Скачивание ${offlineProgress.done}/${offlineProgress.total}`
+                        : 'Скачать все любимые'}
+                    </button>
+                  )}
+                </div>
+                <h3 style={{ marginBottom: 12 }}>Скачанное на устройство ({localTrackHashes.size})</h3>
+                {localTrackHashes.size === 0 ? (
+                  <div className="panel-card" style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    Пока нет скачанных треков. Нажми «Скачать» в плейлисте или меню трека.
+                  </div>
+                ) : (
+                  <div className="track-list">
+                    {tracks.filter((t) => localTrackHashes.has(t.hash)).slice(0, 120).map(renderTrackRow)}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {collectionView === 'dislikes' && (
+              <div>
+                <div className="section-header" style={{ marginBottom: 14 }}>
+                  <button className="btn-secondary" onClick={() => setCollectionView('overview')}>
+                    ← Коллекция
+                  </button>
+                </div>
+                <h3 style={{ marginBottom: 12 }}>Ваши дизлайки ({dislikedHashes.length})</h3>
+                {dislikedHashes.length === 0 ? (
+                  <div className="panel-card" style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    Список дизлайков пуст.
+                  </div>
+                ) : (
+                  <div className="track-list">
+                    {dislikedHashes
+                      .map((h) => trackByHash.get(h))
+                      .filter((x): x is SwarmTrack => Boolean(x))
+                      .map((t) => (
+                        <div key={t.hash} className="track-row" onClick={() => playTrack(t)}>
+                          <div
+                            className="track-cover"
+                            style={{
+                              background:
+                                settings.loadCovers && trackCovers[t.hash]
+                                  ? `url(${trackCovers[t.hash]}) center/cover`
+                                  : t.coverGradient,
+                            }}
+                          />
+                          <div className="track-info">
+                            <div className="track-title">{t.title}</div>
+                            <div className="track-meta">{t.artist}</div>
                           </div>
-                        </div>
-                      </div>
-
-                      {topTracks.length === 0 ? (
-                        <div className="collection-empty" style={{ padding: '12px 14px' }}>
-                          Послушай пару треков — здесь появятся твои главные треки и топ исполнителей года.
-                        </div>
-                      ) : (
-                        <div className="collection-likes-grid">
-                          {topTracks.map(({ track: t, sec }) => {
-                            const isActive = currentTrack?.hash === t.hash;
-                            const cUrl = settings.loadCovers ? trackCovers[t.hash] : undefined;
-                            return (
-                              <div
-                                key={t.hash}
-                                className={`collection-mini-track ${isActive ? 'active' : ''}`}
-                                onClick={() => (isActive ? togglePlay() : playTrack(t))}
-                              >
-                                <div
-                                  className="collection-mini-cover"
-                                  style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
-                                >
-                                  {isActive && isPlaying ? <Pause size={15} color="#fff" /> : <Play size={15} color="#fff" style={{ marginLeft: 1 }} />}
-                                </div>
-                                <div className="collection-mini-meta">
-                                  <div className="collection-mini-title">{t.title}</div>
-                                  <div className="collection-mini-artist">{t.artist}</div>
-                                </div>
-                                <span className="collection-mini-dur">{formatDurationHuman(sec)}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {topArtists.length > 0 && (
-                        <div className="stats-top-artists">
-                          {topArtists.map(([name, sec], idx) => (
-                            <div key={name} className="stats-artist-pill">
-                              <span className="stats-rank">#{idx + 1}</span>
-                              <span className="stats-artist-name">{name}</span>
-                              <span className="stats-artist-time">{formatDurationHuman(sec)}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })()}
-
-                {/* 2. Исполнители (only artists whose tracks you liked!) */}
-                {likedArtists.length > 0 && (
-                  <section className="collection-section">
-                    <div className="collection-sec-head">
-                      <button className="collection-sec-link" onClick={() => setCollectionView('artists')}>
-                        <span className="collection-sec-title">Исполнители</span>
-                        <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
-                      </button>
-                      <button
-                        className="btn-secondary"
-                        style={{ padding: '6px 12px', fontSize: 12 }}
-                        onClick={() => {
-                          setMultiArtistSearch('');
-                          setMultiArtistModalOpen(true);
-                        }}
-                      >
-                        <Shuffle size={13} /> Собрать волну из артистов
-                      </button>
-                    </div>
-                    <div className="collection-artists-strip">
-                      {likedArtists.slice(0, 12).map((a) => {
-                        const aTrack = tracks.find(
-                          (tr) => tr.artistId === a.id || tr.artist.trim().toLowerCase() === a.name.trim().toLowerCase()
-                        );
-                        const aCover =
-                          a.avatarDataUrl || (aTrack && settings.loadCovers ? trackCovers[aTrack.hash] : undefined);
-                        const aCount = tracks.filter(
-                          (tr) => tr.artistId === a.id || tr.artist.trim().toLowerCase() === a.name.trim().toLowerCase()
-                        ).length;
-                        return (
                           <button
-                            key={a.id}
-                            className="collection-artist-tile"
-                            onClick={() => {
-                              setSelectedArtistId(a.id);
-                              setCollectionView('artists');
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDislikeTrack(t.hash);
                             }}
                           >
-                            <div
-                              className="collection-artist-avatar"
-                              style={{
-                                background: aCover
-                                  ? `url(${aCover}) center/cover`
-                                  : aTrack?.coverGradient || 'linear-gradient(135deg, #27272a, #18181b)',
-                              }}
-                            >
-                              {!aCover && <UserCircle2 size={36} color="rgba(255,255,255,0.45)" />}
-                            </div>
-                            <div className="collection-artist-name">{a.name}</div>
-                            <div className="collection-artist-sub">{aCount} трек.</div>
+                            Убрать дизлайк
                           </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
-                {/* 3. Мои плейлисты (square cards + "+ Новый плейлист" like Yandex Music) */}
-                {authUser && (
-                  <section className="collection-section">
-                    <div className="collection-sec-head">
-                      <button className="collection-sec-link" onClick={() => setCollectionView('playlists')}>
-                        <span className="collection-sec-title">Мои плейлисты</span>
-                        <ChevronRight size={18} color="rgba(255,255,255,0.45)" />
-                      </button>
-                    </div>
-                    <div className="collection-playlists-strip">
-                      <button
-                        className="collection-pl-card collection-pl-new"
-                        onClick={() => setCollectionView('playlists')}
-                      >
-                        <div className="collection-pl-cover collection-pl-plus">
-                          <Plus size={32} color="rgba(255,255,255,0.62)" />
                         </div>
-                        <div className="collection-pl-name">Новый плейлист</div>
-                      </button>
-                      {playlists.map((pl) => {
-                        const firstHash = pl.trackHashes[0];
-                        const firstTrack = firstHash ? tracks.find((tr) => tr.hash === firstHash) : null;
-                        const plCover =
-                          pl.coverDataUrl || (firstTrack && settings.loadCovers ? trackCovers[firstTrack.hash] : undefined);
-                        return (
-                          <button
-                            key={pl.id}
-                            className="collection-pl-card"
-                            onClick={() => setCollectionView('playlists')}
-                          >
-                            <div
-                              className="collection-pl-cover"
-                              style={{
-                                background: plCover
-                                  ? `url(${plCover}) center/cover`
-                                  : firstTrack?.coverGradient || 'linear-gradient(135deg, #312e81, #1e1b4b)',
-                              }}
-                            >
-                              {!plCover && <ListMusic size={34} color="rgba(255,255,255,0.6)" />}
-                            </div>
-                            <div className="collection-pl-name">{pl.name}</div>
-                            <div className="collection-pl-sub">{pl.trackHashes.length} трек.</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
+                      ))}
+                  </div>
                 )}
-              </>
+              </div>
             )}
 
             {collectionView === 'likes' && (
@@ -6532,6 +6639,8 @@ export default function App() {
                 enable3D={settings.enable3DAnimations}
                 spaceKey={engineRef.current?.accountKey || 'my-space'}
                 authToken={authToken}
+                ownerName={authUser?.displayName || authUser?.username}
+                localTrackHashes={localTrackHashes}
                 onRequireAuth={(reason) => requireAuth(reason)}
                 onPlayPlaylist={handlePlayPlaylist}
                 onPlayTrack={(t) => playTrack(t)}
@@ -6541,6 +6650,16 @@ export default function App() {
                     .filter((x): x is SwarmTrack => Boolean(x));
                   downloadTracksOffline(list, `Плейлист «${pl.name}»`);
                 }}
+                onStartWaveByPlaylist={(pl) => {
+                  const first = pl.trackHashes.map((h) => trackByHash.get(h)).find(Boolean);
+                  if (!first) return;
+                  setWaveCharacter('mix');
+                  setIsWaveActive(true);
+                  setTab('wave');
+                  playTrack(first, { keepWave: true });
+                  showToast(`🌊 Моя волна по плейлисту «${pl.name}»`);
+                }}
+                onOpenTrackSheet={(t, pl) => setTrackActionSheet({ track: t, playlistContext: pl })}
                 onToast={showToast}
               />
             )}
@@ -6602,9 +6721,27 @@ export default function App() {
             enable3D={settings.enable3DAnimations}
             spaceKey={engineRef.current?.accountKey || 'my-space'}
             authToken={authToken}
+            ownerName={authUser?.displayName || authUser?.username}
+            localTrackHashes={localTrackHashes}
             onRequireAuth={(reason) => requireAuth(reason)}
             onPlayPlaylist={handlePlayPlaylist}
             onPlayTrack={(t) => playTrack(t)}
+            onDownloadPlaylistOffline={(pl) => {
+              const list = pl.trackHashes
+                .map((h) => trackByHash.get(h))
+                .filter((x): x is SwarmTrack => Boolean(x));
+              downloadTracksOffline(list, `Плейлист «${pl.name}»`);
+            }}
+            onStartWaveByPlaylist={(pl) => {
+              const first = pl.trackHashes.map((h) => trackByHash.get(h)).find(Boolean);
+              if (!first) return;
+              setWaveCharacter('mix');
+              setIsWaveActive(true);
+              setTab('wave');
+              playTrack(first, { keepWave: true });
+              showToast(`🌊 Моя волна по плейлисту «${pl.name}»`);
+            }}
+            onOpenTrackSheet={(t, pl) => setTrackActionSheet({ track: t, playlistContext: pl })}
             onToast={showToast}
           />
         )}
@@ -9979,6 +10116,17 @@ export default function App() {
                           type="button"
                           className="fs-more-item"
                           onClick={() => {
+                            setPcMoreOpen(false);
+                            if (currentTrack) setTrackActionSheet({ track: currentTrack });
+                          }}
+                        >
+                          <Plus size={15} />
+                          <span>Добавить в плейлист</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fs-more-item"
+                          onClick={() => {
                             cycleSleepTimer();
                           }}
                         >
@@ -10995,6 +11143,7 @@ export default function App() {
           onPullFromDevice={(peerId) => engineRef.current?.pullFromDevice(peerId)}
           onRemoteDeviceCmd={(peerId, cmd) => engineRef.current?.sendRemoteCmd(peerId, cmd)}
           onShareTrack={handleShareTrack}
+          onAddToPlaylist={(tr) => setTrackActionSheet({ track: tr })}
           onCycleSleepTimer={cycleSleepTimer}
           onStartTrackWave={(tr) => {
             setActiveArtistWaveId(null);
@@ -11383,6 +11532,17 @@ export default function App() {
             type="button"
             className="fs-more-item"
             onClick={() => {
+              setTrackActionSheet({ track: trackCtxMenu.track });
+              setTrackCtxMenu(null);
+            }}
+          >
+            <Plus size={15} />
+            <span>Добавить в плейлист…</span>
+          </button>
+          <button
+            type="button"
+            className="fs-more-item"
+            onClick={() => {
               handleShareTrack(trackCtxMenu.track);
               setTrackCtxMenu(null);
             }}
@@ -11391,6 +11551,75 @@ export default function App() {
             <span>Поделиться ссылкой</span>
           </button>
         </div>
+      )}
+
+      {/* UNIFIED TRACK ACTION BOTTOM SHEET (Screen 6 + Add to Playlist) */}
+      {trackActionSheet && (
+        <TrackActionSheet
+          track={trackActionSheet.track}
+          coverUrl={settings.loadCovers ? trackCovers[trackActionSheet.track.hash] : undefined}
+          artist={artistLookup.byId.get(trackActionSheet.track.artistId || '') || artistLookup.byName.get(trackActionSheet.track.artist.trim().toLowerCase())}
+          isLiked={favoriteHashes.has(trackActionSheet.track.hash)}
+          isDisliked={dislikedSet.has(trackActionSheet.track.hash)}
+          isDownloaded={localTrackHashes.has(trackActionSheet.track.hash)}
+          playlists={playlists}
+          authToken={authToken}
+          spaceKey={engineRef.current?.accountKey || 'my-space'}
+          playlistContext={trackActionSheet.playlistContext}
+          onClose={() => setTrackActionSheet(null)}
+          onToggleLike={() => handleToggleFavorite(trackActionSheet.track.hash)}
+          onToggleDislike={() => handleDislikeTrack(trackActionSheet.track.hash)}
+          onDownloadOffline={() => downloadTracksOffline([trackActionSheet.track], trackActionSheet.track.title)}
+          onShare={() => handleShareTrack(trackActionSheet.track)}
+          onPlayNext={() => queuePlayNext(trackActionSheet.track)}
+          onShowLyrics={() => {
+            if (currentTrack?.hash !== trackActionSheet.track.hash) {
+              playTrack(trackActionSheet.track);
+            }
+            if (isMobileDevice) {
+              setPlayerOpen(true);
+            } else {
+              setLyricsOpen(true);
+            }
+          }}
+          onOpenHandoff={() => {
+            if (isMobileDevice) {
+              setPlayerOpen(true);
+            } else {
+              setPcHandoffOpen(true);
+            }
+          }}
+          onStartWaveByTrack={() => {
+            const tr = trackActionSheet.track;
+            setWaveSeedTrackHash(tr.hash);
+            setIsWaveActive(true);
+            setTab('wave');
+            playTrack(tr, { keepWave: true });
+            showToast(`🌊 Моя волна по треку «${tr.title}»`);
+          }}
+          onOpenArtist={(art) => {
+            setSelectedArtistId(art.id);
+            setTab('favorites');
+            setCollectionView('artists');
+          }}
+          onRemoveFromPlaylist={async (pl, hash) => {
+            if (!authToken) {
+              requireAuth('Войди в аккаунт, чтобы редактировать плейлисты');
+              return;
+            }
+            await fetch(`/api/playlists/${encodeURIComponent(pl.id)}`, {
+              method: 'PATCH',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${authToken}`,
+              },
+              body: JSON.stringify({ trackHashes: pl.trackHashes.filter((h) => h !== hash) }),
+            });
+            showToast(`Трек удалён из «${pl.name}»`);
+          }}
+          onRequireAuth={(reason) => requireAuth(reason)}
+          onToast={showToast}
+        />
       )}
 
       {/* MUSICAL POSTCARD MODAL */}

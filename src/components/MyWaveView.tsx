@@ -17,6 +17,7 @@ import {
   Play,
   Radio,
   Share2,
+  Plus,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -87,6 +88,7 @@ interface MyWaveViewProps {
   onOpenLyrics?: () => void;
   onOpenCarMode?: () => void;
   onShareTrack?: (track: SwarmTrack) => void;
+  onAddToPlaylist?: (track: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   sleepRemainingMin?: number | null;
   sleepAtTrackEnd?: boolean;
@@ -178,6 +180,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
   onOpenLyrics,
   onOpenCarMode,
   onShareTrack,
+  onAddToPlaylist,
   onCycleSleepTimer,
   sleepRemainingMin = null,
   sleepAtTrackEnd = false,
@@ -1452,6 +1455,19 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                 >
                   <Share2 size={19} />
                   <span>Поделиться треком</span>
+                </button>
+              )}
+              {canRate && onAddToPlaylist && currentTrack && (
+                <button
+                  type="button"
+                  className="fs-sheet-row"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onAddToPlaylist(currentTrack);
+                  }}
+                >
+                  <Plus size={19} />
+                  <span>Добавить в плейлист</span>
                 </button>
               )}
               {canRate && onOpenRooms && (
