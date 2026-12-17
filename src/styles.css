@@ -9719,25 +9719,31 @@ body.tv-mode .glass-card {
 
 @keyframes ymHeartFloat {
   0%, 100% {
-    transform: translateX(-50%) translateY(0px) rotate(-14deg) scale(1);
+    transform: translateY(0px) rotate(-14deg) scale(1);
   }
   50% {
-    transform: translateX(-50%) translateY(-8px) rotate(-10.5deg) scale(1.045);
+    transform: translateY(-8px) rotate(-10.5deg) scale(1.045);
   }
 }
 
-.ym-likes-heart-art {
+.ym-likes-heart-wrap {
   position: absolute;
-  top: -8px;
-  left: 50%;
-  transform: translateX(-50%) rotate(-14deg);
-  width: clamp(250px, 72vw, 350px);
-  height: auto;
+  top: -14px;
+  left: 0;
+  right: 0;
+  height: clamp(240px, 64vw, 310px);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
   pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 36%, rgba(0, 0, 0, 0.45) 64%, transparent 86%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 36%, rgba(0, 0, 0, 0.45) 64%, transparent 86%);
+}
+
+.ym-likes-heart-art {
+  width: clamp(270px, 76vw, 370px);
+  height: auto;
   opacity: 0.94;
-  filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.45));
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 52%, rgba(0, 0, 0, 0.42) 78%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 0%, #000 52%, rgba(0, 0, 0, 0.42) 78%, transparent 100%);
   animation: ymHeartFloat 5.5s ease-in-out infinite;
   will-change: transform;
 }

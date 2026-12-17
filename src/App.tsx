@@ -6731,35 +6731,36 @@ export default function App() {
                     style={likesSearchOpen ? { paddingBottom: 8, background: 'transparent' } : undefined}
                   >
                     {!likesSearchOpen && (
-                      <svg
-                        className="ym-likes-heart-art"
-                        viewBox="0 0 240 220"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <defs>
-                          <radialGradient id="swHeartGrad" cx="62%" cy="32%" r="72%">
-                            <stop offset="0%" stopColor="#ffd1c4" />
-                            <stop offset="32%" stopColor="#ff7b54" />
-                            <stop offset="68%" stopColor="#dc2626" />
-                            <stop offset="100%" stopColor="#5c0a0a" />
-                          </radialGradient>
-                          <linearGradient id="swHeartRim" x1="0%" y1="0%" x2="100%" y2="100%">
-                            <stop offset="0%" stopColor="#880e16" />
-                            <stop offset="100%" stopColor="#ff9b7a" />
-                          </linearGradient>
-                        </defs>
-                        <path
-                          d="M120 202 C120 202 22 142 22 72 C22 36 50 12 82 12 C102 12 114 24 120 36 C126 24 138 12 158 12 C190 12 218 36 218 72 C218 142 120 202 120 202 Z"
-                          fill="url(#swHeartRim)"
-                          transform="translate(-12, 4)"
-                          opacity="0.72"
-                        />
-                        <path
-                          d="M120 202 C120 202 22 142 22 72 C22 36 50 12 82 12 C102 12 114 24 120 36 C126 24 138 12 158 12 C190 12 218 36 218 72 C218 142 120 202 120 202 Z"
-                          fill="url(#swHeartGrad)"
-                        />
-                      </svg>
+                      <div className="ym-likes-heart-wrap" aria-hidden="true">
+                        <svg
+                          className="ym-likes-heart-art"
+                          viewBox="-24 -16 288 256"
+                          fill="none"
+                        >
+                          <defs>
+                            <radialGradient id="swHeartGrad" cx="62%" cy="32%" r="72%">
+                              <stop offset="0%" stopColor="#ffd1c4" />
+                              <stop offset="32%" stopColor="#ff7b54" />
+                              <stop offset="68%" stopColor="#dc2626" />
+                              <stop offset="100%" stopColor="#5c0a0a" />
+                            </radialGradient>
+                            <linearGradient id="swHeartRim" x1="0%" y1="0%" x2="100%" y2="100%">
+                              <stop offset="0%" stopColor="#880e16" />
+                              <stop offset="100%" stopColor="#ff9b7a" />
+                            </linearGradient>
+                          </defs>
+                          <path
+                            d="M120 202 C120 202 22 142 22 72 C22 36 50 12 82 12 C102 12 114 24 120 36 C126 24 138 12 158 12 C190 12 218 36 218 72 C218 142 120 202 120 202 Z"
+                            fill="url(#swHeartRim)"
+                            transform="translate(-12, 4)"
+                            opacity="0.72"
+                          />
+                          <path
+                            d="M120 202 C120 202 22 142 22 72 C22 36 50 12 82 12 C102 12 114 24 120 36 C126 24 138 12 158 12 C190 12 218 36 218 72 C218 142 120 202 120 202 Z"
+                            fill="url(#swHeartGrad)"
+                          />
+                        </svg>
+                      </div>
                     )}
 
                     <div className="ym-pl-topbar">
