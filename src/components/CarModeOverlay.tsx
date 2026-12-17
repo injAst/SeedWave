@@ -64,7 +64,7 @@ export const CarModeOverlay: React.FC<CarModeOverlayProps> = ({
       {canRate && track && (
         <div className="car-mode-rate">
           <button className="car-rate-btn" onClick={onDislike}>
-            <HeartOff size={28} fill={isDisliked ? '#ff4d1a' : 'none'} color={isDisliked ? '#ff4d1a' : 'currentColor'} />
+            <HeartOff size={28} fill={isDisliked ? '#ff4d6d' : 'none'} color={isDisliked ? '#ff4d6d' : 'currentColor'} />
             <span>{isDisliked ? 'Убрать дизлайк' : 'Не моё'}</span>
           </button>
           <button className={`car-rate-btn ${isLiked ? 'liked' : ''}`} onClick={onToggleLike}>

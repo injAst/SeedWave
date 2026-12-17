@@ -800,8 +800,8 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               >
                 <HeartOff
                   size={22}
-                  fill={isDisliked ? '#ff4d1a' : 'none'}
-                  color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                  fill={isDisliked ? '#ff4d6d' : 'none'}
+                  color={isDisliked ? '#ff4d6d' : 'currentColor'}
                 />
               </button>
               <button
@@ -1076,8 +1076,8 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                   >
                     <HeartOff
                       size={19}
-                      fill={isDisliked ? '#ff4d1a' : 'none'}
-                      color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                      fill={isDisliked ? '#ff4d6d' : 'none'}
+                      color={isDisliked ? '#ff4d6d' : 'currentColor'}
                     />
                     <span>{isDisliked ? 'Убрать дизлайк' : 'Не нравится'}</span>
                   </button>

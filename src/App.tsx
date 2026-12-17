@@ -5533,8 +5533,8 @@ export default function App() {
                           >
                             <HeartOff
                               size={19}
-                              fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'none'}
-                              color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'currentColor'}
+                              fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'none'}
+                              color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'currentColor'}
                             />
                           </button>
                         )}
@@ -6641,7 +6641,7 @@ export default function App() {
                               handleDislikeTrack(t.hash);
                             }}
                           >
-                            <HeartOff size={20} fill="#ff4d1a" color="#ff4d1a" />
+                            <HeartOff size={20} fill="#ff4d6d" color="#ff4d6d" />
                           </button>
                         </div>
                       ))}
@@ -10577,8 +10577,8 @@ export default function App() {
             >
               <HeartOff
                 size={18}
-                fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'none'}
-                color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'currentColor'}
+                fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'none'}
+                color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'currentColor'}
               />
             </button>
             <button
@@ -10837,8 +10837,8 @@ export default function App() {
                 >
                   <HeartOff
                     size={18}
-                    fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'none'}
-                    color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d1a' : 'currentColor'}
+                    fill={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'none'}
+                    color={currentTrack && dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'currentColor'}
                   />
                 </button>
                 <button

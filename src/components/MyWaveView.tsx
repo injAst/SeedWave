@@ -1162,8 +1162,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                     >
                       <HeartOff
                         size={16}
-                        fill={isDisliked ? '#ff4d1a' : 'none'}
-                        color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                        fill={isDisliked ? '#ff4d6d' : 'none'}
+                        color={isDisliked ? '#ff4d6d' : 'currentColor'}
                       />
                     </button>
                   ) : null}
@@ -1577,8 +1577,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                   >
                     <HeartOff
                       size={19}
-                      fill={isDisliked ? '#ff4d1a' : 'none'}
-                      color={isDisliked ? '#ff4d1a' : 'currentColor'}
+                      fill={isDisliked ? '#ff4d6d' : 'none'}
+                      color={isDisliked ? '#ff4d6d' : 'currentColor'}
                     />
                     <span>{isDisliked ? 'Убрать дизлайк' : 'Не нравится'}</span>
                   </button>

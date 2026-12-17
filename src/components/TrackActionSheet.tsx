@@ -277,7 +277,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
             }}
           >
             <span className={`tas-quick-circle ${isDisliked ? 'active' : ''}`}>
-              <HeartOff size={22} fill={isDisliked ? '#ff4d1a' : 'none'} color={isDisliked ? '#ff4d1a' : '#fff'} />
+              <HeartOff size={22} fill={isDisliked ? '#ff4d6d' : 'none'} color={isDisliked ? '#ff4d6d' : '#fff'} />
             </span>
             <span>Не нравится</span>
           </button>
