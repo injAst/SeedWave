@@ -36,7 +36,9 @@ interface TrackActionSheetProps {
   onShowLyrics: () => void;
   onOpenHandoff: () => void;
   onStartWaveByTrack: () => void;
+  onOpenTrackPlaylist?: (track: SwarmTrack) => void;
   onOpenArtist?: (artist: Artist) => void;
+  onOpenArtistByName?: (artistName: string) => void;
   onRemoveFromPlaylist?: (pl: Playlist, trackHash: string) => void;
   onRequireAuth: (reason: string) => void;
   onToast: (msg: string) => void;
@@ -69,7 +71,9 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
   onShowLyrics,
   onOpenHandoff,
   onStartWaveByTrack,
+  onOpenTrackPlaylist,
   onOpenArtist,
+  onOpenArtistByName,
   onRemoveFromPlaylist,
   onRequireAuth,
   onToast,
@@ -173,8 +177,17 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
       >
         <div className="tas-handle" />
 
-        {/* Track header */}
-        <div className="tas-header">
+        {/* Track header — click opens the track's album/playlist */}
+        <div
+          className="tas-header"
+          style={onOpenTrackPlaylist ? { cursor: 'pointer' } : undefined}
+          onClick={() => {
+            if (onOpenTrackPlaylist) {
+              onOpenTrackPlaylist(track);
+              onClose();
+            }
+          }}
+        >
           <div
             className="tas-cover"
             style={{ background: coverUrl ? `url(${coverUrl}) center/cover` : track.coverGradient }}
@@ -183,22 +196,14 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
             <div className="tas-title">{track.title}</div>
             <div className="tas-dur">{formatDur(track.duration)}</div>
           </div>
-          {artist && onOpenArtist && (
-            <button
-              type="button"
-              className="tas-chev-btn"
-              onClick={() => {
-                onOpenArtist(artist);
-                onClose();
-              }}
-              aria-label="Перейти к исполнителю"
-            >
+          {onOpenTrackPlaylist && (
+            <span className="tas-chev-btn" aria-label="Открыть плейлист/альбом">
               <ChevronRight size={20} />
-            </button>
+            </span>
           )}
         </div>
 
-        {/* Artist chips */}
+        {/* Artist chips — click opens the artist's page */}
         <div className="tas-artists-row">
           {artistNames.map((name, idx) => (
             <button
@@ -206,7 +211,10 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
               type="button"
               className="tas-artist-pill"
               onClick={() => {
-                if (artist && onOpenArtist) {
+                if (onOpenArtistByName) {
+                  onOpenArtistByName(name);
+                  onClose();
+                } else if (artist && onOpenArtist) {
                   onOpenArtist(artist);
                   onClose();
                 }

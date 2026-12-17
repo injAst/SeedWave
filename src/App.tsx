@@ -227,6 +227,7 @@ export default function App() {
   const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists' | 'offline' | 'dislikes'>('overview');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [likesSearchOpen, setLikesSearchOpen] = useState(false);
   const [likesSearch, setLikesSearch] = useState('');
   const [trackActionSheet, setTrackActionSheet] = useState<{ track: SwarmTrack; playlistContext?: Playlist | null } | null>(null);
@@ -7028,6 +7029,8 @@ export default function App() {
                 ownerName={authUser?.displayName || authUser?.username}
                 favoritesCount={favoriteTracks.length}
                 downloadedHashes={downloadedHashes}
+                externalSelectedId={selectedPlaylistId}
+                onSelectPlaylistId={setSelectedPlaylistId}
                 onBack={() => setCollectionView('overview')}
                 onOpenLikes={() => setCollectionView('likes')}
                 onRequireAuth={(reason) => requireAuth(reason)}
@@ -7121,6 +7124,8 @@ export default function App() {
             ownerName={authUser?.displayName || authUser?.username}
             favoritesCount={favoriteTracks.length}
             downloadedHashes={downloadedHashes}
+            externalSelectedId={selectedPlaylistId}
+            onSelectPlaylistId={setSelectedPlaylistId}
             onOpenLikes={() => {
               setTab('favorites');
               setCollectionView('likes');
@@ -12180,10 +12185,55 @@ export default function App() {
             playTrack(tr, { keepWave: true });
             showToast(`🌊 Моя волна по треку «${tr.title}»`);
           }}
+          onOpenTrackPlaylist={(tr) => {
+            const targetPl =
+              trackActionSheet.playlistContext ||
+              playlists.find((p) => p.artistId && p.trackHashes.includes(tr.hash)) ||
+              playlists.find((p) => p.trackHashes.includes(tr.hash)) ||
+              null;
+            if (targetPl) {
+              setPcCinemaMode(false);
+              setPlayerOpen(false);
+              setSelectedPlaylistId(targetPl.id);
+              setTab('favorites');
+              setCollectionView('playlists');
+            } else {
+              const art =
+                artistLookup.byId.get(tr.artistId || '') ||
+                artistLookup.byName.get(tr.artist.trim().toLowerCase());
+              if (art) {
+                setPcCinemaMode(false);
+                setPlayerOpen(false);
+                setSelectedArtistId(art.id);
+                setTab('favorites');
+                setCollectionView('artists');
+              } else {
+                showToast('Этот трек пока не состоит ни в одном плейлисте');
+              }
+            }
+          }}
           onOpenArtist={(art) => {
+            setPcCinemaMode(false);
+            setPlayerOpen(false);
             setSelectedArtistId(art.id);
             setTab('favorites');
             setCollectionView('artists');
+          }}
+          onOpenArtistByName={(artistName) => {
+            const lower = artistName.trim().toLowerCase();
+            const found =
+              artistLookup.byName.get(lower) ||
+              artists.find((a) => a.name.trim().toLowerCase() === lower) ||
+              artistLookup.byId.get(trackActionSheet.track.artistId || '');
+            if (found) {
+              setPcCinemaMode(false);
+              setPlayerOpen(false);
+              setSelectedArtistId(found.id);
+              setTab('favorites');
+              setCollectionView('artists');
+            } else {
+              showToast(`Страница автора «${artistName}» не найдена`);
+            }
           }}
           onRemoveFromPlaylist={async (pl, hash) => {
             if (!authToken) {

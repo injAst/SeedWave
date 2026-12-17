@@ -32,6 +32,8 @@ interface PlaylistsViewProps {
   ownerName?: string;
   favoritesCount?: number;
   downloadedHashes?: Set<string>;
+  externalSelectedId?: string | null;
+  onSelectPlaylistId?: (id: string | null) => void;
   onBack?: () => void;
   onOpenLikes?: () => void;
   onRequireAuth: (reason: string) => void;
@@ -68,6 +70,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   ownerName,
   favoritesCount = 0,
   downloadedHashes,
+  externalSelectedId,
+  onSelectPlaylistId,
   onBack,
   onOpenLikes,
   onRequireAuth,
@@ -78,7 +82,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   onOpenTrackSheet,
   onToast,
 }) => {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
+  const selectedId = externalSelectedId !== undefined ? externalSelectedId : internalSelectedId;
+  const setSelectedId = (id: string | null) => {
+    setInternalSelectedId(id);
+    if (onSelectPlaylistId) onSelectPlaylistId(id);
+  };
   const [listTab, setListTab] = useState<'custom' | 'albums'>('custom');
   const [listSearchOpen, setListSearchOpen] = useState(false);
   const [listSearch, setListSearch] = useState('');
