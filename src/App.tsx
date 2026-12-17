@@ -336,6 +336,10 @@ export default function App() {
   const [pcSoundOpen, setPcSoundOpen] = useState(false);
   const [pcHandoffOpen, setPcHandoffOpen] = useState(false);
   const [yearWrapOpen, setYearWrapOpen] = useState(false);
+  const [edgeBackPx, setEdgeBackPx] = useState(0);
+  const tabHistoryRef = useRef<TabId[]>([]);
+  const prevTabRef = useRef<TabId>('wave');
+  const isPoppingTabRef = useRef(false);
   const pcBarScrubRef = useRef(false);
   const pcVolTimerRef = useRef<number | null>(null);
   const [prevVol, setPrevVol] = useState(0.85);
@@ -1510,6 +1514,157 @@ export default function App() {
   );
 
   // Cursor glow tracking on desktop when 3D animations enabled
+  // Track tab navigation stack for iPhone-style back gesture & Android system Back
+  useEffect(() => {
+    const prev = prevTabRef.current;
+    if (prev !== tab) {
+      if (!isPoppingTabRef.current) {
+        const stack = tabHistoryRef.current;
+        if (stack[stack.length - 1] !== prev) {
+          stack.push(prev);
+          if (stack.length > 20) stack.shift();
+        }
+      }
+      isPoppingTabRef.current = false;
+      prevTabRef.current = tab;
+    }
+  }, [tab]);
+
+  // Unified in-app Back handler (used by Android system Back gesture & iOS left-edge swipe)
+  const handleAppBackRef = useRef<() => boolean>(() => false);
+  handleAppBackRef.current = () => {
+    if (playerOpen) {
+      setPlayerOpen(false);
+      return true;
+    }
+    if (yearWrapOpen) {
+      setYearWrapOpen(false);
+      return true;
+    }
+    if (authModalOpen) {
+      setAuthModalOpen(false);
+      return true;
+    }
+    if (multiArtistModalOpen) {
+      setMultiArtistModalOpen(false);
+      return true;
+    }
+    if (carModeOpen) {
+      setCarModeOpen(false);
+      return true;
+    }
+    if (lyricsOpen) {
+      setLyricsOpen(false);
+      return true;
+    }
+    if (waveLyricsInline) {
+      setWaveLyricsInline(false);
+      return true;
+    }
+    if (desktopSearchOpen || globalSearch.trim()) {
+      setDesktopSearchOpen(false);
+      setGlobalSearch('');
+      return true;
+    }
+    if (selectedUserProfile) {
+      setSelectedUserProfile(null);
+      return true;
+    }
+    if (selectedArtistId) {
+      setSelectedArtistId(null);
+      return true;
+    }
+    if (tab === 'favorites' && collectionView !== 'overview') {
+      setCollectionView('overview');
+      return true;
+    }
+    if (tab === 'people') {
+      isPoppingTabRef.current = true;
+      setTab('rooms');
+      return true;
+    }
+    if (tab !== 'wave') {
+      const prev = tabHistoryRef.current.pop() || 'wave';
+      isPoppingTabRef.current = true;
+      setTab(prev);
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    (window as any).__seedwaveHandleBack = () => handleAppBackRef.current();
+    return () => {
+      delete (window as any).__seedwaveHandleBack;
+    };
+  }, []);
+
+  // iPhone-style left-edge swipe-right gesture to go Back inside the app (Mobile only)
+  useEffect(() => {
+    if (!isMobileDevice) return;
+    let active = false;
+    let startX = 0;
+    let startY = 0;
+    let lockedHorizontal = false;
+    let currentDx = 0;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      // Activate from left edge (0..38px) — avoids conflicting with scrolling or mini-player swipes
+      if (t.clientX > 38) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input[type="range"], .ym-mini-bar, .wave-mobile-arc-sheet')) return;
+      active = true;
+      lockedHorizontal = false;
+      startX = t.clientX;
+      startY = t.clientY;
+      currentDx = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!active || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = Math.abs(t.clientY - startY);
+      if (!lockedHorizontal) {
+        if (dy > 18 && dy > dx) {
+          active = false;
+          setEdgeBackPx(0);
+          return;
+        }
+        if (dx > 12) lockedHorizontal = true;
+      }
+      if (lockedHorizontal && dx > 0) {
+        currentDx = Math.min(110, dx);
+        setEdgeBackPx(currentDx);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (!active) return;
+      const dx = currentDx;
+      active = false;
+      lockedHorizontal = false;
+      currentDx = 0;
+      setEdgeBackPx(0);
+      if (dx >= 64) {
+        handleAppBackRef.current();
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [isMobileDevice]);
+
   // Background battery-saver mode: pause animations & UI timers when tab/app is hidden
   useEffect(() => {
     const onVis = () => setIsPageHidden(document.hidden);
@@ -3935,6 +4090,20 @@ export default function App() {
   return (
     <div className={`app-shell ${shellThemeClass}${isPageHidden ? ' app-bg-paused' : ''}`} style={shellInlineStyle}>
       <Suspense fallback={null}>
+
+      {/* iPhone-style Left-Edge Swipe Back Visual Pill */}
+      {isMobileDevice && edgeBackPx > 8 && (
+        <div
+          className={`ios-edge-back-pill ${edgeBackPx >= 64 ? 'ready' : ''}`}
+          style={{
+            transform: `translate3d(${Math.min(26, edgeBackPx * 0.34) - 18}px, -50%, 0) scale(${Math.min(1.06, 0.72 + edgeBackPx / 160)})`,
+            opacity: Math.min(1, edgeBackPx / 50),
+          }}
+          aria-hidden="true"
+        >
+          <ChevronLeft size={22} />
+        </div>
+      )}
 
       {/* Permanent Dual Audio Decks (Deck A + Deck B) for true zero-cut overlapping Crossfade */}
       <audio

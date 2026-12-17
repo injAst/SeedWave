@@ -442,23 +442,42 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-            return;
-        }
-        if (canOverlay() && hasTrackLoaded) {
-            moveTaskToBack(true);
-            return;
-        }
+    private void handleRootBackExit() {
         long now = System.currentTimeMillis();
-        if (now - lastBackPress < 1800) {
-            super.onBackPressed();
+        if (now - lastBackPress < 2000) {
+            if (canOverlay() && hasTrackLoaded) {
+                moveTaskToBack(true);
+            } else {
+                super.onBackPressed();
+            }
         } else {
             lastBackPress = now;
-            Toast.makeText(this, "Нажми ещё раз для выхода", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Сделай жест ещё раз, чтобы свернуть", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null) {
+            webView.evaluateJavascript(
+                "(function(){ return Boolean(window.__seedwaveHandleBack && window.__seedwaveHandleBack()); })()",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        if ("true".equals(value)) {
+                            return;
+                        }
+                        if (webView != null && webView.canGoBack()) {
+                            webView.goBack();
+                            return;
+                        }
+                        handleRootBackExit();
+                    }
+                }
+            );
+            return;
+        }
+        handleRootBackExit();
     }
 
     public class SeedWaveBridge {
