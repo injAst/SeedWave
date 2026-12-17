@@ -11946,7 +11946,7 @@ export default function App() {
                   </button>
 
                   <div
-                    className="wave-pill-track"
+                    className="wave-track-capsule"
                     role="slider"
                     aria-label="Перемотка трека"
                     aria-valuemin={0}
@@ -11960,15 +11960,17 @@ export default function App() {
                     }}
                   >
                     <div
-                      className="wave-pill-fill"
+                      className="wave-capsule-fill"
                       style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
                     />
-                    <div className="wave-pill-inner">
-                      <span className="wave-pill-time">{formatTime(currentTime)}</span>
-                      <span className="wave-pill-label">
-                        <strong>{currentTrack.artist}</strong> — {currentTrack.title}
+                    <div className="wave-capsule-content">
+                      <span className="wave-capsule-time">{formatTime(currentTime)}</span>
+                      <span className="wave-capsule-label">
+                        <span className="wave-capsule-artist">{currentTrack.artist}</span>
+                        <span className="wave-capsule-sep"> — </span>
+                        <span className="wave-capsule-title">{currentTrack.title}</span>
                       </span>
-                      <span className="wave-pill-time">{formatTime(duration || currentTrack.duration || 0)}</span>
+                      <span className="wave-capsule-time">{formatTime(duration || currentTrack.duration || 0)}</span>
                     </div>
                   </div>
 
@@ -11995,7 +11997,7 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="wave-transport-row" style={{ alignSelf: 'center', margin: 0 }}>
+                <div className="wave-controls-bar" style={{ alignSelf: 'center', margin: 0 }}>
                   <button
                     type="button"
                     className="wave-ctrl-btn"
@@ -12006,7 +12008,7 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    className="wave-play-main"
+                    className="wave-ctrl-btn wave-ctrl-play"
                     title={isPlaying ? 'Пауза' : 'Играть'}
                     onClick={togglePlay}
                   >
