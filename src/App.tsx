@@ -7054,42 +7054,30 @@ export default function App() {
             )}
 
             {collectionView === 'artists' && (
-              <>
-                {!selectedArtistId && (
-                  <div className="row" style={{ gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
-                    <button
-                      className={`chip ${!showAllCollectionArtists ? 'active' : ''}`}
-                      onClick={() => setShowAllCollectionArtists(false)}
-                    >
-                      Любимые авторы ({likedArtists.length})
-                    </button>
-                    <button
-                      className={`chip ${showAllCollectionArtists ? 'active' : ''}`}
-                      onClick={() => setShowAllCollectionArtists(true)}
-                    >
-                      Все авторы ({artists.length})
-                    </button>
-                  </div>
-                )}
-                <ArtistsView
-                  artists={
-                    showAllCollectionArtists
-                      ? artists
-                      : selectedArtistId && !likedArtists.some((a) => a.id === selectedArtistId)
-                        ? [...likedArtists, ...artists.filter((a) => a.id === selectedArtistId)]
-                        : likedArtists
-                  }
-                  tracks={tracks}
-                  playlists={playlists}
-                  covers={trackCovers}
-                  loadCovers={settings.loadCovers}
-                  enable3D={settings.enable3DAnimations}
-                  selectedArtistId={selectedArtistId}
-                  deviceName={engineRef.current?.deviceName || 'Слушатель'}
-                  authToken={authToken}
-                  favoriteHashes={favoriteHashes}
-                  downloadedHashes={downloadedHashes}
-                  currentTrackHash={currentTrack?.hash || null}
+              <ArtistsView
+                artists={
+                  showAllCollectionArtists
+                    ? artists
+                    : selectedArtistId && !likedArtists.some((a) => a.id === selectedArtistId)
+                      ? [...likedArtists, ...artists.filter((a) => a.id === selectedArtistId)]
+                      : likedArtists
+                }
+                tracks={tracks}
+                playlists={playlists}
+                covers={trackCovers}
+                loadCovers={settings.loadCovers}
+                enable3D={settings.enable3DAnimations}
+                selectedArtistId={selectedArtistId}
+                deviceName={engineRef.current?.deviceName || 'Слушатель'}
+                authToken={authToken}
+                favoriteHashes={favoriteHashes}
+                downloadedHashes={downloadedHashes}
+                currentTrackHash={currentTrack?.hash || null}
+                onBack={() => setCollectionView('overview')}
+                showAllMode={showAllCollectionArtists}
+                onToggleShowAll={setShowAllCollectionArtists}
+                likedArtistsCount={likedArtists.length}
+                allArtistsCount={artists.length}
                   onRequireAuth={(reason) => requireAuth(reason)}
                   onSelectArtist={setSelectedArtistId}
                   onPlayTrack={(t) => playTrack(t)}
@@ -7116,7 +7104,6 @@ export default function App() {
                   onBindTrackToArtist={handleBindTrackToArtist}
                   onToast={showToast}
                 />
-              </>
             )}
           </div>
         )}

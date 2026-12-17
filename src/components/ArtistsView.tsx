@@ -37,6 +37,11 @@ interface ArtistsViewProps {
   favoriteHashes?: Set<string>;
   downloadedHashes?: Set<string>;
   currentTrackHash?: string | null;
+  onBack?: () => void;
+  showAllMode?: boolean;
+  onToggleShowAll?: (showAll: boolean) => void;
+  likedArtistsCount?: number;
+  allArtistsCount?: number;
   onRequireAuth: (reason: string) => void;
   onSelectArtist: (id: string | null) => void;
   onPlayTrack: (t: SwarmTrack) => void;
@@ -71,6 +76,11 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   favoriteHashes,
   downloadedHashes,
   currentTrackHash,
+  onBack,
+  showAllMode,
+  onToggleShowAll,
+  likedArtistsCount,
+  allArtistsCount,
   onRequireAuth,
   onSelectArtist,
   onPlayTrack,
@@ -92,6 +102,8 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
 
   const [artistSearchOpen, setArtistSearchOpen] = useState(false);
   const [artistSearch, setArtistSearch] = useState('');
+  const [listSearchOpen, setListSearchOpen] = useState(false);
+  const [listSearch, setListSearch] = useState('');
   const [artistMenuOpen, setArtistMenuOpen] = useState(false);
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [showFamiliarOnly, setShowFamiliarOnly] = useState(false);
@@ -753,8 +765,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   }
 
   // ==================== ALL ARTISTS GRID ====================
+  const visibleArtists = listSearch.trim()
+    ? artists.filter((a) => a.name.toLowerCase().includes(listSearch.toLowerCase()))
+    : artists;
+
   return (
-    <div>
+    <div className="ym-pl-list-page">
       <input
         ref={avatarInputRef}
         type="file"
@@ -774,10 +790,30 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         }}
       />
 
-      <div className="section-header">
-        <h2>Авторы ({artists.length})</h2>
+      {/* Top nav row with Back to Collection + Search */}
+      <div className="ym-pl-list-topbar">
+        {onBack ? (
+          <button type="button" className="ym-pl-nav-btn" onClick={onBack} aria-label="Назад в Коллекцию">
+            <ArrowLeft size={22} />
+          </button>
+        ) : (
+          <div />
+        )}
         <button
-          className="btn-primary"
+          type="button"
+          className="ym-pl-nav-btn"
+          onClick={() => setListSearchOpen((v) => !v)}
+          aria-label="Поиск исполнителей"
+        >
+          <Search size={21} />
+        </button>
+      </div>
+
+      <div className="section-header" style={{ marginBottom: 10 }}>
+        <h2 className="ym-pl-list-heading" style={{ margin: 0 }}>Исполнители</h2>
+        <button
+          className="btn-secondary"
+          style={{ padding: '7px 14px', fontSize: 13 }}
           onClick={() => {
             if (!authToken) {
               onRequireAuth('Войди в аккаунт, чтобы создать автора');
@@ -789,6 +825,56 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           <UserPlus size={15} /> Создать автора
         </button>
       </div>
+
+      {/* Sleek subtle tabs matching Playlists view */}
+      {onToggleShowAll && (
+        <div className="ym-pl-list-tabs">
+          <button
+            type="button"
+            className={`ym-pl-tab-pill ${!showAllMode ? 'active' : ''}`}
+            onClick={() => onToggleShowAll(false)}
+          >
+            Любимые • {likedArtistsCount ?? artists.length}
+          </button>
+          <button
+            type="button"
+            className={`ym-pl-tab-pill ${showAllMode ? 'active' : ''}`}
+            onClick={() => onToggleShowAll(true)}
+          >
+            Все • {allArtistsCount ?? artists.length}
+          </button>
+        </div>
+      )}
+
+      {listSearchOpen && (
+        <div className="search-page-bar" style={{ marginBottom: 16 }}>
+          <Search size={18} color="rgba(255,255,255,0.55)" />
+          <input
+            className="search-input"
+            placeholder="Найти исполнителя..."
+            value={listSearch}
+            onChange={(e) => setListSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setListSearch('');
+                setListSearchOpen(false);
+              }
+            }}
+            autoFocus
+          />
+          <button
+            type="button"
+            className="pill-ctrl-btn"
+            style={{ width: 26, height: 26 }}
+            onClick={() => {
+              if (listSearch) setListSearch('');
+              else setListSearchOpen(false);
+            }}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       {creating && (
         <div className="panel-card" style={{ marginBottom: 18 }}>
@@ -845,14 +931,14 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         </div>
       )}
 
-      {artists.length === 0 ? (
+      {visibleArtists.length === 0 ? (
         <div className="panel-card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
           <Users size={34} style={{ marginBottom: 10, opacity: 0.5 }} />
-          <div>Авторов пока нет.</div>
+          <div>{listSearch ? 'Исполнители не найдены.' : 'Авторов пока нет.'}</div>
         </div>
       ) : (
         <div className="artists-grid">
-          {artists.map((a) => {
+          {visibleArtists.map((a) => {
             const aTracks = getArtistTracks(a);
             const fallbackCover = loadCovers && aTracks[0] ? covers[aTracks[0].hash] : undefined;
             const ava = a.avatarDataUrl || a.wavePhotoUrl || fallbackCover;
