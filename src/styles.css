@@ -8588,16 +8588,22 @@ body.tv-mode .swarm-grid {
 }
 
 .pc-cinema-title {
-  font-size: clamp(32px, 4vw, 58px);
+  font-size: clamp(32px, 4vw, 54px);
   font-weight: 900;
-  line-height: 1.08;
+  line-height: 1.12;
   color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pc-cinema-artist {
   font-size: clamp(18px, 2vw, 28px);
   color: rgba(255, 255, 255, 0.72);
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pc-cinema-controls {
