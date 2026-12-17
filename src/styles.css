@@ -8500,26 +8500,8 @@ body.tv-mode .swarm-grid {
 
 
 /* ============================================================
-   THEME ACCENTS (#13), PC CINEMA MODE (#11), TRACK CONTEXT MENU (#15), TV CLOCK (#21)
+   PC CINEMA MODE (#11), TRACK CONTEXT MENU (#15), TV CLOCK (#21)
    ============================================================ */
-
-:root[data-theme-accent='purple'] {
-  --accent: #a855f7;
-  --gradient: linear-gradient(135deg, #a855f7, #ec4899);
-}
-
-:root[data-theme-accent='emerald'] {
-  --accent: #10b981;
-  --gradient: linear-gradient(135deg, #10b981, #06b6d4);
-}
-
-:root[data-theme-accent='oled'] {
-  --bg: #000000;
-  --surface: #050507;
-  --surface-2: #0a0a0e;
-  --accent: #ffffff;
-  --gradient: linear-gradient(135deg, #ffffff, #a1a1aa);
-}
 
 .pc-cinema-overlay {
   position: fixed;

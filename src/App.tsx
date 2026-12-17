@@ -1714,12 +1714,11 @@ export default function App() {
     };
   }, [isMobileDevice]);
 
-  // Sync theme accent + audio quality to DOM and P2P engine
+  // Sync audio quality to P2P engine
   useEffect(() => {
-    const accent = settings.themeAccent || 'orange';
-    document.documentElement.setAttribute('data-theme-accent', accent);
+    document.documentElement.removeAttribute('data-theme-accent');
     engineRef.current?.setAudioQuality(settings.audioQuality || 'original');
-  }, [settings.themeAccent, settings.audioQuality]);
+  }, [settings.audioQuality]);
 
   // Clock ticker for TV Cinema Mode & PC Cinema Mode
   useEffect(() => {
@@ -7112,36 +7111,6 @@ export default function App() {
                   {authUser ? 'Профиль' : 'Войти / Регистрация'}
                 </button>
               </div>
-
-              {/* Theme Accent Picker (#13) */}
-              {!isTVDevice && (
-                <div className="setting-row">
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>Цветовая тема интерфейса</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      Выбери акцентный цвет или чисто-чёрный OLED режим
-                    </div>
-                  </div>
-                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    {(
-                      [
-                        { id: 'orange', label: '🔥 SeedWave' },
-                        { id: 'purple', label: '💜 Неон' },
-                        { id: 'emerald', label: '💚 Изумруд' },
-                        { id: 'oled', label: '⚫ OLED' },
-                      ] as const
-                    ).map((th) => (
-                      <button
-                        key={th.id}
-                        className={`chip ${(settings.themeAccent || 'orange') === th.id ? 'active' : ''}`}
-                        onClick={() => updateSetting('themeAccent', th.id)}
-                      >
-                        {th.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {/* Audio Quality Picker (#4) */}
               {!isTVDevice && (
