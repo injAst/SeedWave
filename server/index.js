@@ -69,6 +69,7 @@ function writeJsonAtomicSync(filePath, data) {
 }
 
 function saveJson(filePath, data, immediate = false) {
+  if (typeof filePath !== 'string' || !filePath) return;
   const existing = pendingJsonWrites.get(filePath);
   if (existing?.timer) clearTimeout(existing.timer);
   if (immediate) {
@@ -2184,7 +2185,7 @@ app.post('/api/admin/deduplicate-tracks', (req, res) => {
     }
 
     saveJson(FILES.library, libraryTracks, true);
-    saveJson(FILES.bindings, trackBindings, true);
+    saveJson(FILES.trackBindings, trackBindings, true);
     saveJson(FILES.deletedTracks, deletedTracks, true);
     saveCoversStore();
     if (favDirty) saveJson(FILES.favorites, favoritesBySpace, true);
@@ -4667,7 +4668,7 @@ function scanMusicWatchFolder(forceFull = false) {
       broadcastArtists();
     }
     if (covDirty) saveCoversStore();
-    if (bindDirty) saveJson(FILES.bindings, trackBindings);
+    if (bindDirty) saveJson(FILES.trackBindings, trackBindings);
     if (plDirty && ownerSpace) {
       saveJson(FILES.playlists, playlists);
       broadcastSpacePlaylists(ownerSpace);
