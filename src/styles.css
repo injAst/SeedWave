@@ -8627,3 +8627,53 @@ body.tv-mode .swarm-grid {
   color: rgba(255, 255, 255, 0.62);
   text-transform: capitalize;
 }
+
+/* ============================================================
+   CROSS-DEVICE PERFORMANCE OPTIMIZATIONS (PC, MOBILE, TV)
+   ============================================================ */
+
+/* Skip layout & paint for offscreen list items (60 FPS scroll on 5,000+ track libraries) */
+.track-row,
+.mob-track-row,
+.search-track-row,
+.pc-queue-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 62px;
+  contain: layout style;
+}
+
+.artist-card,
+.playlist-card,
+.room-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 210px;
+  contain: layout style;
+}
+
+/* Hardware-friendly rendering on TV & low-power mobile WebViews */
+body.tv-mode .track-row,
+body.tv-mode .artist-card,
+body.tv-mode .playlist-card,
+body.tv-mode .glass-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+@media (max-width: 768px) {
+  .track-row,
+  .artist-card,
+  .playlist-card,
+  .room-card,
+  .settings-card {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

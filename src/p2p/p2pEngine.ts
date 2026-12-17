@@ -411,9 +411,9 @@ export class P2PEngine {
   }
 
   private get hotLimit(): number {
-    if (this.deviceType === 'tv') return 3;
-    if (this.deviceType === 'mobile') return 6;
-    return 8;
+    if (this.deviceType === 'tv') return 2;
+    if (this.deviceType === 'mobile') return 3;
+    return 4;
   }
 
   // Marks a track as recently used and frees audio bytes + blob URLs of the least recently used ones
@@ -438,7 +438,9 @@ export class P2PEngine {
     const prev = this.localTracks.get(meta.hash);
     if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
     const objectUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
-    this.localTracks.set(meta.hash, { meta, buffer, objectUrl });
+    // On mobile & TV we don't seed via WebRTC — drop duplicate ArrayBuffer immediately to halve RAM usage!
+    const keepBuffer = this.deviceType === 'desktop' ? buffer : null;
+    this.localTracks.set(meta.hash, { meta, buffer: keepBuffer, objectUrl });
     this.touchHot(meta.hash);
     return objectUrl;
   }

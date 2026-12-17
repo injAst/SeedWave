@@ -3370,15 +3370,13 @@ export default function App() {
     }
   }, [sleepEndAt, volume, showToast]);
 
-  // Listening Stats Tracker (records listened seconds every 5s while playing, persisted in localStorage)
+  // Listening Stats Tracker (records listened seconds every 15s while playing — 3x fewer App re-renders & localStorage writes)
   useEffect(() => {
     if (!isPlaying || !currentTrack) return;
-    let tickCount = 0;
     const id = window.setInterval(() => {
       const tr = currentTrackRef.current;
       const audio = audioRef.current;
       if (!tr || !audio || audio.paused) return;
-      tickCount++;
       // Remember position for long tracks / DJ mixes (>= 15 min)
       if ((audio.duration || tr.duration || 0) >= 900 && audio.currentTime > 10) {
         try {
@@ -3387,19 +3385,19 @@ export default function App() {
           localStorage.setItem('seedwave_long_pos', JSON.stringify(map));
         } catch {}
       }
+      const artistKey = (tr.artist || 'Неизвестный').trim();
       setListeningStats((prev) => {
-        const artistKey = (tr.artist || 'Неизвестный').trim();
         const next: ListeningStats = {
-          totalSeconds: prev.totalSeconds + 5,
-          trackSeconds: { ...prev.trackSeconds, [tr.hash]: (prev.trackSeconds[tr.hash] || 0) + 5 },
-          artistSeconds: { ...prev.artistSeconds, [artistKey]: (prev.artistSeconds[artistKey] || 0) + 5 },
+          totalSeconds: prev.totalSeconds + 15,
+          trackSeconds: { ...prev.trackSeconds, [tr.hash]: (prev.trackSeconds[tr.hash] || 0) + 15 },
+          artistSeconds: { ...prev.artistSeconds, [artistKey]: (prev.artistSeconds[artistKey] || 0) + 15 },
           lastPlayedAt: { ...(prev.lastPlayedAt || {}), [tr.hash]: Date.now() },
         };
         saveListeningStats(next);
         return next;
       });
       // Push incremental delta to server every 15s for unified cross-device Wrapped stats
-      if (authToken && tickCount % 3 === 0) {
+      if (authToken) {
         fetch('/api/stats/merge', {
           method: 'POST',
           headers: {
@@ -3409,11 +3407,11 @@ export default function App() {
           body: JSON.stringify({
             deltaSeconds: 15,
             trackHash: tr.hash,
-            artist: (tr.artist || 'Неизвестный').trim(),
+            artist: artistKey,
           }),
         }).catch(() => {});
       }
-    }, 5000);
+    }, 15000);
     return () => window.clearInterval(id);
   }, [isPlaying, currentTrack?.hash, authToken]);
 

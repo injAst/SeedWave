@@ -118,9 +118,36 @@ process.on('SIGTERM', () => {
 });
 
 const app = express();
+app.disable('x-powered-by');
 app.use(express.json({ limit: '4mb' }));
 
+// Gzip compression for JSON API responses > 1KB (4-6x faster on mobile 4G/5G & Tailscale)
+app.use('/api', (req, res, next) => {
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (!acceptEnc.includes('gzip')) return next();
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      const str = JSON.stringify(body);
+      if (str && str.length > 1024) {
+        const gz = zlib.gzipSync(Buffer.from(str, 'utf8'), { level: 4 });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', gz.length);
+        return res.end(gz);
+      }
+    } catch {
+      // fallback to default res.json
+    }
+    return origJson(body);
+  };
+  next();
+});
+
 const server = http.createServer(app);
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 const wss = new WebSocketServer({
   server,
   path: '/ws',
@@ -646,23 +673,20 @@ function getSwarmSnapshot() {
   const tracks = [];
   for (const [hash, entry] of swarmTracks.entries()) {
     if (entry.seeders.size === 0 && entry.leechers.size === 0) continue;
-    if (isDemoTrackMeta(entry.meta)) continue;
+    const rawMeta = entry.meta;
+    if (isDemoTrackMeta(rawMeta)) continue;
     const binding = trackBindings[hash];
-    const resolvedCoverHash = trackCoverRefs[hash] || entry.meta.coverHash;
-    const merged = {
-      ...entry.meta,
-      ...(binding || {}),
-      hasCover: Boolean(entry.meta.hasCover || resolvedCoverHash),
-      coverHash: resolvedCoverHash || undefined,
-    };
-    const meta = {
-      ...merged,
-      title: cleanLabel(merged.title) || merged.title,
-      artist: cleanLabel(merged.artist) || merged.artist,
-      waveformPeaks: compactPeaks(merged.waveformPeaks),
-    };
+    const resolvedCoverHash = trackCoverRefs[hash] || rawMeta.coverHash;
+    const rawTitle = binding?.title ?? rawMeta.title;
+    const rawArtist = binding?.artist ?? rawMeta.artist;
     tracks.push({
-      ...meta,
+      ...rawMeta,
+      ...(binding || {}),
+      title: cleanLabel(rawTitle) || rawTitle,
+      artist: cleanLabel(rawArtist) || rawArtist,
+      hasCover: Boolean(rawMeta.hasCover || resolvedCoverHash),
+      coverHash: resolvedCoverHash || undefined,
+      waveformPeaks: compactPeaks(rawMeta.waveformPeaks),
       hash,
       seeders: Array.from(entry.seeders),
       seedsCount: entry.seeders.size,
@@ -1464,9 +1488,7 @@ try {
 }
 
 function saveLyricsCache() {
-  try {
-    fs.writeFileSync(LYRICS_CACHE_FILE, JSON.stringify(lyricsCache), 'utf8');
-  } catch {}
+  saveJson(LYRICS_CACHE_FILE, lyricsCache);
 }
 
 function parseLrc(lrcText) {
@@ -3153,16 +3175,76 @@ app.post('/api/cluster/sync', async (_req, res) => {
 
 clusterManager.start();
 
+// Hot in-memory LRU cache for covers & artist photos (up to 180 files <= 512KB each) + ETag/304
+const HOT_MEDIA_MAX = 180;
+const hotMediaCache = new Map(); // filename -> { buf: Buffer, mime: string, etag: string }
+
+function serveCachedMediaFile(req, res, filename, isImmutable) {
+  const fullPath = path.join(MEDIA_DIR, filename);
+  const ext = path.extname(filename).slice(1).toLowerCase();
+  const mime = EXT_TO_MIME[ext] || 'image/jpeg';
+  const cacheControl = isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400';
+
+  const cached = hotMediaCache.get(filename);
+  if (cached) {
+    // Refresh LRU order
+    hotMediaCache.delete(filename);
+    hotMediaCache.set(filename, cached);
+    if (req.headers['if-none-match'] === cached.etag) {
+      res.setHeader('Cache-Control', cacheControl);
+      res.setHeader('ETag', cached.etag);
+      return res.status(304).end();
+    }
+    res.setHeader('Content-Type', cached.mime);
+    res.setHeader('Cache-Control', cacheControl);
+    res.setHeader('ETag', cached.etag);
+    res.setHeader('Content-Length', cached.buf.length);
+    return res.end(cached.buf);
+  }
+
+  let stat;
+  try {
+    stat = fs.statSync(fullPath);
+  } catch {
+    return res.status(404).end();
+  }
+  const etag = `"${filename}-${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+  if (req.headers['if-none-match'] === etag) {
+    res.setHeader('Cache-Control', cacheControl);
+    res.setHeader('ETag', etag);
+    return res.status(304).end();
+  }
+  if (stat.size <= 512 * 1024) {
+    try {
+      const buf = fs.readFileSync(fullPath);
+      if (hotMediaCache.size >= HOT_MEDIA_MAX) {
+        const oldestKey = hotMediaCache.keys().next().value;
+        if (oldestKey) hotMediaCache.delete(oldestKey);
+      }
+      hotMediaCache.set(filename, { buf, mime, etag });
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Cache-Control', cacheControl);
+      res.setHeader('ETag', etag);
+      res.setHeader('Content-Length', buf.length);
+      return res.end(buf);
+    } catch {
+      return res.status(404).end();
+    }
+  }
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('ETag', etag);
+  res.setHeader('Content-Length', stat.size);
+  const stream = fs.createReadStream(fullPath, { highWaterMark: 128 * 1024 });
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
+}
+
 // Direct binary media endpoint (immutable browser/WebView disk cache, zero base64 JSON overhead!)
 app.get('/api/media/:filename', (req, res) => {
   const filename = safeMediaFilename(req.params.filename);
   if (!filename) return res.status(400).end();
-  const fullPath = path.join(MEDIA_DIR, filename);
-  if (!fs.existsSync(fullPath)) return res.status(404).end();
-  const ext = path.extname(filename).slice(1).toLowerCase();
-  res.setHeader('Content-Type', EXT_TO_MIME[ext] || 'image/jpeg');
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-  fs.createReadStream(fullPath).pipe(res);
+  return serveCachedMediaFile(req, res, filename, true);
 });
 
 // Direct binary cover image by coverHash or trackHash
@@ -3175,12 +3257,7 @@ app.get('/api/covers/img/:hash', (req, res) => {
     if (ref) filename = coverFiles[ref];
   }
   if (!filename) return res.status(404).end();
-  const fullPath = path.join(MEDIA_DIR, filename);
-  if (!fs.existsSync(fullPath)) return res.status(404).end();
-  const ext = path.extname(filename).slice(1).toLowerCase();
-  res.setHeader('Content-Type', EXT_TO_MIME[ext] || 'image/jpeg');
-  res.setHeader('Cache-Control', isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
-  fs.createReadStream(fullPath).pipe(res);
+  return serveCachedMediaFile(req, res, filename, isImmutable);
 });
 
 // Legacy JSON Covers API (reads binary file on demand — keeps older clients 100% compatible without holding base64 in RAM!)
@@ -3666,6 +3743,8 @@ app.post(
   }
 );
 
+const audioSizeCache = new Map(); // filePath -> byte size (immutable tracks)
+
 app.get('/api/library/audio/:hash', async (req, res) => {
   const hash = safeTrackHash(req.params.hash);
   const meta = libraryTracks[hash];
@@ -3708,8 +3787,14 @@ app.get('/api/library/audio/:hash', async (req, res) => {
     }
   }
 
-  const stat = fs.statSync(filePath);
-  const fileSize = stat.size;
+  const fileSize = (() => {
+    let s = audioSizeCache.get(filePath);
+    if (typeof s === 'number') return s;
+    const st = fs.statSync(filePath);
+    if (audioSizeCache.size > 8000) audioSizeCache.clear();
+    audioSizeCache.set(filePath, st.size);
+    return st.size;
+  })();
   const range = req.headers.range;
 
   res.setHeader('Accept-Ranges', 'bytes');
@@ -3728,11 +3813,17 @@ app.get('/api/library/audio/:hash', async (req, res) => {
     res.status(206);
     res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
     res.setHeader('Content-Length', chunkSize);
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    const stream = fs.createReadStream(filePath, { start, end, highWaterMark: 256 * 1024 });
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
+    stream.pipe(res);
   } else {
     res.status(200);
     res.setHeader('Content-Length', fileSize);
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 });
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
+    stream.pipe(res);
   }
 });
 
@@ -4458,6 +4549,7 @@ if (fs.existsSync(DIST_DIR)) {
       const mtime = fs.statSync(fullPath).mtimeMs;
       if (!cached || cached.mtime !== mtime) {
         const raw = fs.readFileSync(fullPath);
+        if (gzipAssetCache.size >= 40) gzipAssetCache.clear();
         cached = { mtime, gz: zlib.gzipSync(raw, { level: 6 }) };
         gzipAssetCache.set(fullPath, cached);
       }
