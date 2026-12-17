@@ -7199,44 +7199,40 @@ body.tv-mode .swarm-grid {
   text-align: right;
 }
 
-/* Floating Sound, Equalizer & Devices Popover Card (aligned right above the mini-player) */
+/* Sound Settings & Devices Bottom Sheet (same sleek bottom-sheet look as TrackActionSheet) */
 .pc-sound-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 230;
-  background: transparent;
+  z-index: 520;
+  background: rgba(0, 0, 0, 0.65);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 20px 88px calc(var(--sidebar-w, 224px) + 20px);
+  animation: wrapFadeIn 0.16s ease;
 }
 
 .pc-sound-card {
   position: relative;
-  margin-left: auto;
-  margin-right: max(0px, calc((100% - 960px) / 2));
-  width: 356px;
-  max-width: calc(100vw - 24px);
-  padding: 20px 20px 18px;
-  border-radius: 22px;
-  background: #17171a;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.82);
+  width: 100%;
+  max-width: 480px;
+  max-height: 86dvh;
+  overflow-y: auto;
+  padding: 10px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  background: #141417;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: none;
+  box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.78);
   display: flex;
   flex-direction: column;
   gap: 16px;
   animation: fsSheetUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  scrollbar-width: none;
 }
-
-@media (max-width: 768px) {
-  .pc-sound-backdrop {
-    padding: 0 12px 92px 12px;
-  }
-  .pc-sound-card {
-    margin: 0 auto;
-    width: min(400px, calc(100vw - 24px));
-  }
-}
+.pc-sound-card::-webkit-scrollbar { display: none; }
 
 .pc-sound-head {
   display: flex;

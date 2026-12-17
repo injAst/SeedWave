@@ -11335,6 +11335,7 @@ export default function App() {
       {pcSoundOpen && !isMobileDevice && !isTVDevice && (
         <div className="pc-sound-backdrop" onClick={() => setPcSoundOpen(false)}>
           <div className="pc-sound-card" onClick={(e) => e.stopPropagation()}>
+            <div className="tas-handle" />
             <div className="pc-sound-head">
               <h3>Настройки звука</h3>
               <button
@@ -11451,7 +11452,8 @@ export default function App() {
       {/* FLOATING HANDOFF / DEVICES & TV REMOTE CARD («Выберите устройство») */}
       {pcHandoffOpen && !isTVDevice && (
         <div className="pc-sound-backdrop" onClick={() => setPcHandoffOpen(false)}>
-          <div className="pc-sound-card" style={{ width: 'min(420px, 92vw)' }} onClick={(e) => e.stopPropagation()}>
+          <div className="pc-sound-card" onClick={(e) => e.stopPropagation()}>
+            <div className="tas-handle" />
             <div className="pc-sound-head">
               <h3>Выберите устройство</h3>
               <button
