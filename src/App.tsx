@@ -1950,11 +1950,12 @@ export default function App() {
 
       // Cancel any in-progress crossfade immediately when the user manually plays a new track
       if (xfadeRafRef.current) {
-        cancelAnimationFrame(xfadeRafRef.current);
+        window.clearInterval(xfadeRafRef.current);
         xfadeRafRef.current = 0;
       }
       xfadeActiveRef.current = false;
       xfadePreparedRef.current = null;
+      xfadeStartedHashRef.current = null;
       const liveVol = volumeRef.current;
       const standby = audio === deckARef.current ? deckBRef.current : deckARef.current;
       if (standby) {
@@ -2980,7 +2981,7 @@ export default function App() {
         return playNextQueueRef.current[0];
       }
       if (isWaveActiveRef.current) {
-        return waveQueueRef.current[0] || null;
+        return waveQueueRef.current.find((t) => t.hash !== currentTrackRef.current?.hash) || null;
       }
       const list = activeQueueRef.current && activeQueueRef.current.length > 0 ? activeQueueRef.current : tracksRef.current;
       if (!list || list.length <= 1) return null;
@@ -3026,14 +3027,15 @@ export default function App() {
       }
 
       // TRUE ZERO-CUT DUAL-DECK CROSSFADE:
-      // Stage 1: Pre-buffer incoming track onto standby deck 3.5s before crossfade begins (outgoing track NEVER interrupted!)
-      // Stage 2: Start incoming deck at 0.001 volume & ramp equal-power cos/sin while outgoing keeps playing cleanly!
+      // Stage 1: Pre-buffer incoming track onto standby deck up to 10s before crossfade begins (instant HTTP Range stream if not cached!)
+      // Stage 2: Start incoming deck at 0.001 volume & ramp equal-power cos/sin via setInterval (works even in background/minimized windows!)
       // Stage 3: Flip audioRef.current pointer to incoming deck with ZERO reload, ZERO seek, ZERO audio gap!
       const cfSec = Number(settingsRef.current.crossfadeSec || 0);
       const curTr = currentTrackRef.current;
       const canXfade =
         cfSec > 0 &&
         Boolean(curTr) &&
+        !sleepAtTrackEndRef.current &&
         !roomRef.current &&
         !activePostcardRef.current &&
         repeatRef.current !== 'one' &&
@@ -3045,33 +3047,44 @@ export default function App() {
         const timeLeft = dur - audio.currentTime;
         const standbyDeck = audio === deckARef.current ? deckBRef.current : deckARef.current;
 
-        // Stage 1: Preload & decode incoming track onto standbyDeck 3.5 seconds before overlap starts
+        // Stage 1: Preload & decode incoming track onto standbyDeck early (works even after seeking near the end!)
         if (
           standbyDeck &&
-          timeLeft <= cfSec + 3.5 &&
-          timeLeft > cfSec &&
+          timeLeft <= cfSec + 10 &&
+          timeLeft > 0.8 &&
           !xfadeActiveRef.current &&
           xfadePreparedRef.current?.forHash !== curTr.hash
         ) {
           const nextTr = getNextCrossfadeCandidate();
-          if (nextTr && nextTr.hash !== curTr.hash && engineRef.current) {
+          const eng = engineRef.current;
+          if (nextTr && nextTr.hash !== curTr.hash && eng) {
             const prep = { forHash: curTr.hash, nextTrack: nextTr, deck: standbyDeck, ready: false };
             xfadePreparedRef.current = prep;
-            engineRef.current
-              .ensureTrackPlayable(nextTr, true)
-              .then((url) => {
-                if (xfadePreparedRef.current !== prep) return;
-                standbyDeck.pause();
-                standbyDeck.src = url;
-                standbyDeck.currentTime = 0;
-                standbyDeck.volume = 0.001;
-                standbyDeck.preload = 'auto';
-                standbyDeck.load();
-                prep.ready = true;
-              })
-              .catch(() => {
-                if (xfadePreparedRef.current === prep) xfadePreparedRef.current = null;
-              });
+            const attachStandby = (url: string) => {
+              if (xfadePreparedRef.current !== prep) return;
+              standbyDeck.pause();
+              standbyDeck.src = url;
+              standbyDeck.currentTime = 0;
+              standbyDeck.volume = 0.001;
+              standbyDeck.preload = 'auto';
+              standbyDeck.load();
+              prep.ready = true;
+            };
+            if (!eng.hasLocalTrack(nextTr.hash) && nextTr.seeders.includes('server-seed')) {
+              // Instant HTTP Range stream — buffers in ~100ms instead of waiting for full-file download!
+              attachStandby(eng.getServerAudioUrl(nextTr.hash));
+            } else {
+              eng
+                .ensureTrackPlayable(nextTr, true)
+                .then(attachStandby)
+                .catch(() => {
+                  if (nextTr.seeders.includes('server-seed')) {
+                    attachStandby(eng.getServerAudioUrl(nextTr.hash));
+                  } else if (xfadePreparedRef.current === prep) {
+                    xfadePreparedRef.current = null;
+                  }
+                });
+            }
           }
         }
 
@@ -3079,6 +3092,7 @@ export default function App() {
         if (
           standbyDeck &&
           timeLeft <= cfSec &&
+          timeLeft > 0.4 &&
           !xfadeActiveRef.current &&
           xfadeStartedHashRef.current !== curTr.hash &&
           xfadePreparedRef.current?.forHash === curTr.hash &&
@@ -3091,7 +3105,6 @@ export default function App() {
           xfadeActiveRef.current = true;
           recordWaveBehavior(curTr, 'complete');
 
-          const baseVol = Math.max(0.05, volume);
           inDeck.currentTime = 0;
           inDeck.volume = 0.001;
 
@@ -3125,37 +3138,51 @@ export default function App() {
                 if (hist.stack[hist.index] !== nextTr.hash) {
                   hist.stack = hist.stack.slice(0, hist.index + 1);
                   hist.stack.push(nextTr.hash);
-                  if (hist.stack.length > 60) hist.stack.shift();
+                  if (hist.stack.length > 200) hist.stack.shift();
                   hist.index = hist.stack.length - 1;
+                  saveWaveHistory();
                 }
               }
 
-              const startTs = performance.now();
-              const durationMs = Math.max(1200, Math.min(cfSec, timeLeft) * 1000);
-              const stepFade = (now: number) => {
-                if (!xfadeActiveRef.current) return;
+              if (xfadeRafRef.current) {
+                window.clearInterval(xfadeRafRef.current);
+                xfadeRafRef.current = 0;
+              }
+              const startTs = Date.now();
+              const durationMs = Math.max(900, Math.min(cfSec, timeLeft) * 1000);
+              const stepFade = () => {
+                if (!xfadeActiveRef.current) {
+                  if (xfadeRafRef.current) {
+                    window.clearInterval(xfadeRafRef.current);
+                    xfadeRafRef.current = 0;
+                  }
+                  return;
+                }
                 const liveBaseVol = Math.max(0, Math.min(1, volumeRef.current));
-                const p = Math.min(1, (now - startTs) / durationMs);
+                const p = Math.min(1, (Date.now() - startTs) / durationMs);
                 const angle = p * Math.PI * 0.5;
                 outDeck.volume = Math.max(0, Math.min(1, liveBaseVol * Math.cos(angle)));
                 inDeck.volume = Math.max(0.001, Math.min(1, liveBaseVol * Math.sin(angle)));
-                if (p < 1) {
-                  xfadeRafRef.current = requestAnimationFrame(stepFade);
-                } else {
+                if (p >= 1) {
+                  if (xfadeRafRef.current) {
+                    window.clearInterval(xfadeRafRef.current);
+                    xfadeRafRef.current = 0;
+                  }
                   outDeck.pause();
                   outDeck.removeAttribute('src');
                   outDeck.volume = liveBaseVol;
                   inDeck.volume = liveBaseVol;
                   xfadeActiveRef.current = false;
                   xfadePreparedRef.current = null;
-                  xfadeRafRef.current = 0;
+                  xfadeStartedHashRef.current = null;
                 }
               };
-              xfadeRafRef.current = requestAnimationFrame(stepFade);
+              xfadeRafRef.current = window.setInterval(stepFade, 45);
             })
             .catch(() => {
               xfadeActiveRef.current = false;
               xfadePreparedRef.current = null;
+              xfadeStartedHashRef.current = null;
             });
         }
       }

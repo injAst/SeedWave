@@ -1681,7 +1681,7 @@ export class P2PEngine {
     this.audioQuality = q;
   }
 
-  private getServerAudioUrl(hash: string): string {
+  public getServerAudioUrl(hash: string): string {
     const q = this.audioQuality && this.audioQuality !== 'original' ? `?quality=${this.audioQuality}` : '';
     return `/api/library/audio/${encodeURIComponent(hash)}${q}`;
   }
