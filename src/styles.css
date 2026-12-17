@@ -7199,19 +7199,24 @@ body.tv-mode .swarm-grid {
   text-align: right;
 }
 
-/* Floating Sound & Equalizer Popover Card */
+/* Floating Sound, Equalizer & Devices Popover Card (aligned right above the mini-player) */
 .pc-sound-backdrop {
   position: fixed;
   inset: 0;
   z-index: 230;
   background: transparent;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 20px 88px calc(var(--sidebar-w, 224px) + 20px);
 }
 
 .pc-sound-card {
-  position: fixed;
-  right: 26px;
-  bottom: 92px;
+  position: relative;
+  margin-left: auto;
+  margin-right: max(0px, calc((100% - 960px) / 2));
   width: 356px;
+  max-width: calc(100vw - 24px);
   padding: 20px 20px 18px;
   border-radius: 22px;
   background: #17171a;
@@ -7221,6 +7226,16 @@ body.tv-mode .swarm-grid {
   flex-direction: column;
   gap: 16px;
   animation: fsSheetUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (max-width: 768px) {
+  .pc-sound-backdrop {
+    padding: 0 12px 92px 12px;
+  }
+  .pc-sound-card {
+    margin: 0 auto;
+    width: min(400px, calc(100vw - 24px));
+  }
 }
 
 .pc-sound-head {
