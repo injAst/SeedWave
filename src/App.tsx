@@ -247,7 +247,7 @@ export default function App() {
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
   const [sleepRemainingMin, setSleepRemainingMin] = useState<number | null>(null);
   const [offlineProgress, setOfflineProgress] = useState<{ done: number; total: number } | null>(null);
-  const [listeningStats, setListeningStats] = useState<ListeningStats>(() => loadListeningStats());
+  const [listeningStats, setListeningStats] = useState<ListeningStats>(() => loadListeningStats('guest'));
   const [playNextQueue, setPlayNextQueue] = useState<SwarmTrack[]>([]);
   const playNextQueueRef = useRef<SwarmTrack[]>([]);
   playNextQueueRef.current = playNextQueue;
@@ -308,13 +308,14 @@ export default function App() {
   const [dislikedHashes, setDislikedHashes] = useState<string[]>([]);
   const [recentHashes, setRecentHashes] = useState<string[]>(() => {
     try {
-      const raw = localStorage.getItem('seedwave_listening_history');
+      const raw = localStorage.getItem('seedwave_listening_history:guest');
       const arr = raw ? JSON.parse(raw) : [];
       return Array.isArray(arr) ? arr.slice(0, 40) : [];
     } catch {
       return [];
     }
   });
+  const userScopeRef = useRef<string>('guest');
 
   // Telemetry & Transfer
   const [telemetry, setTelemetry] = useState<P2PTelemetry>({
@@ -1759,29 +1760,40 @@ export default function App() {
     };
   }, [trackCtxMenu]);
 
-  // Server-synced listening stats: load & merge on login (unified across PC, Phone & TV!)
+  // Isolate per-account listening history & server-synced stats (so new accounts start 100% clean!)
   useEffect(() => {
-    if (!authToken) return;
+    const scope = authUser?.id || 'guest';
+    userScopeRef.current = scope;
+    try {
+      const rawHist = localStorage.getItem(`seedwave_listening_history:${scope}`);
+      const arr = rawHist ? JSON.parse(rawHist) : [];
+      setRecentHashes(Array.isArray(arr) ? arr.slice(0, 40) : []);
+    } catch {
+      setRecentHashes([]);
+    }
+    waveHistoryRef.current = { stack: [], index: -1 };
+
+    const localForScope = loadListeningStats(scope);
+    setListeningStats(localForScope);
+
+    if (!authToken || !authUser?.id) return;
     let alive = true;
-    fetch('/api/stats/merge', {
-      method: 'POST',
+    fetch('/api/stats', {
       headers: {
-        'Content-Type': 'application/json',
         Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ stats: loadListeningStats() }),
     })
       .then((r) => (r.ok ? r.json() : null))
-      .then((merged) => {
-        if (!alive || !merged || typeof merged.totalSeconds !== 'number') return;
-        setListeningStats(merged);
-        saveListeningStats(merged);
+      .then((serverStats) => {
+        if (!alive || !serverStats || typeof serverStats.totalSeconds !== 'number') return;
+        setListeningStats(serverStats);
+        saveListeningStats(serverStats, scope);
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [authToken]);
+  }, [authToken, authUser?.id]);
 
   // Floating Mini-Window Always-on-Top via Document Picture-in-Picture API (PC)
   const openFloatingMiniWindow = useCallback(async () => {
@@ -2025,7 +2037,7 @@ export default function App() {
             setRecentHashes((prev) => {
               const next = [track.hash, ...prev.filter((h) => h !== track.hash)].slice(0, 40);
               try {
-                localStorage.setItem('seedwave_listening_history', JSON.stringify(next));
+                localStorage.setItem(`seedwave_listening_history:${userScopeRef.current}`, JSON.stringify(next));
               } catch {}
               return next;
             });
@@ -3146,7 +3158,7 @@ export default function App() {
               setRecentHashes((prev) => {
                 const next = [nextTr.hash, ...prev.filter((h) => h !== nextTr.hash)].slice(0, 40);
                 try {
-                  localStorage.setItem('seedwave_listening_history', JSON.stringify(next));
+                  localStorage.setItem(`seedwave_listening_history:${userScopeRef.current}`, JSON.stringify(next));
                 } catch {}
                 return next;
               });
@@ -3410,7 +3422,7 @@ export default function App() {
           artistSeconds: { ...prev.artistSeconds, [artistKey]: (prev.artistSeconds[artistKey] || 0) + 15 },
           lastPlayedAt: { ...(prev.lastPlayedAt || {}), [tr.hash]: Date.now() },
         };
-        saveListeningStats(next);
+        saveListeningStats(next, userScopeRef.current);
         return next;
       });
       // Push incremental delta to server every 15s for unified cross-device Wrapped stats
@@ -4002,6 +4014,9 @@ export default function App() {
     setFavorites([]);
     setDislikedHashes([]);
     setPlaylists([]);
+    setRecentHashes([]);
+    setListeningStats({ totalSeconds: 0, trackSeconds: {}, artistSeconds: {}, lastPlayedAt: {} });
+    waveHistoryRef.current = { stack: [], index: -1 };
     if (roomRef.current) engineRef.current?.leaveRoom();
     if (['favorites', 'playlists', 'rooms', 'handoff', 'postcards'].includes(tab)) {
       setTab('wave');
@@ -5127,7 +5142,7 @@ export default function App() {
                           onClick={() => {
                             setRecentHashes([]);
                             try {
-                              localStorage.removeItem('seedwave_listening_history');
+                              localStorage.removeItem(`seedwave_listening_history:${userScopeRef.current}`);
                             } catch {}
                           }}
                         >
@@ -6225,13 +6240,14 @@ export default function App() {
                   </section>
                 )}
 
-                {/* 2. Мой 2026 > (Screen 3 & 4 — opens YearWrapModal + horizontal 3-row columns of top tracks) */}
+                {/* 2. Мой 2026 > (Only shown once the current account has real listening history!) */}
                 {(() => {
                   const topTracks = Object.entries(listeningStats.trackSeconds)
                     .sort((a, b) => b[1] - a[1])
                     .slice(0, 12)
                     .map(([hash, sec]) => ({ track: trackByHash.get(hash), sec }))
                     .filter((x): x is { track: SwarmTrack; sec: number } => Boolean(x.track));
+                  if (topTracks.length === 0 && listeningStats.totalSeconds < 60) return null;
                   return (
                     <section className="ym-col-sec">
                       <button

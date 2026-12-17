@@ -14,9 +14,13 @@ export const EMPTY_STATS: ListeningStats = {
   lastPlayedAt: {},
 };
 
-export function loadListeningStats(): ListeningStats {
+function getStatsKey(scope?: string): string {
+  return scope ? `${STATS_KEY}:${scope}` : STATS_KEY;
+}
+
+export function loadListeningStats(scope?: string): ListeningStats {
   try {
-    const raw = localStorage.getItem(STATS_KEY);
+    const raw = localStorage.getItem(getStatsKey(scope));
     if (!raw) return { ...EMPTY_STATS, trackSeconds: {}, artistSeconds: {}, lastPlayedAt: {} };
     const parsed = JSON.parse(raw);
     return {
@@ -30,9 +34,9 @@ export function loadListeningStats(): ListeningStats {
   }
 }
 
-export function saveListeningStats(stats: ListeningStats): void {
+export function saveListeningStats(stats: ListeningStats, scope?: string): void {
   try {
-    localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+    localStorage.setItem(getStatsKey(scope), JSON.stringify(stats));
   } catch {}
 }
 
