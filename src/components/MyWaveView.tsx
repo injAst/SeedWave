@@ -1497,8 +1497,14 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                     setMoreOpen(false);
                   }}
                 >
-                  <Moon size={19} />
-                  <span>{sleepAtTrackEnd ? '✅ Остановить в конце трека' : 'Остановить в конце этого трека'}</span>
+                  <Moon
+                    size={19}
+                    fill={sleepAtTrackEnd ? '#ff4d1a' : 'none'}
+                    color={sleepAtTrackEnd ? '#ff4d1a' : 'currentColor'}
+                  />
+                  <span style={sleepAtTrackEnd ? { color: '#ff4d1a', fontWeight: 700 } : undefined}>
+                    Остановить в конце трека
+                  </span>
                 </button>
               )}
               {waveHistoryTracks.length > 0 && onPlayHistoryTrack && (
@@ -1510,7 +1516,7 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
                   }}
                 >
                   <Clock size={19} />
-                  <span>История волны ({waveHistoryTracks.length})</span>
+                  <span>История волны</span>
                 </button>
               )}
               {historyOpen && waveHistoryTracks.length > 0 && onPlayHistoryTrack && (

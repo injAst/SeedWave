@@ -9972,8 +9972,14 @@ export default function App() {
                             });
                           }}
                         >
-                          <Clock size={15} />
-                          <span>{sleepAtTrackEnd ? '✅ Стоп в конце трека' : 'Стоп в конце трека'}</span>
+                          <Moon
+                            size={15}
+                            fill={sleepAtTrackEnd ? '#ff4d1a' : 'none'}
+                            color={sleepAtTrackEnd ? '#ff4d1a' : 'currentColor'}
+                          />
+                          <span style={sleepAtTrackEnd ? { color: '#ff4d1a', fontWeight: 700 } : undefined}>
+                            Остановить в конце трека
+                          </span>
                         </button>
                         <button
                           type="button"
