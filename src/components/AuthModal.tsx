@@ -74,6 +74,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       scanStreamRef.current.getTracks().forEach((tr) => tr.stop());
       scanStreamRef.current = null;
     }
+    try {
+      (window as any).SeedWaveAndroid?.stopNativeQrScan?.();
+      delete (window as any).__seedwaveOnQrFrame;
+    } catch {}
     setCameraScanning(false);
   };
 
@@ -158,7 +162,51 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const startCameraScan = async () => {
     setApproveMsg(null);
-    // On HTTP (non-HTTPS mobile LAN/Tailscale), browsers block getUserMedia — seamlessly open native phone camera!
+    // 1. Inside our Android APK: launch native full-screen live QR camera overlay directly inside SeedWave!
+    const androidBridge = (window as any).SeedWaveAndroid;
+    if (androidBridge && typeof androidBridge.startNativeQrScan === 'function') {
+      try {
+        const { default: jsQR } = await import('jsqr');
+        let decoding = false;
+        (window as any).__seedwaveOnQrFrame = (b64: string) => {
+          if (decoding || !b64) return;
+          decoding = true;
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              const w = img.naturalWidth || 640;
+              const h = img.naturalHeight || 480;
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(img, 0, 0, w, h);
+                const imgData = ctx.getImageData(0, 0, w, h);
+                const decoded = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+                const found = decoded?.data ? extractTvCodeFromQr(decoded.data) : null;
+                if (found) {
+                  stopCameraScan();
+                  setApproveCode(found);
+                  submitApproveCode(found);
+                  return;
+                }
+              }
+            } catch {}
+            decoding = false;
+          };
+          img.onerror = () => {
+            decoding = false;
+          };
+          img.src = `data:image/jpeg;base64,${b64}`;
+        };
+        setCameraScanning(true);
+        androidBridge.startNativeQrScan();
+        return;
+      } catch {}
+    }
+
+    // 2. On HTTP mobile browser (non-HTTPS LAN/Tailscale): browsers block getUserMedia — open native camera capture!
     if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
       qrPhotoInputRef.current?.click();
       return;

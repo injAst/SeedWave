@@ -1,18 +1,30 @@
 package com.seedwave.music;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.ImageFormat;
+import android.graphics.Rect;
+import android.graphics.YuvImage;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.Camera;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -23,12 +35,15 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONArray;
 
+import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -50,6 +65,7 @@ public class MainActivity extends Activity {
         "http://192.168.0.115:3001"
     };
     private static final int FILE_CHOOSER_REQ = 1001;
+    private static final int CAMERA_PERM_REQ = 1002;
 
     private static MainActivity activeInstance;
 
@@ -58,6 +74,9 @@ public class MainActivity extends Activity {
     private long lastBackPress = 0;
     private int lastSafeTopDp = 0;
     private int lastSafeBottomDp = 0;
+    private FrameLayout qrOverlay;
+    private Camera qrCamera;
+    private long lastQrFrameTs = 0;
     private BroadcastReceiver noisyReceiver;
 
     private void injectSafeAreaVars() {
@@ -685,6 +704,213 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void startNativeQrScan() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                        && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[] { Manifest.permission.CAMERA }, CAMERA_PERM_REQ);
+                        return;
+                    }
+                    openNativeQrScanner();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopNativeQrScan() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    closeNativeQrScanner();
+                }
+            });
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == CAMERA_PERM_REQ) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                openNativeQrScanner();
+            } else {
+                Toast.makeText(this, "Нужно разрешение на камеру для сканирования QR", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void openNativeQrScanner() {
+        closeNativeQrScanner();
+        try {
+            final FrameLayout root = (FrameLayout) findViewById(android.R.id.content);
+            if (root == null) return;
+
+            final FrameLayout overlay = new FrameLayout(this);
+            overlay.setBackgroundColor(Color.BLACK);
+            overlay.setClickable(true);
+
+            final SurfaceView surfaceView = new SurfaceView(this);
+            overlay.addView(surfaceView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+
+            // Orange viewfinder square in the center
+            float density = getResources().getDisplayMetrics().density;
+            int boxSize = Math.round(240 * density);
+            View reticle = new View(this);
+            GradientDrawable border = new GradientDrawable();
+            border.setColor(Color.TRANSPARENT);
+            border.setCornerRadius(20 * density);
+            border.setStroke(Math.round(3 * density), Color.parseColor("#FF4D1A"));
+            reticle.setBackground(border);
+            FrameLayout.LayoutParams reticleLp = new FrameLayout.LayoutParams(boxSize, boxSize, Gravity.CENTER);
+            overlay.addView(reticle, reticleLp);
+
+            // Top title hint
+            TextView hint = new TextView(this);
+            hint.setText("Наведи камеру на QR-код");
+            hint.setTextColor(Color.WHITE);
+            hint.setTextSize(17);
+            hint.setGravity(Gravity.CENTER);
+            hint.setPadding(Math.round(16 * density), Math.round(48 * density), Math.round(16 * density), Math.round(12 * density));
+            overlay.addView(hint, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            ));
+
+            // Bottom close button
+            TextView closeBtn = new TextView(this);
+            closeBtn.setText("Закрыть");
+            closeBtn.setTextColor(Color.WHITE);
+            closeBtn.setTextSize(15);
+            closeBtn.setGravity(Gravity.CENTER);
+            GradientDrawable btnBg = new GradientDrawable();
+            btnBg.setColor(Color.parseColor("#CC141417"));
+            btnBg.setCornerRadius(99 * density);
+            btnBg.setStroke(Math.round(1 * density), Color.parseColor("#44FFFFFF"));
+            closeBtn.setBackground(btnBg);
+            closeBtn.setPadding(Math.round(28 * density), Math.round(12 * density), Math.round(28 * density), Math.round(12 * density));
+            closeBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    closeNativeQrScanner();
+                }
+            });
+            FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+            );
+            closeLp.bottomMargin = Math.round(46 * density);
+            overlay.addView(closeBtn, closeLp);
+
+            qrOverlay = overlay;
+            root.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+
+            SurfaceHolder holder = surfaceView.getHolder();
+            holder.addCallback(new SurfaceHolder.Callback() {
+                @Override
+                public void surfaceCreated(SurfaceHolder h) {
+                    try {
+                        qrCamera = Camera.open(Camera.CameraInfo.CAMERA_FACING_BACK);
+                        qrCamera.setDisplayOrientation(90);
+                        Camera.Parameters params = qrCamera.getParameters();
+                        List<String> focusModes = params.getSupportedFocusModes();
+                        if (focusModes != null && focusModes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                            params.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                        }
+                        List<Camera.Size> sizes = params.getSupportedPreviewSizes();
+                        if (sizes != null && !sizes.isEmpty()) {
+                            Camera.Size best = sizes.get(0);
+                            int bestDiff = Integer.MAX_VALUE;
+                            for (Camera.Size s : sizes) {
+                                int diff = Math.abs(s.width - 720);
+                                if (diff < bestDiff) {
+                                    bestDiff = diff;
+                                    best = s;
+                                }
+                            }
+                            params.setPreviewSize(best.width, best.height);
+                        }
+                        qrCamera.setParameters(params);
+                        qrCamera.setPreviewDisplay(h);
+                        qrCamera.setPreviewCallback(new Camera.PreviewCallback() {
+                            @Override
+                            public void onPreviewFrame(byte[] data, Camera camera) {
+                                long now = System.currentTimeMillis();
+                                if (now - lastQrFrameTs < 350 || data == null || webView == null) return;
+                                lastQrFrameTs = now;
+                                try {
+                                    Camera.Size sz = camera.getParameters().getPreviewSize();
+                                    YuvImage yuv = new YuvImage(data, ImageFormat.NV21, sz.width, sz.height, null);
+                                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                                    yuv.compressToJpeg(new Rect(0, 0, sz.width, sz.height), 65, out);
+                                    final String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (webView != null && qrOverlay != null) {
+                                                webView.evaluateJavascript(
+                                                    "window.__seedwaveOnQrFrame && window.__seedwaveOnQrFrame('" + b64 + "');",
+                                                    null
+                                                );
+                                            }
+                                        }
+                                    });
+                                } catch (Throwable ignored) {}
+                            }
+                        });
+                        qrCamera.startPreview();
+                    } catch (Throwable e) {
+                        Toast.makeText(MainActivity.this, "Не удалось открыть камеру", Toast.LENGTH_SHORT).show();
+                        closeNativeQrScanner();
+                    }
+                }
+
+                @Override
+                public void surfaceChanged(SurfaceHolder h, int format, int width, int height) {}
+
+                @Override
+                public void surfaceDestroyed(SurfaceHolder h) {
+                    releaseQrCamera();
+                }
+            });
+        } catch (Throwable e) {
+            closeNativeQrScanner();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void releaseQrCamera() {
+        if (qrCamera != null) {
+            try {
+                qrCamera.setPreviewCallback(null);
+                qrCamera.stopPreview();
+                qrCamera.release();
+            } catch (Throwable ignored) {}
+            qrCamera = null;
+        }
+    }
+
+    private void closeNativeQrScanner() {
+        releaseQrCamera();
+        if (qrOverlay != null) {
+            try {
+                ViewGroup parent = (ViewGroup) qrOverlay.getParent();
+                if (parent != null) parent.removeView(qrOverlay);
+            } catch (Throwable ignored) {}
+            qrOverlay = null;
         }
     }
 }
