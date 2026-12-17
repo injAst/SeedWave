@@ -63,6 +63,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const scanVideoRef = useRef<HTMLVideoElement | null>(null);
   const scanStreamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
+  const qrPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   const stopCameraScan = () => {
     if (scanTimerRef.current) {
@@ -109,17 +110,61 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const extractTvCodeFromQr = (raw: string): string | null => {
+    const m = raw.match(/tvcode=(\d{4})/i) || raw.match(/\b(\d{4})\b/);
+    return m && m[1] ? m[1] : null;
+  };
+
+  const handleQrPhotoFile = async (file: File | undefined) => {
+    if (!file) return;
+    setApproveBusy(true);
+    setApproveMsg({ ok: true, text: 'Распознаём QR-код...' });
+    try {
+      const { default: jsQR } = await import('jsqr');
+      const imgUrl = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = imgUrl;
+      });
+      URL.revokeObjectURL(imgUrl);
+
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no-ctx');
+      ctx.drawImage(img, 0, 0, w, h);
+      const imageData = ctx.getImageData(0, 0, w, h);
+      const decoded = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' });
+      const found = decoded?.data ? extractTvCodeFromQr(decoded.data) : null;
+      if (found) {
+        setApproveCode(found);
+        await submitApproveCode(found);
+      } else {
+        setApproveMsg({ ok: false, text: 'QR-код не найден на фото — наведи поближе или введи 4 цифры вручную.' });
+        setApproveBusy(false);
+      }
+    } catch {
+      setApproveMsg({ ok: false, text: 'Не удалось прочитать фото. Введи 4 цифры вручную.' });
+      setApproveBusy(false);
+    }
+  };
+
   const startCameraScan = async () => {
     setApproveMsg(null);
-    const BD = (window as any).BarcodeDetector;
-    if (!navigator.mediaDevices?.getUserMedia || !BD) {
-      setApproveMsg({
-        ok: false,
-        text: 'Наведи обычную камеру телефона на QR-код (вход сработает автоматически) или введи 4 цифры ниже.',
-      });
+    // On HTTP (non-HTTPS mobile LAN/Tailscale), browsers block getUserMedia — seamlessly open native phone camera!
+    if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
+      qrPhotoInputRef.current?.click();
       return;
     }
     try {
+      const { default: jsQR } = await import('jsqr');
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' },
         audio: false,
@@ -132,29 +177,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           scanVideoRef.current.play().catch(() => {});
         }
       }, 60);
-      const detector = new BD({ formats: ['qr_code'] });
-      scanTimerRef.current = window.setInterval(async () => {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      scanTimerRef.current = window.setInterval(() => {
         const video = scanVideoRef.current;
-        if (!video || video.readyState < 2) return;
-        try {
-          const codes = await detector.detect(video);
-          for (const c of codes) {
-            const raw = String(c?.rawValue || '');
-            const m = raw.match(/tvcode=(\d{4})/i) || raw.match(/^(\d{4})$/);
-            if (m && m[1]) {
-              stopCameraScan();
-              setApproveCode(m[1]);
-              submitApproveCode(m[1]);
-              return;
-            }
-          }
-        } catch {}
-      }, 320);
+        if (!video || !ctx || video.readyState < 2 || !video.videoWidth) return;
+        const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+        const w = Math.max(1, Math.round(video.videoWidth * scale));
+        const h = Math.max(1, Math.round(video.videoHeight * scale));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        ctx.drawImage(video, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const decoded = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+        const found = decoded?.data ? extractTvCodeFromQr(decoded.data) : null;
+        if (found) {
+          stopCameraScan();
+          setApproveCode(found);
+          submitApproveCode(found);
+        }
+      }, 240);
     } catch {
-      setApproveMsg({
-        ok: false,
-        text: 'Нет доступа к камере. Наведи обычную камеру телефона на QR-код или введи 4 цифры ниже.',
-      });
+      // Fallback to native camera capture if live stream permission was denied
+      qrPhotoInputRef.current?.click();
     }
   };
 
@@ -578,6 +625,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   gap: 10,
                 }}
               >
+                <input
+                  ref={qrPhotoInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    handleQrPhotoFile(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 700 }}>Вход по QR или коду</div>
                   <button
