@@ -9705,10 +9705,16 @@ body.tv-mode .glass-card {
 .ym-likes-hero {
   position: relative;
   overflow: hidden;
-  border-radius: 24px;
-  padding: 12px 16px 18px;
-  background: linear-gradient(180deg, #8b1d1d 0%, #6d312d 44%, #241414 78%, #0a0a0d 100%);
-  margin-bottom: 14px;
+  border-radius: 24px 24px 0 0;
+  padding: 12px 16px 32px;
+  background: linear-gradient(
+    180deg,
+    rgba(139, 29, 29, 0.92) 0%,
+    rgba(109, 49, 45, 0.68) 42%,
+    rgba(36, 18, 18, 0.28) 76%,
+    rgba(10, 10, 13, 0) 100%
+  );
+  margin-bottom: -6px;
 }
 
 .ym-likes-heart-art {

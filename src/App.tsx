@@ -227,7 +227,6 @@ export default function App() {
   const [searchSubTab, setSearchSubTab] = useState<'popular' | 'history'>('popular');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [collectionView, setCollectionView] = useState<'overview' | 'likes' | 'playlists' | 'artists' | 'offline' | 'dislikes'>('overview');
-  const [likesFilter, setLikesFilter] = useState<'all' | 'energetic' | 'calm' | 'ru' | 'foreign' | 'downloaded'>('all');
   const [likesSearchOpen, setLikesSearchOpen] = useState(false);
   const [likesSearch, setLikesSearch] = useState('');
   const [trackActionSheet, setTrackActionSheet] = useState<{ track: SwarmTrack; playlistContext?: Playlist | null } | null>(null);
@@ -6647,17 +6646,11 @@ export default function App() {
             )}
 
             {collectionView === 'likes' && (() => {
-              const isRuTrack = (t: SwarmTrack) => /[а-яё]/i.test(`${t.title} ${t.artist}`);
               const filteredFavs = favoriteTracks.filter((t) => {
                 if (likesSearch.trim()) {
                   const q = likesSearch.toLowerCase();
                   if (!t.title.toLowerCase().includes(q) && !t.artist.toLowerCase().includes(q)) return false;
                 }
-                if (likesFilter === 'energetic') return computeTrackEnergy(t) >= 0.58;
-                if (likesFilter === 'calm') return computeTrackEnergy(t) < 0.52;
-                if (likesFilter === 'ru') return isRuTrack(t);
-                if (likesFilter === 'foreign') return !isRuTrack(t);
-                if (likesFilter === 'downloaded') return downloadedHashes.has(t.hash);
                 return true;
               });
               const allFavsDownloaded =
@@ -6850,27 +6843,6 @@ export default function App() {
                           <span>Слушать</span>
                         </button>
                       </div>
-                    </div>
-
-                    {/* Horizontal filter pills (Screen 1 & 2) */}
-                    <div className="ym-likes-filters">
-                      {[
-                        { id: 'all', label: 'Всё' },
-                        { id: 'energetic', label: 'Бодрое' },
-                        { id: 'calm', label: 'Спокойное' },
-                        { id: 'ru', label: 'Русское' },
-                        { id: 'foreign', label: 'Иностранное' },
-                        { id: 'downloaded', label: 'Скачанное' },
-                      ].map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          className={`ym-likes-pill ${likesFilter === f.id ? 'active' : ''}`}
-                          onClick={() => setLikesFilter(f.id as typeof likesFilter)}
-                        >
-                          {f.label}
-                        </button>
-                      ))}
                     </div>
                   </div>
 
