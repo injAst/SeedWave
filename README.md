@@ -27,6 +27,22 @@ tskey-auth-kSMmzAP85F11CNTRL-wNz9WB4L1Y7qa22H9FTrX7e6LrdrXj7ZJ
 
 ---
 
+## 📱 Подключение с телефона и браузера вне дома (Tailscale)
+
+- **Прямая ссылка на сервер через Tailscale (4G / 5G / любой Wi-Fi):**
+  ```text
+  http://100.104.180.73:3001
+  ```
+- **Домашний Wi-Fi:** `http://192.168.0.232:3001`
+
+### Как подключиться (iPhone / Android / ПК):
+1. Установи **Tailscale**: [iPhone (App Store)](https://apps.apple.com/app/tailscale/id1470499037) · [Android (Google Play)](https://play.google.com/store/apps/details?id=com.tailscale.ipn) · [Windows / macOS](https://tailscale.com/download)
+2. Войди в общий аккаунт Tailscale и включи тумблер подключения.
+3. Открой ссылку **`http://100.104.180.73:3001`** в браузере.
+4. **Для iPhone (как отдельное приложение):** открой в **Safari** → нажми **«Поделиться»** → **«На экран „Домой“»** → **«Добавить»**.
+
+---
+
 ## 📦 Скачать готовые установщики (Release v2.0.0)
 
 Все актуальные сборки всегда доступны в разделе [**Releases → v2.0.0**](https://github.com/injAst/SeedWave/releases/tag/v2.0.0):
