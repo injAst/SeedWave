@@ -7080,9 +7080,30 @@ export default function App() {
                   selectedArtistId={selectedArtistId}
                   deviceName={engineRef.current?.deviceName || 'Слушатель'}
                   authToken={authToken}
+                  favoriteHashes={favoriteHashes}
+                  downloadedHashes={downloadedHashes}
+                  currentTrackHash={currentTrack?.hash || null}
                   onRequireAuth={(reason) => requireAuth(reason)}
                   onSelectArtist={setSelectedArtistId}
                   onPlayTrack={(t) => playTrack(t)}
+                  onPlayTracks={(list, start, shuf) => {
+                    if (list.length === 0) return;
+                    setActiveQueue(list);
+                    setShuffle(Boolean(shuf));
+                    const pick = start || (shuf ? list[Math.floor(Math.random() * list.length)] : list[0]);
+                    playTrack(pick);
+                  }}
+                  onDownloadArtistOffline={(art, list) => downloadTracksOffline(list, art.name)}
+                  onStartWaveByArtist={(art, list) => {
+                    if (list.length === 0) return;
+                    setWaveCharacter('mix');
+                    setWaveSeedTrackHash(list[0].hash);
+                    setIsWaveActive(true);
+                    setTab('wave');
+                    playTrack(list[0], { keepWave: true });
+                    showToast(`🌊 Моя волна по артисту «${art.name}»`);
+                  }}
+                  onOpenTrackSheet={(t) => setTrackActionSheet({ track: t })}
                   onPlayPlaylist={(pl) => handlePlayPlaylist(pl)}
                   onUploadForArtist={(artist, files) => handleFilesSelected(files, artist)}
                   onBindTrackToArtist={handleBindTrackToArtist}
@@ -7144,9 +7165,30 @@ export default function App() {
             selectedArtistId={selectedArtistId}
             deviceName={engineRef.current?.deviceName || 'Слушатель'}
             authToken={authToken}
+            favoriteHashes={favoriteHashes}
+            downloadedHashes={downloadedHashes}
+            currentTrackHash={currentTrack?.hash || null}
             onRequireAuth={(reason) => requireAuth(reason)}
             onSelectArtist={setSelectedArtistId}
             onPlayTrack={(t) => playTrack(t)}
+            onPlayTracks={(list, start, shuf) => {
+              if (list.length === 0) return;
+              setActiveQueue(list);
+              setShuffle(Boolean(shuf));
+              const pick = start || (shuf ? list[Math.floor(Math.random() * list.length)] : list[0]);
+              playTrack(pick);
+            }}
+            onDownloadArtistOffline={(art, list) => downloadTracksOffline(list, art.name)}
+            onStartWaveByArtist={(art, list) => {
+              if (list.length === 0) return;
+              setWaveCharacter('mix');
+              setWaveSeedTrackHash(list[0].hash);
+              setIsWaveActive(true);
+              setTab('wave');
+              playTrack(list[0], { keepWave: true });
+              showToast(`🌊 Моя волна по артисту «${art.name}»`);
+            }}
+            onOpenTrackSheet={(t) => setTrackActionSheet({ track: t })}
             onUploadForArtist={(artist, files) => handleFilesSelected(files, artist)}
             onBindTrackToArtist={handleBindTrackToArtist}
             onToast={showToast}

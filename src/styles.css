@@ -9824,3 +9824,212 @@ body.tv-mode .glass-card {
   cursor: pointer;
   box-shadow: 0 10px 26px rgba(157, 104, 96, 0.28);
 }
+
+/* ============================================================
+   ARTIST PROFILE PAGE (Screens 1-4)
+   ============================================================ */
+
+.ym-art-page {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 32px;
+}
+
+.ym-art-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px 24px 0 0;
+  padding: 12px 16px 28px;
+  background: linear-gradient(
+    180deg,
+    rgba(64, 60, 54, 0.85) 0%,
+    rgba(88, 82, 74, 0.62) 45%,
+    rgba(24, 22, 20, 0.35) 78%,
+    rgba(10, 10, 13, 0) 100%
+  );
+  margin-bottom: 6px;
+}
+
+.ym-art-portrait-wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: clamp(260px, 68vw, 350px);
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 50%, rgba(0, 0, 0, 0.45) 76%, transparent 96%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 50%, rgba(0, 0, 0, 0.45) 76%, transparent 96%);
+}
+
+.ym-art-portrait.cutout {
+  height: 92%;
+  max-width: 90%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+
+.ym-art-portrait.cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  opacity: 0.72;
+}
+
+.ym-art-hero-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-top: clamp(140px, 38vw, 205px);
+}
+
+.ym-art-name {
+  font-size: clamp(28px, 7vw, 42px);
+  font-weight: 900;
+  color: #fff;
+  margin: 0 0 6px;
+  line-height: 1.08;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.65);
+}
+
+.ym-art-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.ym-art-round-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  margin-top: 22px;
+}
+
+.ym-art-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.ym-art-subview {
+  display: flex;
+  flex-direction: column;
+}
+
+.ym-art-release-card {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 6px 4px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  text-align: left;
+  color: #fff;
+}
+.ym-art-release-card:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ym-art-release-cover {
+  width: 82px;
+  height: 82px;
+  border-radius: 14px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.ym-art-release-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.ym-art-release-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ym-art-release-sub {
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.56);
+  margin-top: 4px;
+}
+
+.ym-art-familiar-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  cursor: pointer;
+  text-align: left;
+  color: #fff;
+}
+
+.ym-art-albums-strip {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 4px;
+}
+.ym-art-albums-strip::-webkit-scrollbar { display: none; }
+
+.ym-art-album-card {
+  flex: 0 0 162px;
+  display: flex;
+  flex-direction: column;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  color: #fff;
+}
+
+.ym-art-album-cover {
+  width: 162px;
+  height: 162px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 9px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.ym-art-album-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ym-art-album-sub {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.54);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

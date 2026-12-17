@@ -102,6 +102,7 @@ export interface TrackMeta {
   title: string;
   artist: string;
   artistId?: string;
+  album?: string;
   duration: number;
   size: number;
   mimeType: string;

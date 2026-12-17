@@ -1,14 +1,24 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  Download,
+  Headphones,
+  Heart,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  MoreVertical,
+  Music2,
+  Play,
+  Search,
+  Shuffle,
+  Trash2,
+  Upload,
   UserPlus,
   Users,
-  Play,
-  Upload,
-  Link2,
-  Trash2,
-  Image as ImageIcon,
-  Check,
-  Music2,
+  X,
 } from 'lucide-react';
 import { Artist, Playlist, SwarmTrack, VibeId } from '../types';
 import { compressImageToDataUrl } from '../audio/coverUtils';
@@ -24,13 +34,28 @@ interface ArtistsViewProps {
   selectedArtistId: string | null;
   deviceName: string;
   authToken: string | null;
+  favoriteHashes?: Set<string>;
+  downloadedHashes?: Set<string>;
+  currentTrackHash?: string | null;
   onRequireAuth: (reason: string) => void;
   onSelectArtist: (id: string | null) => void;
   onPlayTrack: (t: SwarmTrack) => void;
+  onPlayTracks?: (list: SwarmTrack[], startTrack?: SwarmTrack, shuffle?: boolean) => void;
   onPlayPlaylist?: (pl: Playlist) => void;
+  onDownloadArtistOffline?: (artist: Artist, list: SwarmTrack[]) => void;
+  onStartWaveByArtist?: (artist: Artist, list: SwarmTrack[]) => void;
+  onOpenTrackSheet?: (t: SwarmTrack) => void;
   onUploadForArtist: (artist: Artist, files: FileList | null) => void;
   onBindTrackToArtist: (hash: string, artist: Artist) => void;
   onToast: (msg: string) => void;
+}
+
+function pluralTracks(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} трек`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} трека`;
+  return `${n} треков`;
 }
 
 export const ArtistsView: React.FC<ArtistsViewProps> = ({
@@ -43,10 +68,17 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   selectedArtistId,
   deviceName,
   authToken,
+  favoriteHashes,
+  downloadedHashes,
+  currentTrackHash,
   onRequireAuth,
   onSelectArtist,
   onPlayTrack,
+  onPlayTracks,
   onPlayPlaylist,
+  onDownloadArtistOffline,
+  onStartWaveByArtist,
+  onOpenTrackSheet,
   onUploadForArtist,
   onBindTrackToArtist,
   onToast,
@@ -58,17 +90,31 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   const [avatar, setAvatar] = useState<string | undefined>(undefined);
   const [bindHash, setBindHash] = useState('');
 
+  const [artistSearchOpen, setArtistSearchOpen] = useState(false);
+  const [artistSearch, setArtistSearch] = useState('');
+  const [artistMenuOpen, setArtistMenuOpen] = useState(false);
+  const [showAllTracks, setShowAllTracks] = useState(false);
+  const [showFamiliarOnly, setShowFamiliarOnly] = useState(false);
+  const [showBindPanel, setShowBindPanel] = useState(false);
+  const [selectedAlbumName, setSelectedAlbumName] = useState<string | null>(null);
+
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const songInputRef = useRef<HTMLInputElement | null>(null);
 
   const selected = artists.find((a) => a.id === selectedArtistId) || null;
 
-  const getArtistTracks = (artist: Artist) =>
-    tracks.filter(
+  const getArtistTracks = (artist: Artist) => {
+    const lower = artist.name.trim().toLowerCase();
+    return tracks.filter(
       (t) =>
         t.artistId === artist.id ||
-        t.artist.trim().toLowerCase() === artist.name.trim().toLowerCase()
+        t.artist.trim().toLowerCase() === lower ||
+        t.artist
+          .toLowerCase()
+          .split(/,|&|feat\.|ft\./i)
+          .some((part) => part.trim() === lower)
     );
+  };
 
   const handleCreate = async () => {
     if (!authToken) {
@@ -116,16 +162,134 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
       method: 'DELETE',
       headers: { Authorization: `Bearer ${authToken}` },
     });
+    setArtistMenuOpen(false);
     onSelectArtist(null);
     onToast(`Автор «${artist.name}» удалён`);
   };
 
+  const artistAlbums = useMemo(() => {
+    if (!selected) return [] as Array<{ name: string; tracks: SwarmTrack[]; cover?: string }>;
+    const list = getArtistTracks(selected);
+    const byAlbum = new Map<string, SwarmTrack[]>();
+    for (const tr of list) {
+      const alb = (tr.album || '').trim() || 'Синглы';
+      if (!byAlbum.has(alb)) byAlbum.set(alb, []);
+      byAlbum.get(alb)!.push(tr);
+    }
+    // Also attach playlists explicitly tied to this artist
+    const artistPls = playlists.filter((pl) => pl.artistId === selected.id);
+    for (const pl of artistPls) {
+      if (!byAlbum.has(pl.name)) {
+        const plTracks = pl.trackHashes
+          .map((h) => tracks.find((t) => t.hash === h))
+          .filter((x): x is SwarmTrack => Boolean(x));
+        if (plTracks.length > 0) byAlbum.set(pl.name, plTracks);
+      }
+    }
+    return Array.from(byAlbum.entries())
+      .map(([albName, albTracks]) => ({
+        name: albName,
+        tracks: albTracks,
+        cover: loadCovers ? albTracks.map((t) => covers[t.hash]).find(Boolean) : undefined,
+      }))
+      .sort((a, b) => b.tracks.length - a.tracks.length);
+  }, [selected, tracks, playlists, covers, loadCovers]);
+
   if (selected) {
     const artistTracks = getArtistTracks(selected);
+    const familiarTracks = favoriteHashes
+      ? artistTracks.filter((t) => favoriteHashes.has(t.hash))
+      : [];
     const otherTracks = tracks.filter((t) => !artistTracks.some((x) => x.hash === t.hash));
+    const allDownloaded =
+      artistTracks.length > 0 &&
+      Boolean(downloadedHashes) &&
+      artistTracks.every((t) => downloadedHashes?.has(t.hash));
+
+    const heroPhoto =
+      selected.wavePhotoUrl ||
+      selected.avatarDataUrl ||
+      (loadCovers && artistTracks[0] ? covers[artistTracks[0].hash] : undefined);
+
+    const latestRelease =
+      artistAlbums.find((a) => a.name !== 'Синглы') ||
+      artistAlbums[0] ||
+      (artistTracks[0]
+        ? {
+            name: artistTracks[0].title,
+            tracks: [artistTracks[0]],
+            cover: loadCovers ? covers[artistTracks[0].hash] : undefined,
+          }
+        : null);
+
+    const q = artistSearch.trim().toLowerCase();
+    const searchFilteredTracks = q
+      ? artistTracks.filter(
+          (t) =>
+            t.title.toLowerCase().includes(q) ||
+            t.artist.toLowerCase().includes(q) ||
+            (t.album || '').toLowerCase().includes(q)
+        )
+      : artistTracks;
+
+    const activeAlbumObj = selectedAlbumName
+      ? artistAlbums.find((a) => a.name === selectedAlbumName) || null
+      : null;
+
+    const playList = (list: SwarmTrack[], start?: SwarmTrack, shuf = false) => {
+      if (list.length === 0) return;
+      if (onPlayTracks) {
+        onPlayTracks(list, start, shuf);
+      } else {
+        const pick = start || (shuf ? list[Math.floor(Math.random() * list.length)] : list[0]);
+        onPlayTrack(pick);
+      }
+    };
+
+    const renderTrackItem = (t: SwarmTrack, queueSource: SwarmTrack[]) => {
+      const isActive = currentTrackHash === t.hash;
+      const cUrl = loadCovers ? covers[t.hash] : undefined;
+      const isDl = Boolean(downloadedHashes?.has(t.hash));
+      return (
+        <div
+          key={t.hash}
+          className={`ym-pl-track-row ${isActive ? 'active' : ''}`}
+          onClick={() => playList(queueSource, t, false)}
+        >
+          <div
+            className="ym-pl-track-cover"
+            style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+          >
+            {!cUrl && <Music2 size={18} color="#fff" />}
+          </div>
+          <div className="ym-pl-track-info">
+            <div className="ym-pl-track-title" style={isActive ? { color: '#ff6b2b' } : undefined}>
+              {t.title}
+            </div>
+            <div className="ym-pl-track-artist">{t.artist}</div>
+          </div>
+          {isDl && (
+            <span className="ym-pl-dl-badge" title="Скачан на устройство">
+              <Download size={15} color="#2ee6a8" />
+            </span>
+          )}
+          <button
+            type="button"
+            className="ym-pl-more-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onOpenTrackSheet) onOpenTrackSheet(t);
+            }}
+            aria-label="Меню трека"
+          >
+            <MoreVertical size={18} />
+          </button>
+        </div>
+      );
+    };
 
     return (
-      <div>
+      <div className="ym-art-page">
         <input
           ref={songInputRef}
           type="file"
@@ -138,178 +302,451 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           }}
         />
 
-        <div className="section-header">
-          <button className="btn-secondary" onClick={() => onSelectArtist(null)}>
-            ← Все авторы
-          </button>
-          {authToken && (
-            <button className="btn-secondary btn-danger" onClick={() => handleDelete(selected)}>
-              <Trash2 size={14} /> Удалить автора
-            </button>
+        {/* Hero Section with Seamless Portrait Fade (Screen 1) */}
+        <div
+          className="ym-art-hero"
+          style={artistSearchOpen ? { paddingBottom: 8, background: 'transparent' } : undefined}
+        >
+          {heroPhoto && !artistSearchOpen && (
+            <div className="ym-art-portrait-wrap" aria-hidden="true">
+              <img
+                src={heroPhoto}
+                alt={selected.name}
+                className={selected.wavePhotoUrl ? 'ym-art-portrait cutout' : 'ym-art-portrait cover'}
+              />
+            </div>
           )}
-        </div>
 
-        {/* Artist Profile Banner */}
-        <div className="panel-card" style={{ marginBottom: 18 }}>
-          <div className="row" style={{ gap: 18, flexWrap: 'wrap' }}>
-            <div
-              className="artist-avatar-lg"
-              style={{
-                background:
-                  loadCovers && selected.avatarDataUrl
-                    ? `url(${selected.avatarDataUrl}) center/cover`
-                    : 'var(--gradient)',
+          {/* Top Nav Bar */}
+          <div className="ym-pl-topbar">
+            <button
+              type="button"
+              className="ym-pl-nav-btn"
+              onClick={() => {
+                if (artistSearchOpen) {
+                  setArtistSearchOpen(false);
+                  setArtistSearch('');
+                  return;
+                }
+                if (activeAlbumObj) {
+                  setSelectedAlbumName(null);
+                  return;
+                }
+                if (showAllTracks || showFamiliarOnly) {
+                  setShowAllTracks(false);
+                  setShowFamiliarOnly(false);
+                  return;
+                }
+                onSelectArtist(null);
               }}
+              aria-label="Назад"
             >
-              {(!loadCovers || !selected.avatarDataUrl) && (
-                <span style={{ fontSize: 34, fontWeight: 800 }}>
-                  {selected.name.slice(0, 1).toUpperCase()}
-                </span>
-              )}
-            </div>
-            <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span className="editorial-tag">ARTIST PROFILE • {artistTracks.length} ТРЕК.</span>
-              <h2 style={{ fontSize: 28, fontWeight: 800 }}>{selected.name}</h2>
-              {selected.bio && <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{selected.bio}</p>}
-              <div className="row" style={{ flexWrap: 'wrap', marginTop: 4 }}>
-                {artistTracks.length > 0 && (
-                  <button className="btn-primary" onClick={() => onPlayTrack(artistTracks[0])}>
-                    <Play size={15} /> Слушать автора
-                  </button>
-                )}
-                {authToken && (
-                  <button className="btn-secondary" onClick={() => songInputRef.current?.click()}>
-                    <Upload size={15} /> Загрузить песни автору
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Bind existing track to this artist (authenticated users only) */}
-        {authToken && otherTracks.length > 0 && (
-          <div className="panel-card" style={{ marginBottom: 18 }}>
-            <h3><Link2 size={16} color="var(--accent)" /> Привязать существующий трек из роя</h3>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <select
-                className="input"
-                style={{ flex: 1, minWidth: 200 }}
-                value={bindHash}
-                onChange={(e) => setBindHash(e.target.value)}
-              >
-                <option value="">— Выбери трек —</option>
-                {otherTracks.map((t) => (
-                  <option key={t.hash} value={t.hash}>
-                    {t.title} ({t.artist})
-                  </option>
-                ))}
-              </select>
+              <ArrowLeft size={22} />
+            </button>
+            <div className="ym-pl-topbar-right">
               <button
-                className="btn-primary"
-                disabled={!bindHash}
-                onClick={() => {
-                  if (!bindHash) return;
-                  onBindTrackToArtist(bindHash, selected);
-                  setBindHash('');
-                }}
+                type="button"
+                className="ym-pl-nav-btn"
+                onClick={() => setArtistSearchOpen((v) => !v)}
+                aria-label="Поиск треков артиста"
               >
-                Привязать
+                <Search size={21} />
+              </button>
+              <button
+                type="button"
+                className="ym-pl-nav-btn"
+                onClick={() => setArtistMenuOpen((v) => !v)}
+                aria-label="Меню артиста"
+              >
+                <MoreVertical size={21} />
               </button>
             </div>
           </div>
-        )}
 
-        {/* Artist Albums (grouped from artist playlists) */}
-        {(() => {
-          const nmLower = selected.name.trim().toLowerCase();
-          const artistAlbums = playlists.filter(
-            (p) =>
-              (p.description || '').toLowerCase().includes(nmLower) &&
-              p.trackHashes.length > 0
-          );
-          if (artistAlbums.length === 0) return null;
-          return (
-            <div style={{ marginBottom: 22 }}>
-              <div className="section-header" style={{ marginBottom: 10 }}>
-                <h2 style={{ fontSize: 18 }}>Альбомы ({artistAlbums.length})</h2>
+          {artistSearchOpen && (
+            <div className="search-page-bar" style={{ position: 'relative', zIndex: 2, marginBottom: 4 }}>
+              <Search size={18} color="rgba(255,255,255,0.55)" />
+              <input
+                className="search-input"
+                placeholder={`Поиск треков ${selected.name}...`}
+                value={artistSearch}
+                onChange={(e) => setArtistSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setArtistSearch('');
+                    setArtistSearchOpen(false);
+                  }
+                }}
+                autoFocus
+              />
+              <button
+                type="button"
+                className="pill-ctrl-btn"
+                style={{ width: 26, height: 26 }}
+                onClick={() => {
+                  if (artistSearch) setArtistSearch('');
+                  else setArtistSearchOpen(false);
+                }}
+                aria-label="Очистить поиск"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+
+          {!artistSearchOpen && (
+            <div className="ym-art-hero-center">
+              <h2 className="ym-art-name">{selected.name}</h2>
+              <div className="ym-art-stats">
+                <Headphones size={15} />
+                <span>
+                  {pluralTracks(artistTracks.length)}
+                  {artistAlbums.length > 0 ? ` • ${artistAlbums.length} альб.` : ''}
+                </span>
               </div>
-              <div className="collection-playlists-strip">
-                {artistAlbums.map((alb) => {
-                  const firstTr = tracks.find((tr) => tr.hash === alb.trackHashes[0]);
-                  const albCov = alb.coverDataUrl || (firstTr && loadCovers ? covers[firstTr.hash] : undefined);
-                  return (
-                    <button
-                      key={alb.id}
-                      type="button"
-                      className="collection-pl-card"
-                      onClick={() => {
-                        if (onPlayPlaylist) onPlayPlaylist(alb);
-                        else if (firstTr) onPlayTrack(firstTr);
-                      }}
-                    >
-                      <div
-                        className="collection-pl-cover"
-                        style={{
-                          background: albCov
-                            ? `url(${albCov}) center/cover`
-                            : firstTr?.coverGradient || alb.coverGradient,
-                        }}
-                      >
-                        {!albCov && <Music2 size={30} color="rgba(255,255,255,0.65)" />}
-                      </div>
-                      <div className="collection-pl-name">{alb.name}</div>
-                      <div className="collection-pl-sub">{alb.trackHashes.length} трек.</div>
-                    </button>
-                  );
-                })}
+
+              {/* 3 Big Round Buttons (Screen 1): Shuffle / Download / Play */}
+              <div className="ym-art-round-row">
+                <button
+                  type="button"
+                  className="ym-pl-round-wrap"
+                  onClick={() => playList(artistTracks, undefined, true)}
+                  disabled={artistTracks.length === 0}
+                >
+                  <span className="ym-pl-round-btn secondary">
+                    <Shuffle size={22} />
+                  </span>
+                  <span>Микс</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ym-pl-round-wrap"
+                  onClick={() => onDownloadArtistOffline && onDownloadArtistOffline(selected, artistTracks)}
+                  disabled={artistTracks.length === 0}
+                >
+                  <span className={`ym-pl-round-btn secondary ${allDownloaded ? 'downloaded' : ''}`}>
+                    {allDownloaded ? <Check size={22} /> : <Download size={22} />}
+                  </span>
+                  <span>{allDownloaded ? 'Скачано' : 'Скачать'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ym-pl-round-wrap"
+                  onClick={() => playList(artistTracks, artistTracks[0], false)}
+                  disabled={artistTracks.length === 0}
+                >
+                  <span className="ym-pl-round-btn primary">
+                    <Play size={26} fill="#fff" color="#fff" style={{ marginLeft: 3 }} />
+                  </span>
+                  <span>Слушать</span>
+                </button>
               </div>
             </div>
-          );
-        })()}
-
-        {/* Artist Tracks */}
-        <div className="section-header">
-          <h2 style={{ fontSize: 18 }}>Треки автора ({artistTracks.length})</h2>
+          )}
         </div>
 
-        {artistTracks.length === 0 ? (
-          <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-            У этого автора пока нет треков. Загрузи MP3/WAV кнопкой выше или привяжи существующий трек!
+        {/* If searching or viewing a specific album/full list */}
+        {artistSearchOpen ? (
+          <div className="ym-pl-tracks">
+            {searchFilteredTracks.length === 0 ? (
+              <div className="ym-pl-empty">Ничего не найдено</div>
+            ) : (
+              searchFilteredTracks.map((t) => renderTrackItem(t, searchFilteredTracks))
+            )}
+          </div>
+        ) : activeAlbumObj ? (
+          <div className="ym-art-subview">
+            <div className="section-header" style={{ marginBottom: 12 }}>
+              <button type="button" className="btn-secondary" onClick={() => setSelectedAlbumName(null)}>
+                ← {selected.name}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => playList(activeAlbumObj.tracks, activeAlbumObj.tracks[0], false)}
+              >
+                <Play size={14} /> Слушать альбом
+              </button>
+            </div>
+            <h3 style={{ fontSize: 22, fontWeight: 900, marginBottom: 12 }}>
+              {activeAlbumObj.name} ({activeAlbumObj.tracks.length})
+            </h3>
+            <div className="ym-pl-tracks">
+              {activeAlbumObj.tracks.map((t) => renderTrackItem(t, activeAlbumObj.tracks))}
+            </div>
+          </div>
+        ) : showFamiliarOnly ? (
+          <div className="ym-art-subview">
+            <div className="section-header" style={{ marginBottom: 12 }}>
+              <button type="button" className="btn-secondary" onClick={() => setShowFamiliarOnly(false)}>
+                ← {selected.name}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => playList(familiarTracks, familiarTracks[0], false)}
+              >
+                <Play size={14} /> Слушать
+              </button>
+            </div>
+            <h3 style={{ fontSize: 22, fontWeight: 900, marginBottom: 12 }}>
+              Знакомое вам ({familiarTracks.length})
+            </h3>
+            <div className="ym-pl-tracks">
+              {familiarTracks.map((t) => renderTrackItem(t, familiarTracks))}
+            </div>
+          </div>
+        ) : showAllTracks ? (
+          <div className="ym-art-subview">
+            <div className="section-header" style={{ marginBottom: 12 }}>
+              <button type="button" className="btn-secondary" onClick={() => setShowAllTracks(false)}>
+                ← {selected.name}
+              </button>
+            </div>
+            <h3 style={{ fontSize: 22, fontWeight: 900, marginBottom: 12 }}>
+              Все треки ({artistTracks.length})
+            </h3>
+            <div className="ym-pl-tracks">
+              {artistTracks.map((t) => renderTrackItem(t, artistTracks))}
+            </div>
           </div>
         ) : (
-          <div className="track-list">
-            {artistTracks.map((t) => {
-              const cUrl = loadCovers ? covers[t.hash] : undefined;
-              return (
-                <div key={t.hash} className="track-card" onClick={() => onPlayTrack(t)}>
+          <div className="ym-art-sections">
+            {/* 1. Новый релиз (Screen 2) */}
+            {latestRelease && (
+              <section className="ym-col-sec">
+                <div className="ym-col-sec-title">Новый релиз</div>
+                <button
+                  type="button"
+                  className="ym-art-release-card"
+                  onClick={() => {
+                    if (latestRelease.tracks.length > 1) {
+                      setSelectedAlbumName(latestRelease.name);
+                    } else {
+                      playList(latestRelease.tracks, latestRelease.tracks[0], false);
+                    }
+                  }}
+                >
                   <div
-                    className="track-cover"
-                    style={{ background: cUrl ? `url(${cUrl}) center/cover` : t.coverGradient }}
+                    className="ym-art-release-cover"
+                    style={{
+                      background: latestRelease.cover
+                        ? `url(${latestRelease.cover}) center/cover`
+                        : latestRelease.tracks[0]?.coverGradient || 'var(--gradient)',
+                    }}
                   >
-                    {!cUrl && <Music2 size={18} />}
+                    {!latestRelease.cover && <Music2 size={28} color="#fff" />}
                   </div>
-                  <div className="track-info">
-                    <div className="track-title">{t.title}</div>
-                    <div className="track-meta">{t.artist} • Сидов: {t.seedsCount}</div>
+                  <div className="ym-art-release-meta">
+                    <div className="ym-art-release-title">{latestRelease.name}</div>
+                    <div className="ym-art-release-sub">
+                      {latestRelease.tracks.length > 1
+                        ? `альбом • ${pluralTracks(latestRelease.tracks.length)}`
+                        : 'сингл'}
+                    </div>
                   </div>
-                  <div className="track-seed-col">
-                    <span className="seed-pill">Сидов: {t.seedsCount}</span>
-                  </div>
-                  <div className="track-actions">
-                    <button className="icon-btn">
-                      <Play size={15} />
-                    </button>
-                  </div>
+                  <ChevronRight size={20} color="rgba(255,255,255,0.45)" />
+                </button>
+              </section>
+            )}
+
+            {/* 2. Популярные треки > (Horizontal 3-row columns like Screens 2-3) */}
+            {artistTracks.length > 0 && (
+              <section className="ym-col-sec">
+                <button
+                  type="button"
+                  className="ym-col-sec-head"
+                  onClick={() => setShowAllTracks(true)}
+                >
+                  <span className="ym-col-sec-title">
+                    Популярные треки <ChevronRight size={20} color="rgba(255,255,255,0.65)" />
+                  </span>
+                </button>
+                <div className="ym-col-cols-strip">
+                  {Array.from({ length: Math.ceil(Math.min(artistTracks.length, 15) / 3) }).map((_, colIdx) => (
+                    <div key={colIdx} className="ym-col-track-col">
+                      {artistTracks.slice(colIdx * 3, colIdx * 3 + 3).map((t) => renderTrackItem(t, artistTracks))}
+                    </div>
+                  ))}
                 </div>
-              );
-            })}
+              </section>
+            )}
+
+            {/* 3. Знакомое вам > (Screen 3 — user's liked tracks of this artist) */}
+            {familiarTracks.length > 0 && (
+              <button
+                type="button"
+                className="ym-art-familiar-row"
+                onClick={() => setShowFamiliarOnly(true)}
+              >
+                <span className="ym-col-heart-badge" style={{ width: 58, height: 58, borderRadius: 16 }}>
+                  <Heart size={26} fill="#fff" color="#fff" />
+                </span>
+                <span className="ym-col-sec-titles">
+                  <span className="ym-col-sec-title">
+                    Знакомое вам <ChevronRight size={20} color="rgba(255,255,255,0.65)" />
+                  </span>
+                  <span className="ym-col-sec-sub">{pluralTracks(familiarTracks.length)}</span>
+                </span>
+              </button>
+            )}
+
+            {/* 4. Моя волна по артисту (Screen 4) */}
+            {onStartWaveByArtist && artistTracks.length > 0 && (
+              <section className="ym-col-sec">
+                <div className="ym-col-sec-title">Моя волна по артисту</div>
+                <button
+                  type="button"
+                  className="ym-pl-wave-banner"
+                  style={{ marginTop: 2 }}
+                  onClick={() => onStartWaveByArtist(selected, artistTracks)}
+                >
+                  <span className="ym-pl-wave-sub">Моя волна по артисту</span>
+                  <span className="ym-pl-wave-name">
+                    <Play size={15} fill="#fff" color="#fff" /> {selected.name}
+                  </span>
+                </button>
+              </section>
+            )}
+
+            {/* 5. Популярные альбомы > (Horizontal square album carousel like Screen 4) */}
+            {artistAlbums.length > 0 && (
+              <section className="ym-col-sec">
+                <div className="ym-col-sec-title">
+                  Популярные альбомы <ChevronRight size={20} color="rgba(255,255,255,0.5)" />
+                </div>
+                <div className="ym-art-albums-strip">
+                  {artistAlbums.map((alb) => (
+                    <button
+                      key={alb.name}
+                      type="button"
+                      className="ym-art-album-card"
+                      onClick={() => setSelectedAlbumName(alb.name)}
+                    >
+                      <div
+                        className="ym-art-album-cover"
+                        style={{
+                          background: alb.cover
+                            ? `url(${alb.cover}) center/cover`
+                            : alb.tracks[0]?.coverGradient || 'var(--gradient)',
+                        }}
+                      >
+                        {!alb.cover && <Layers size={34} color="rgba(255,255,255,0.7)" />}
+                      </div>
+                      <div className="ym-art-album-title">{alb.name}</div>
+                      <div className="ym-art-album-sub">
+                        {selected.name} • {alb.tracks.length}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {showBindPanel && otherTracks.length > 0 && (
+              <div className="panel-card">
+                <h3 style={{ marginBottom: 10 }}>
+                  <Link2 size={16} color="var(--accent)" /> Привязать трек из библиотеки
+                </h3>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <select
+                    className="input"
+                    style={{ flex: 1, minWidth: 200 }}
+                    value={bindHash}
+                    onChange={(e) => setBindHash(e.target.value)}
+                  >
+                    <option value="">Выбери трек...</option>
+                    {otherTracks.slice(0, 120).map((t) => (
+                      <option key={t.hash} value={t.hash}>
+                        {t.artist} — {t.title}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={!bindHash}
+                    onClick={() => {
+                      if (!bindHash) return;
+                      onBindTrackToArtist(bindHash, selected);
+                      setBindHash('');
+                    }}
+                  >
+                    Привязать
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Artist 3-dot options bottom sheet */}
+        {artistMenuOpen && (
+          <div className="tas-backdrop" onClick={() => setArtistMenuOpen(false)}>
+            <div className="tas-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="tas-handle" />
+              <div className="tas-list">
+                <button
+                  type="button"
+                  className="tas-row"
+                  onClick={() => {
+                    setArtistMenuOpen(false);
+                    songInputRef.current?.click();
+                  }}
+                >
+                  <Upload size={20} />
+                  <span>Загрузить треки для {selected.name}</span>
+                </button>
+                <button
+                  type="button"
+                  className="tas-row"
+                  onClick={() => {
+                    setArtistMenuOpen(false);
+                    setShowBindPanel((v) => !v);
+                  }}
+                >
+                  <Link2 size={20} />
+                  <span>Привязать существующий трек</span>
+                </button>
+                {onPlayPlaylist &&
+                  playlists
+                    .filter((pl) => pl.artistId === selected.id)
+                    .slice(0, 1)
+                    .map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        className="tas-row"
+                        onClick={() => {
+                          setArtistMenuOpen(false);
+                          onPlayPlaylist(pl);
+                        }}
+                      >
+                        <Play size={20} />
+                        <span>Открыть плейлист «{pl.name}»</span>
+                      </button>
+                    ))}
+                {authToken && (
+                  <button
+                    type="button"
+                    className="tas-row danger"
+                    onClick={() => handleDelete(selected)}
+                  >
+                    <Trash2 size={20} />
+                    <span>Удалить автора</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>
     );
   }
 
+  // ==================== ALL ARTISTS GRID ====================
   return (
     <div>
       <input
@@ -321,10 +758,10 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           const f = e.target.files?.[0];
           if (f) {
             try {
-              const url = await compressImageToDataUrl(f, 320, 0.8);
+              const url = await compressImageToDataUrl(f, 512, 0.82);
               setAvatar(url);
             } catch {
-              onToast('Не удалось обработать фото');
+              onToast('Не удалось загрузить фото');
             }
           }
           e.target.value = '';
@@ -332,57 +769,66 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
       />
 
       <div className="section-header">
-        <div>
-          <span className="editorial-tag">04 / ARTISTS</span>
-          <h2 style={{ marginTop: 4 }}>Авторы ({artists.length})</h2>
-        </div>
-        {authToken && (
-          <button
-            className="btn-primary"
-            onClick={() => setCreating(!creating)}
-          >
-            <UserPlus size={16} /> Создать автора
-          </button>
-        )}
+        <h2>Авторы ({artists.length})</h2>
+        <button
+          className="btn-primary"
+          onClick={() => {
+            if (!authToken) {
+              onRequireAuth('Войди в аккаунт, чтобы создать автора');
+              return;
+            }
+            setCreating(!creating);
+          }}
+        >
+          <UserPlus size={15} /> Создать автора
+        </button>
       </div>
 
-      {authToken && creating && (
+      {creating && (
         <div className="panel-card" style={{ marginBottom: 18 }}>
           <h3>Новый автор</h3>
-          <div className="grid-2">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="row" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div
+              className="artist-avatar-lg"
+              style={{
+                width: 88,
+                height: 88,
+                background: avatar ? `url(${avatar}) center/cover` : 'var(--gradient)',
+                cursor: 'pointer',
+              }}
+              onClick={() => avatarInputRef.current?.click()}
+              title="Выбрать аватар"
+            >
+              {!avatar && <ImageIcon size={26} color="#fff" />}
+            </div>
+            <div style={{ flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input
                 className="input"
-                placeholder="Имя или псевдоним автора"
+                placeholder="Имя исполнителя"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
-              <textarea
+              <input
                 className="input"
-                rows={2}
-                placeholder="Краткое описание / жанр"
+                placeholder="Краткое описание (необязательно)"
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
               />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <select
-                className="input"
-                value={vibe}
-                onChange={(e) => setVibe(e.target.value as Exclude<VibeId, 'all'>)}
-              >
-                <option value="night">🌃 Ночной драйв</option>
-                <option value="energy">⚡ Энергия</option>
-                <option value="chill">🌅 Чилл</option>
-                <option value="focus">🧊 Фокус</option>
-                <option value="rain">🌧️ Дождь</option>
-              </select>
-              <button className="btn-secondary" onClick={() => avatarInputRef.current?.click()}>
-                <ImageIcon size={15} /> {avatar ? 'Аватарка выбрана ✓' : 'Загрузить аватарку автора'}
-              </button>
-              <div className="row">
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {(['night', 'chill', 'energy', 'focus'] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`chip ${vibe === v ? 'active' : ''}`}
+                    onClick={() => setVibe(v)}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+              <div className="row" style={{ gap: 8 }}>
                 <button className="btn-primary" onClick={handleCreate}>
-                  <Check size={15} /> Создать автора
+                  <Check size={15} /> Создать
                 </button>
                 <button className="btn-secondary" onClick={() => setCreating(false)}>
                   Отмена
@@ -394,39 +840,32 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
       )}
 
       {artists.length === 0 ? (
-        <div className="panel-card" style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-          Авторов пока нет. Создай первого автора, привяжи к нему песни — и их можно будет искать по имени!
+        <div className="panel-card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
+          <Users size={34} style={{ marginBottom: 10, opacity: 0.5 }} />
+          <div>Авторов пока нет.</div>
         </div>
       ) : (
-        <div className="media-grid">
+        <div className="artists-grid">
           {artists.map((a) => {
-            const count = getArtistTracks(a).length;
+            const aTracks = getArtistTracks(a);
+            const fallbackCover = loadCovers && aTracks[0] ? covers[aTracks[0].hash] : undefined;
+            const ava = a.avatarDataUrl || a.wavePhotoUrl || fallbackCover;
             return (
               <TiltCard
                 key={a.id}
                 enabled={enable3D}
-                className="media-tile artist-tile"
+                className="artist-card"
                 onClick={() => onSelectArtist(a.id)}
               >
                 <div
-                  className="artist-tile-avatar"
-                  style={{
-                    background:
-                      loadCovers && a.avatarDataUrl
-                        ? `url(${a.avatarDataUrl}) center/cover`
-                        : 'var(--gradient)',
-                  }}
+                  className="artist-avatar"
+                  style={{ background: ava ? `url(${ava}) center/cover` : 'var(--gradient)' }}
                 >
-                  {(!loadCovers || !a.avatarDataUrl) && (
-                    <span style={{ fontSize: 32, fontWeight: 800 }}>
-                      {a.name.slice(0, 1).toUpperCase()}
-                    </span>
-                  )}
+                  {!ava && <Users size={28} color="#fff" />}
                 </div>
-                <div className="media-tile-title" style={{ textAlign: 'center' }}>{a.name}</div>
-                <div className="media-tile-sub" style={{ textAlign: 'center' }}>
-                  <Users size={11} style={{ display: 'inline', marginRight: 4 }} />
-                  {count} трек.
+                <div className="artist-card-name">{a.name}</div>
+                <div className="artist-card-meta">
+                  <Users size={12} /> {pluralTracks(aTracks.length)}
                 </div>
               </TiltCard>
             );
