@@ -4875,8 +4875,8 @@ export default function App() {
             </div>
           </div>
         )}
-        {/* Desktop Top-Right Sticker Badge "2026" (Yandex Music / Discord Checkpoint style) */}
-        {!isTVDevice && !isMobileDevice && (
+        {/* Desktop Top-Right Sticker Badge "2026" (shown only on My Wave!) */}
+        {!isTVDevice && !isMobileDevice && tab === 'wave' && !isSearchPageOpen && (
           <button
             type="button"
             className="year-wrap-corner-badge"
@@ -4931,18 +4931,20 @@ export default function App() {
                 />
               )}
             </button>
-            <button
-              type="button"
-              className="year-wrap-mobile-btn"
-              onClick={() => setYearWrapOpen(true)}
-              title="Итоги года 2026"
-              aria-label="Итоги года 2026"
-            >
-              <span className="year-wrap-sticker sm">
-                <span>20</span>
-                <span>26</span>
-              </span>
-            </button>
+            {tab === 'wave' && !isSearchPageOpen && (
+              <button
+                type="button"
+                className="year-wrap-mobile-btn"
+                onClick={() => setYearWrapOpen(true)}
+                title="Итоги года 2026"
+                aria-label="Итоги года 2026"
+              >
+                <span className="year-wrap-sticker sm">
+                  <span>20</span>
+                  <span>26</span>
+                </span>
+              </button>
+            )}
             <button
               className={`icon-btn ${desktopSearchOpen || normalizedQuery ? 'active' : ''}`}
               onClick={() => {
