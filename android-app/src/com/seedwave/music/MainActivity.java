@@ -21,6 +21,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONArray;
 
@@ -127,6 +129,19 @@ public class MainActivity extends Activity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setFitsSystemWindows(false);
         setContentView(webView);
+
+        // Android 13/14/15 Predictive Back gesture interception (routes system edge-swipe Back into SeedWave!)
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                new OnBackInvokedCallback() {
+                    @Override
+                    public void onBackInvoked() {
+                        triggerBackNavigation();
+                    }
+                }
+            );
+        }
         if (webView.getParent() instanceof View) {
             ((View) webView.getParent()).setFitsSystemWindows(false);
         }
@@ -448,7 +463,7 @@ public class MainActivity extends Activity {
             if (canOverlay() && hasTrackLoaded) {
                 moveTaskToBack(true);
             } else {
-                super.onBackPressed();
+                finish();
             }
         } else {
             lastBackPress = now;
@@ -456,8 +471,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override
-    public void onBackPressed() {
+    private void triggerBackNavigation() {
         if (webView != null) {
             webView.evaluateJavascript(
                 "(function(){ return Boolean(window.__seedwaveHandleBack && window.__seedwaveHandleBack()); })()",
@@ -478,6 +492,11 @@ public class MainActivity extends Activity {
             return;
         }
         handleRootBackExit();
+    }
+
+    @Override
+    public void onBackPressed() {
+        triggerBackNavigation();
     }
 
     public class SeedWaveBridge {

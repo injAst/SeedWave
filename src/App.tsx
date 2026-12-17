@@ -1599,6 +1599,42 @@ export default function App() {
     };
   }, []);
 
+  // Browser / PWA system Back gesture interception via History API (Chrome on Android, Safari on iPhone)
+  useEffect(() => {
+    if (!isMobileDevice || isAndroidApk) return;
+    let lastRootBackAt = 0;
+    try {
+      window.history.replaceState({ seedwaveRoot: true }, '');
+      window.history.pushState({ seedwaveGuard: true }, '');
+    } catch {
+      // ignore
+    }
+    const onPopState = () => {
+      const handled = handleAppBackRef.current();
+      if (handled) {
+        try {
+          window.history.pushState({ seedwaveGuard: true }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const now = Date.now();
+      if (now - lastRootBackAt < 2000) {
+        return; // Allow browser to leave on second Back gesture
+      }
+      lastRootBackAt = now;
+      actionsRef.current?.showToast('Сделай жест «Назад» ещё раз, чтобы выйти');
+      try {
+        window.history.pushState({ seedwaveGuard: true }, '');
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isMobileDevice, isAndroidApk]);
+
   // iPhone-style left-edge swipe-right gesture to go Back inside the app (Mobile only)
   useEffect(() => {
     if (!isMobileDevice) return;
