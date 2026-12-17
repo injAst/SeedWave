@@ -5987,6 +5987,38 @@ export default function App() {
             onOpenCarMode={() => setCarModeOpen(true)}
             onShareTrack={handleShareTrack}
             onAddToPlaylist={(tr) => setTrackActionSheet({ track: tr })}
+            onOpenTrackPlaylist={(tr) => {
+              const targetPl =
+                playlists.find((p) => p.artistId && p.trackHashes.includes(tr.hash)) ||
+                playlists.find((p) => p.trackHashes.includes(tr.hash)) ||
+                null;
+              if (targetPl) {
+                setSelectedPlaylistId(targetPl.id);
+                setTab('favorites');
+                setCollectionView('playlists');
+              } else {
+                const art =
+                  artistLookup.byId.get(tr.artistId || '') ||
+                  artistLookup.byName.get(tr.artist.trim().toLowerCase());
+                if (art) {
+                  setSelectedArtistId(art.id);
+                  setTab('favorites');
+                  setCollectionView('artists');
+                }
+              }
+            }}
+            onOpenArtistByName={(artName, tr) => {
+              const lower = artName.trim().toLowerCase();
+              const found =
+                artistLookup.byName.get(lower) ||
+                artists.find((a) => a.name.trim().toLowerCase() === lower) ||
+                (tr ? artistLookup.byId.get(tr.artistId || '') : undefined);
+              if (found) {
+                setSelectedArtistId(found.id);
+                setTab('favorites');
+                setCollectionView('artists');
+              }
+            }}
             onCycleSleepTimer={cycleSleepTimer}
             sleepRemainingMin={sleepRemainingMin}
             sleepAtTrackEnd={sleepAtTrackEnd}
@@ -11343,7 +11375,31 @@ export default function App() {
         <div className="tas-backdrop" onClick={() => setPcMoreOpen(false)}>
           <div className="tas-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="tas-handle" />
-            <div className="tas-header">
+            <div
+              className="tas-header"
+              style={{ cursor: 'pointer' }}
+              onClick={() => {
+                setPcMoreOpen(false);
+                const targetPl =
+                  playlists.find((p) => p.artistId && p.trackHashes.includes(currentTrack.hash)) ||
+                  playlists.find((p) => p.trackHashes.includes(currentTrack.hash)) ||
+                  null;
+                if (targetPl) {
+                  setSelectedPlaylistId(targetPl.id);
+                  setTab('favorites');
+                  setCollectionView('playlists');
+                } else {
+                  const art =
+                    artistLookup.byId.get(currentTrack.artistId || '') ||
+                    artistLookup.byName.get(currentTrack.artist.trim().toLowerCase());
+                  if (art) {
+                    setSelectedArtistId(art.id);
+                    setTab('favorites');
+                    setCollectionView('artists');
+                  }
+                }
+              }}
+            >
               <div
                 className="tas-cover"
                 style={{
@@ -11354,16 +11410,49 @@ export default function App() {
               />
               <div className="tas-meta">
                 <div className="tas-title">{currentTrack.title}</div>
-                <div className="tas-dur">{currentTrack.artist}</div>
+                <div className="tas-dur">{formatTime(duration || currentTrack.duration)}</div>
               </div>
-              <button
-                type="button"
-                className="pc-sound-close"
-                onClick={() => setPcMoreOpen(false)}
-                aria-label="Закрыть"
-              >
-                <X size={17} />
-              </button>
+              <span className="tas-chev-btn" aria-label="Открыть плейлист/альбом">
+                <ChevronRight size={20} />
+              </span>
+            </div>
+            <div className="tas-artists-row">
+              {String(currentTrack.artist || 'Неизвестный')
+                .split(/,|&|feat\.|ft\./i)
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .slice(0, 3)
+                .map((artName, i) => {
+                  const artObj = artistLookup.byName.get(artName.toLowerCase());
+                  const ava = artObj?.avatarDataUrl || artObj?.wavePhotoUrl || (i === 0 ? currentCoverUrl : undefined);
+                  return (
+                    <button
+                      key={artName + i}
+                      type="button"
+                      className="tas-artist-pill"
+                      onClick={() => {
+                        setPcMoreOpen(false);
+                        const found =
+                          artObj ||
+                          artists.find((a) => a.name.trim().toLowerCase() === artName.toLowerCase()) ||
+                          artistLookup.byId.get(currentTrack.artistId || '');
+                        if (found) {
+                          setSelectedArtistId(found.id);
+                          setTab('favorites');
+                          setCollectionView('artists');
+                        }
+                      }}
+                    >
+                      <span
+                        className="tas-artist-ava"
+                        style={{
+                          background: ava ? `url(${ava}) center/cover` : 'linear-gradient(135deg, #2b2b34, #18181f)',
+                        }}
+                      />
+                      <span>{artName}</span>
+                    </button>
+                  );
+                })}
             </div>
             <div className="tas-list">
               <button
@@ -11639,6 +11728,40 @@ export default function App() {
           onRemoteDeviceCmd={(peerId, cmd) => engineRef.current?.sendRemoteCmd(peerId, cmd)}
           onShareTrack={handleShareTrack}
           onAddToPlaylist={(tr) => setTrackActionSheet({ track: tr })}
+          onOpenTrackPlaylist={(tr) => {
+            setPlayerOpen(false);
+            const targetPl =
+              playlists.find((p) => p.artistId && p.trackHashes.includes(tr.hash)) ||
+              playlists.find((p) => p.trackHashes.includes(tr.hash)) ||
+              null;
+            if (targetPl) {
+              setSelectedPlaylistId(targetPl.id);
+              setTab('favorites');
+              setCollectionView('playlists');
+            } else {
+              const art =
+                artistLookup.byId.get(tr.artistId || '') ||
+                artistLookup.byName.get(tr.artist.trim().toLowerCase());
+              if (art) {
+                setSelectedArtistId(art.id);
+                setTab('favorites');
+                setCollectionView('artists');
+              }
+            }
+          }}
+          onOpenArtistByName={(artName, tr) => {
+            setPlayerOpen(false);
+            const lower = artName.trim().toLowerCase();
+            const found =
+              artistLookup.byName.get(lower) ||
+              artists.find((a) => a.name.trim().toLowerCase() === lower) ||
+              (tr ? artistLookup.byId.get(tr.artistId || '') : undefined);
+            if (found) {
+              setSelectedArtistId(found.id);
+              setTab('favorites');
+              setCollectionView('artists');
+            }
+          }}
           onCycleSleepTimer={cycleSleepTimer}
           onStartTrackWave={(tr) => {
             setActiveArtistWaveId(null);

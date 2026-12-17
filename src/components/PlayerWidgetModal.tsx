@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ListMusic,
   ListPlus,
+  ChevronRight,
   Plus,
   MoreVertical,
   FileText,
@@ -73,6 +74,8 @@ interface PlayerWidgetModalProps {
   onRemoteDeviceCmd?: (peerId: string, cmd: 'toggle' | 'next' | 'prev') => void;
   onShareTrack?: (track: SwarmTrack) => void;
   onAddToPlaylist?: (track: SwarmTrack) => void;
+  onOpenTrackPlaylist?: (track: SwarmTrack) => void;
+  onOpenArtistByName?: (artistName: string, track?: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   onStartTrackWave?: (track: SwarmTrack) => void;
   onClose: () => void;
@@ -163,6 +166,8 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
   onRemoteDeviceCmd,
   onShareTrack,
   onAddToPlaylist,
+  onOpenTrackPlaylist,
+  onOpenArtistByName,
   onCycleSleepTimer,
   onStartTrackWave,
   onClose,
@@ -932,7 +937,16 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
               <div className="fs-device-handle" />
 
               {/* Track summary header */}
-              <div className="fs-actions-header">
+              <div
+                className="fs-actions-header"
+                style={onOpenTrackPlaylist ? { cursor: 'pointer' } : undefined}
+                onClick={() => {
+                  if (onOpenTrackPlaylist) {
+                    setMenuOpen(false);
+                    onOpenTrackPlaylist(currentTrack);
+                  }
+                }}
+              >
                 <div
                   className="fs-actions-cover"
                   style={{ background: cUrl ? `url(${cUrl}) center/cover` : currentTrack.coverGradient }}
@@ -941,10 +955,40 @@ export const PlayerWidgetModal: React.FC<PlayerWidgetModalProps> = ({
                 </div>
                 <div className="fs-actions-meta">
                   <div className="fs-actions-title">{currentTrack.title}</div>
-                  <div className="fs-actions-sub">
-                    {currentTrack.artist} • {fmt(totalDur)}
-                  </div>
+                  <div className="fs-actions-sub">{fmt(totalDur)}</div>
                 </div>
+                {onOpenTrackPlaylist && <ChevronRight size={19} color="rgba(255,255,255,0.5)" />}
+              </div>
+              <div className="tas-artists-row" style={{ padding: '0 4px', marginBottom: 10 }}>
+                {String(currentTrack.artist || 'Неизвестный')
+                  .split(/,|&|feat\.|ft\./i)
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .slice(0, 3)
+                  .map((artName, i) => (
+                    <button
+                      key={artName + i}
+                      type="button"
+                      className="tas-artist-pill"
+                      onClick={() => {
+                        if (onOpenArtistByName) {
+                          setMenuOpen(false);
+                          onOpenArtistByName(artName, currentTrack);
+                        }
+                      }}
+                    >
+                      <span
+                        className="tas-artist-ava"
+                        style={{
+                          background:
+                            i === 0 && cUrl
+                              ? `url(${cUrl}) center/cover`
+                              : 'linear-gradient(135deg, #2b2b34, #18181f)',
+                        }}
+                      />
+                      <span>{artName}</span>
+                    </button>
+                  ))}
               </div>
 
               {/* Wave by track banner */}

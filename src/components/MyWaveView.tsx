@@ -17,6 +17,7 @@ import {
   Play,
   Radio,
   Share2,
+  ChevronRight,
   Plus,
   Shuffle,
   SkipBack,
@@ -90,6 +91,8 @@ interface MyWaveViewProps {
   onOpenCarMode?: () => void;
   onShareTrack?: (track: SwarmTrack) => void;
   onAddToPlaylist?: (track: SwarmTrack) => void;
+  onOpenTrackPlaylist?: (track: SwarmTrack) => void;
+  onOpenArtistByName?: (artistName: string, track?: SwarmTrack) => void;
   onCycleSleepTimer?: () => void;
   sleepRemainingMin?: number | null;
   sleepAtTrackEnd?: boolean;
@@ -183,6 +186,8 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
   onOpenCarMode,
   onShareTrack,
   onAddToPlaylist,
+  onOpenTrackPlaylist,
+  onOpenArtistByName,
   onCycleSleepTimer,
   sleepRemainingMin = null,
   sleepAtTrackEnd = false,
@@ -1388,18 +1393,59 @@ export const MyWaveView: React.FC<MyWaveViewProps> = React.memo(({
             <div className="fs-device-handle" />
 
             {currentTrack && (
-              <div className="fs-actions-header">
+              <>
                 <div
-                  className="fs-actions-cover"
-                  style={{ background: coverUrl ? `url(${coverUrl}) center/cover` : currentTrack.coverGradient }}
-                />
-                <div className="fs-actions-meta">
-                  <div className="fs-actions-title">{currentTrack.title}</div>
-                  <div className="fs-actions-sub">
-                    {currentTrack.artist} • {fmtSec(duration || currentTrack.duration)}
+                  className="fs-actions-header"
+                  style={onOpenTrackPlaylist ? { cursor: 'pointer' } : undefined}
+                  onClick={() => {
+                    if (onOpenTrackPlaylist) {
+                      setMoreOpen(false);
+                      onOpenTrackPlaylist(currentTrack);
+                    }
+                  }}
+                >
+                  <div
+                    className="fs-actions-cover"
+                    style={{ background: coverUrl ? `url(${coverUrl}) center/cover` : currentTrack.coverGradient }}
+                  />
+                  <div className="fs-actions-meta">
+                    <div className="fs-actions-title">{currentTrack.title}</div>
+                    <div className="fs-actions-sub">{fmtSec(duration || currentTrack.duration)}</div>
                   </div>
+                  {onOpenTrackPlaylist && <ChevronRight size={19} color="rgba(255,255,255,0.5)" />}
                 </div>
-              </div>
+                <div className="tas-artists-row" style={{ padding: '0 4px', marginBottom: 10 }}>
+                  {String(currentTrack.artist || 'Неизвестный')
+                    .split(/,|&|feat\.|ft\./i)
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .slice(0, 3)
+                    .map((artName, i) => (
+                      <button
+                        key={artName + i}
+                        type="button"
+                        className="tas-artist-pill"
+                        onClick={() => {
+                          if (onOpenArtistByName) {
+                            setMoreOpen(false);
+                            onOpenArtistByName(artName, currentTrack);
+                          }
+                        }}
+                      >
+                        <span
+                          className="tas-artist-ava"
+                          style={{
+                            background:
+                              i === 0 && coverUrl
+                                ? `url(${coverUrl}) center/cover`
+                                : 'linear-gradient(135deg, #2b2b34, #18181f)',
+                          }}
+                        />
+                        <span>{artName}</span>
+                      </button>
+                    ))}
+                </div>
+              </>
             )}
 
             <div className="fs-quick-circles">
