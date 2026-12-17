@@ -11878,16 +11878,111 @@ export default function App() {
             <div className="pc-cinema-meta">
               <div className="pc-cinema-title">{currentTrack.title}</div>
               <div className="pc-cinema-artist">{currentTrack.artist}</div>
-              <div className="pc-cinema-controls">
-                <button type="button" className="wrap-icon-btn" onClick={() => playAdjacent(-1)}>
-                  <SkipBack size={20} />
-                </button>
-                <button type="button" className="pc-ym-play" onClick={togglePlay}>
-                  {isPlaying ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />}
-                </button>
-                <button type="button" className="wrap-icon-btn" onClick={() => playAdjacent(1)}>
-                  <SkipForward size={20} />
-                </button>
+              {/* Exact same capsule player controls as My Wave */}
+              <div className="pc-cinema-player-wrap" style={{ marginTop: 22, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 16 }}>
+                <div className="wave-capsule-row" style={{ margin: 0 }}>
+                  <button
+                    type="button"
+                    className="wave-ctrl-btn wave-ctrl-sm"
+                    title={volume === 0 ? 'Включить звук' : 'Выключить звук'}
+                    onClick={() => setVolume((v) => (v > 0 ? 0 : 0.85))}
+                  >
+                    {volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="wave-ctrl-btn wave-ctrl-sm"
+                    title={dislikedSet.has(currentTrack.hash) ? 'Убрать дизлайк' : 'Не нравится'}
+                    onClick={() => handleDislikeTrack(currentTrack.hash)}
+                  >
+                    <HeartOff
+                      size={16}
+                      fill={dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'none'}
+                      color={dislikedSet.has(currentTrack.hash) ? '#ff4d6d' : 'currentColor'}
+                    />
+                  </button>
+
+                  <div
+                    className="wave-pill-track"
+                    role="slider"
+                    aria-label="Перемотка трека"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(duration || currentTrack.duration || 0)}
+                    aria-valuenow={Math.round(currentTime)}
+                    tabIndex={0}
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      handleSeek(ratio * (duration || currentTrack.duration || 0));
+                    }}
+                  >
+                    <div
+                      className="wave-pill-fill"
+                      style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
+                    />
+                    <div className="wave-pill-inner">
+                      <span className="wave-pill-time">{formatTime(currentTime)}</span>
+                      <span className="wave-pill-label">
+                        <strong>{currentTrack.artist}</strong> — {currentTrack.title}
+                      </span>
+                      <span className="wave-pill-time">{formatTime(duration || currentTrack.duration || 0)}</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`wave-ctrl-btn wave-ctrl-sm ${favoriteHashes.has(currentTrack.hash) ? 'liked' : ''}`}
+                    title={favoriteHashes.has(currentTrack.hash) ? 'Убрать из любимого' : 'В любимое'}
+                    onClick={() => handleToggleFavorite(currentTrack.hash)}
+                  >
+                    <Heart
+                      size={16}
+                      fill={favoriteHashes.has(currentTrack.hash) ? '#ff4d6d' : 'none'}
+                      color={favoriteHashes.has(currentTrack.hash) ? '#ff4d6d' : 'currentColor'}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="wave-ctrl-btn wave-ctrl-sm"
+                    title="Ещё"
+                    onClick={() => setTrackActionSheet({ track: currentTrack })}
+                  >
+                    <MoreHorizontal size={17} />
+                  </button>
+                </div>
+
+                <div className="wave-transport-row" style={{ alignSelf: 'center', margin: 0 }}>
+                  <button
+                    type="button"
+                    className="wave-ctrl-btn"
+                    title="Предыдущий трек"
+                    onClick={() => (isWaveActive ? playPrevWaveTrack() : playAdjacent(-1))}
+                  >
+                    <SkipBack size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    className="wave-play-main"
+                    title={isPlaying ? 'Пауза' : 'Играть'}
+                    onClick={togglePlay}
+                  >
+                    {isPlaying ? (
+                      <Pause size={24} fill="#fff" color="#fff" />
+                    ) : (
+                      <Play size={24} fill="#fff" color="#fff" style={{ marginLeft: 3 }} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="wave-ctrl-btn"
+                    title="Следующий трек"
+                    onClick={() => (isWaveActive ? playNextWaveTrack() : playAdjacent(1))}
+                  >
+                    <SkipForward size={20} />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
