@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -104,6 +104,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
   const selected = playlists.find((p) => p.id === selectedId) || null;
   const trackMap = useMemo(() => new Map(tracks.map((t) => [t.hash, t])), [tracks]);
+
+  useEffect(() => {
+    const main = document.querySelector('.main-area');
+    if (main) main.scrollTop = 0;
+    window.scrollTo(0, 0);
+  }, [selectedId, listTab]);
 
   // Separate user-created playlists from auto-imported album playlists (those with artistId)
   const { customPlaylists, albumPlaylists } = useMemo(() => {

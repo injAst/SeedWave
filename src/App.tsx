@@ -1762,6 +1762,13 @@ export default function App() {
     };
   }, [trackCtxMenu]);
 
+  // Always scroll to top when switching tabs, collection subviews, artist profile, or search
+  useEffect(() => {
+    const main = document.querySelector('.main-area');
+    if (main) main.scrollTop = 0;
+    window.scrollTo(0, 0);
+  }, [tab, collectionView, selectedArtistId, desktopSearchOpen]);
+
   // Isolate per-account listening history & server-synced stats (so new accounts start 100% clean!)
   useEffect(() => {
     const scope = authUser?.id || 'guest';

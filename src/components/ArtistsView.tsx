@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -102,6 +102,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   const songInputRef = useRef<HTMLInputElement | null>(null);
 
   const selected = artists.find((a) => a.id === selectedArtistId) || null;
+
+  useEffect(() => {
+    const main = document.querySelector('.main-area');
+    if (main) main.scrollTop = 0;
+    window.scrollTo(0, 0);
+  }, [selectedArtistId, selectedAlbumName, showAllTracks, showFamiliarOnly]);
 
   const getArtistTracks = (artist: Artist) => {
     const lower = artist.name.trim().toLowerCase();
