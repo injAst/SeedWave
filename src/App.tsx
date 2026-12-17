@@ -2332,6 +2332,9 @@ export default function App() {
       }
       const nextDisliked = [...dislikedHashes, hash];
       setDislikedHashes(nextDisliked);
+      if (favoriteHashes.has(hash)) {
+        setFavorites((prev) => prev.filter((f) => f.hash !== hash));
+      }
       engineRef.current?.addDislike(hash);
       showToast('Скрыто навсегда для твоего аккаунта');
       if (isWaveActiveRef.current) {
@@ -3940,6 +3943,9 @@ export default function App() {
 
   const handleToggleFavorite = (hash: string) => {
     if (!requireAuth('Войди в аккаунт, чтобы добавлять треки в «Любимое»')) return;
+    if (!favoriteHashes.has(hash) && dislikedHashes.includes(hash)) {
+      setDislikedHashes((prev) => prev.filter((h) => h !== hash));
+    }
     engineRef.current?.toggleFavorite(hash);
   };
 

@@ -3987,6 +3987,15 @@ wss.on('connection', (ws) => {
           : [{ hash, addedAt: Date.now() }, ...list];
         saveJson(FILES.favorites, favoritesBySpace);
         broadcastSpaceFavorites(space);
+        // Liking a track automatically removes any dislike on it
+        if (!exists) {
+          const dList = dislikesBySpace[space] || [];
+          if (dList.includes(hash)) {
+            dislikesBySpace[space] = dList.filter((h) => h !== hash);
+            saveJson(FILES.dislikes, dislikesBySpace);
+            broadcastSpaceDislikes(space);
+          }
+        }
         break;
       }
 
@@ -4004,6 +4013,13 @@ wss.on('connection', (ws) => {
           saveJson(FILES.dislikes, dislikesBySpace);
         }
         broadcastSpaceDislikes(space);
+        // Disliking a track automatically removes it from favorites (Мне нравится)
+        const favList = favoritesBySpace[space] || [];
+        if (favList.some((item) => item.hash === hash)) {
+          favoritesBySpace[space] = favList.filter((item) => item.hash !== hash);
+          saveJson(FILES.favorites, favoritesBySpace);
+          broadcastSpaceFavorites(space);
+        }
         break;
       }
 
